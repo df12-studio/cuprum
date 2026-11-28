@@ -154,7 +154,11 @@ and the content boundary.
   before timed work, give each run a private writable home and target
   directory, record preparation separately from the workload, and use external
   compiler admission unchanged.
-- [ADR-030: Expose bounded live byte streams through an owned handle][adr-030] -
+- [ADR-030: The pytest session layout is deferred, not consolidated][adr-030] -
+  proposed decision to keep the serial one-process-per-entry suite, ship an
+  opt-in layout runner and session-evidence plugin, and adopt consolidation or
+  selective `pytest-xdist` only on matched CI evidence.
+- [ADR-031: Expose bounded live byte streams through an owned handle][adr-031] -
   accepted decision to add `SafeCmd.start_bytes()` and a separately typed
   `RunningBytesCommand`, with independent per-stream readers fed from the
   existing single drain, lossless byte-bounded queues while live, and explicit
