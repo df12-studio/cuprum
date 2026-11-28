@@ -160,24 +160,17 @@ _CONFTEST_PROBE = (
     "import importlib.util\n"
     "import os\n"
     "import sys\n"
-    "import types\n"
     "repo = sys.argv[1]\n"
     "cache = sys.argv[2]\n"
     "sys.path.insert(0, repo)\n"
-    "fake = types.ModuleType('cuprum')\n"
-    "backend = types.ModuleType('cuprum._rust_backend')\n"
-    "backend.is_available = lambda: False\n"
-    "fake._rust_backend = backend\n"
-    "sys.modules['cuprum'] = fake\n"
-    "sys.modules['cuprum._rust_backend'] = backend\n"
     "spec = importlib.util.spec_from_file_location(\n"
     "    'root_conftest', repo + '/conftest.py'\n"
     ")\n"
     "module = importlib.util.module_from_spec(spec)\n"
     "spec.loader.exec_module(module)\n"
     "print('gone_after_import', not os.path.exists(cache))\n"
-    "present = module._PROJECT_IMPORTS_PRESENT_AT_BOOTSTRAP\n"
-    "print('project_imports_present', present)\n"
+    "present = sorted(module._PROJECT_MODULES_PRESENT_AT_BOOTSTRAP)\n"
+    "print('project_modules_present', present)\n"
     "module.pytest_configure(None)\n"
 )
 
@@ -237,10 +230,10 @@ def test_pytest_configure_purges_the_statistics_sandbox(tmp_path: Path) -> None:
         f"the root conftest must run pytest_configure, got exit "
         f"{result.returncode}: {result.stderr}"
     )
-    assert "project_imports_present False" in result.stdout, (
-        "the tests.helpers package must not be imported before the bootstrap "
-        "runs: its __init__ imports helpers eagerly, so a later purge would "
-        "leave modules already loaded from copied bytecode"
+    assert "project_modules_present []" in result.stdout, (
+        "neither tests.helpers nor cuprum may be imported before the bootstrap "
+        "runs: tests/helpers/__init__ imports helpers eagerly, so a later purge "
+        "would leave modules already loaded from copied bytecode"
     )
     assert "gone_after_import True" in result.stdout, (
         "the copied cache must already be gone when the root conftest finishes "

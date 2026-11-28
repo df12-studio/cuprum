@@ -51,9 +51,12 @@ def _purge_imported_bytecode() -> None:
 
 
 _purge_imported_bytecode()
-# Recorded for the regression probe: a project package already imported at this
-# point would have been able to read copied bytecode before the purge ran.
-_PROJECT_IMPORTS_PRESENT_AT_BOOTSTRAP: bool = "tests.helpers" in sys.modules
+# Recorded for the regression probe, immediately after the bootstrap and
+# before the project imports below: a package already present here would have
+# been able to read copied bytecode before the purge ran.
+_PROJECT_MODULES_PRESENT_AT_BOOTSTRAP: frozenset[str] = frozenset(
+    name for name in ("tests.helpers", "cuprum") if name in sys.modules
+)
 
 from tests.helpers.sandbox_hygiene import (  # ruff: ignore[module-import-not-at-top-of-file] - the bytecode bootstrap above must run first
     purge_sandbox_generated_directories,
@@ -90,103 +93,6 @@ if typ.TYPE_CHECKING:
 
     from tests.helpers.catalogue import PythonCatalogue
     from tests.helpers.workflow import Workflow
-
-
-"""Shared pytest fixtures for workflow contract and optional Rust stream tests.
-The ``workflow_data`` fixture parses the checked-in
-``.github/workflows/ci.yml`` model, while ``filter_path_patterns`` exposes its
-benchmark filter paths for workflow contract and behaviour tests.
-Use these fixtures to access optional backends without repeating availability
-checks in each test module.
-Example
--------
-def test_pumps_bytes(rust_streams):
-    rust_streams.rust_pump_stream(reader_fd, writer_fd)
-"""
-if typ.TYPE_CHECKING:
-    from types import ModuleType
-
-
-"""Shared pytest fixtures for workflow contract and optional Rust stream tests.
-The ``workflow_data`` fixture parses the checked-in
-``.github/workflows/ci.yml`` model, while ``filter_path_patterns`` exposes its
-benchmark filter paths for workflow contract and behaviour tests.
-Use these fixtures to access optional backends without repeating availability
-checks in each test module.
-Example
--------
-def test_pumps_bytes(rust_streams):
-    rust_streams.rust_pump_stream(reader_fd, writer_fd)
-"""
-if typ.TYPE_CHECKING:
-    from types import ModuleType
-"""Shared pytest fixtures for workflow contract and optional Rust stream tests.
-The ``workflow_data`` fixture parses the checked-in
-``.github/workflows/ci.yml`` model, while ``filter_path_patterns`` exposes its
-benchmark filter paths for workflow contract and behaviour tests.
-Use these fixtures to access optional backends without repeating availability
-checks in each test module.
-Example
--------
-def test_pumps_bytes(rust_streams):
-    rust_streams.rust_pump_stream(reader_fd, writer_fd)
-"""
-if typ.TYPE_CHECKING:
-    from types import ModuleType
-
-
-"""Shared pytest fixtures for workflow contract and optional Rust stream tests.
-The ``workflow_data`` fixture parses the checked-in
-``.github/workflows/ci.yml`` model, while ``filter_path_patterns`` exposes its
-benchmark filter paths for workflow contract and behaviour tests.
-Use these fixtures to access optional backends without repeating availability
-checks in each test module.
-Example
--------
-def test_pumps_bytes(rust_streams):
-    rust_streams.rust_pump_stream(reader_fd, writer_fd)
-"""
-if typ.TYPE_CHECKING:
-    from types import ModuleType
-"""Shared pytest fixtures for workflow contract and optional Rust stream tests.
-The ``workflow_data`` fixture parses the checked-in
-``.github/workflows/ci.yml`` model, while ``filter_path_patterns`` exposes its
-benchmark filter paths for workflow contract and behaviour tests.
-Use these fixtures to access optional backends without repeating availability
-checks in each test module.
-Example
--------
-def test_pumps_bytes(rust_streams):
-    rust_streams.rust_pump_stream(reader_fd, writer_fd)
-"""
-if typ.TYPE_CHECKING:
-    from types import ModuleType
-"""Shared pytest fixtures for workflow contract and optional Rust stream tests.
-The ``workflow_data`` fixture parses the checked-in
-``.github/workflows/ci.yml`` model, while ``filter_path_patterns`` exposes its
-benchmark filter paths for workflow contract and behaviour tests.
-Use these fixtures to access optional backends without repeating availability
-checks in each test module.
-Example
--------
-def test_pumps_bytes(rust_streams):
-    rust_streams.rust_pump_stream(reader_fd, writer_fd)
-"""
-if typ.TYPE_CHECKING:
-    from types import ModuleType
-"""Shared pytest fixtures for workflow contract and optional Rust stream tests.
-The ``workflow_data`` fixture parses the checked-in
-``.github/workflows/ci.yml`` model, while ``filter_path_patterns`` exposes its
-benchmark filter paths for workflow contract and behaviour tests.
-Use these fixtures to access optional backends without repeating availability
-checks in each test module.
-Example
--------
-def test_pumps_bytes(rust_streams):
-    rust_streams.rust_pump_stream(reader_fd, writer_fd)
-"""
-if typ.TYPE_CHECKING:
-    from types import ModuleType
 
 
 # Pytest 9 only accepts plugin declarations in the repository-root conftest.
