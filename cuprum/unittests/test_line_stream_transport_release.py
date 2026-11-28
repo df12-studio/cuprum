@@ -30,6 +30,9 @@ run's own post-exit collection has to release.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import os
+import signal
 import typing as typ
 
 import pytest
@@ -51,6 +54,7 @@ from cuprum.unittests._post_exit_teardown_support import (
     owned_builder,
     reach_gate_and_cancel,
     reap_descendant,
+    recorded_descendant_or_fail,
     run_to_its_own_deadline,
 )
 from cuprum.unittests._rendezvous_support import record_rendezvous
@@ -60,6 +64,8 @@ from cuprum.unittests._transport_release_support import (
     _DESCENDANT_LIFETIME_S,
     _WATCHDOG_S,
     BackendTraversal,
+    assert_descendant_holds_the_pipes,
+    assert_output_transports_released,
     assert_released_before_the_descendant_ends,
     await_recorded_pid,
     record_spawn,
@@ -102,6 +108,10 @@ class _CallbackError(RuntimeError):
 
 class _StartHookError(RuntimeError):
     """The failure a synchronous ``start`` observe hook raises."""
+
+
+class _TerminationError(RuntimeError):
+    """The failure a refused child stop raises."""
 
 
 def _lines_kwargs(
@@ -562,6 +572,71 @@ def test_a_cancellation_at_the_heartbeat_stop_still_releases(
         finally:
             if stream is not None:
                 await stream.aclose()
+            reap_descendant(pid_file, descendant_pid)
+
+    asyncio.run(run_case())
+
+
+def test_a_failing_termination_still_releases_the_descriptors(
+    owned_builder: cabc.Callable[..., SafeCmd],
+    spawn_backend: BackendTraversal,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The release is owed even when the child termination itself fails.
+
+    ``_discard_whole_run`` composes the termination, the discard and the release
+    in one shielded sequence, and the release sits in a ``finally`` precisely so
+    a termination that raises still closes the pipes. Nothing else on this route
+    owns them: the caller never receives the run, the child cannot be reaped by
+    a stop that failed, and a descendant is holding the write ends. Without that
+    ``finally`` the descriptors would survive the run.
+
+    The termination is replaced one level below the sequence, so the release
+    under test is the production one, and the assertion deliberately does *not*
+    require a reaped child: a failed stop is the case being covered.
+    """
+    context = f"a failed termination on {spawn_backend.requested}"
+    pid_file = tmp_path / "termination-failure.pid"
+    command = _holder_command(owned_builder, pid_file)
+    sentinel = _StartHookError("the start hook failed")
+    record = record_spawn(monkeypatch, "cuprum._line_stream.spawn")
+
+    async def fail_termination(*_args: object, **_kwargs: object) -> None:
+        """Fail the stop as a refused signal would."""
+        await asyncio.sleep(0)
+        raise _TerminationError
+
+    monkeypatch.setattr(line_stream_spawn, "_terminate_all_shielded", fail_termination)
+
+    async def run_case() -> None:
+        """Fail the start hook and the stop, then read the descriptors."""
+        descendant_pid: int | None = None
+        child_pid: int | None = None
+        stream: LineStream | None = None
+        try:
+            with sh.observe(_failing_start_hook(sentinel, pid_file)):
+                stream = command.lines(**_lines_kwargs())
+                with pytest.raises(_TerminationError):
+                    await asyncio.wait_for(anext(stream), _WATCHDOG_S)
+            assert record.process is not None, (
+                f"{context} never spawned a child through the wrapped entry"
+            )
+            child_pid = record.process.pid
+            descendant_pid = recorded_descendant_or_fail(pid_file)
+            assert record.process.returncode is None, (
+                "a failed stop must leave the child un-reaped, or this case is "
+                "not covering the branch it names"
+            )
+            assert_descendant_holds_the_pipes(descendant_pid, context=context)
+            assert_output_transports_released(record, context=context)
+        finally:
+            if stream is not None:
+                with contextlib.suppress(Exception):
+                    await stream.aclose()
+            if child_pid is not None:
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(child_pid, signal.SIGKILL)
             reap_descendant(pid_file, descendant_pid)
 
     asyncio.run(run_case())
