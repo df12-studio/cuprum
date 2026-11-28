@@ -50,9 +50,8 @@ from tests.helpers.ci_workflows import (
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-# Re-exported so the manifests and the readers arrive from one import in every
-# contract test. The split is by responsibility: this module declares what the
-# workflows are meant to contain, `ci_workflows` reads what they do contain.
+# Re-exported so the manifests and readers arrive from one import in every
+# contract test: this module declares intent, `ci_workflows` reads reality.
 # fmt: off
 __all__ = (
     "AUTHOR_FIELD",
@@ -92,12 +91,10 @@ __all__ = (
 )
 # fmt: on
 
-#: The one Ubicloud shape this repository uses. The recipe treats
-#: `ubicloud-standard-4` as a ceiling reached only with measured evidence, and
-#: no job here has produced that evidence.
+#: The one Ubicloud shape used here. `ubicloud-standard-4` is a measured-evidence
+#: ceiling, and no job has produced that evidence.
 UBICLOUD_LABEL = "ubicloud-standard-2"
-#: vCPUs behind ``UBICLOUD_LABEL``. Test and build concurrency is bounded by
-#: this number because the job is billed for exactly these cores.
+#: vCPUs behind ``UBICLOUD_LABEL``; concurrency is bounded by the billed cores.
 UBICLOUD_VCPUS = 2
 GITHUB_LABEL = "ubuntu-latest"
 WINDOWS_LABEL = "windows-2022"
@@ -108,18 +105,15 @@ CACHE_KEYS_ACTION = "./.github/actions/cache-keys"
 CACHE_KEYS_ACTION_FILE = ROOT / ".github" / "actions" / "cache-keys" / "action.yml"
 SCCACHE_ACTION = "./.github/actions/setup-sccache"
 SCCACHE_ACTION_FILE = ROOT / ".github" / "actions" / "setup-sccache" / "action.yml"
-#: The shared action that republishes Ubicloud's cache-proxy credentials
-#: through `GITHUB_ENV`. A `run:` step never sees `ACTIONS_CACHE_URL`, so
-#: without this an sccache server binds local disk for the whole job.
+#: The shared action republishing Ubicloud's cache-proxy credentials through
+#: `GITHUB_ENV`; without it an sccache server binds local disk for the job.
 CREDENTIALS_ACTION = (
     "leynos/shared-actions/.github/actions/export-ubicloud-cache-credentials"
 )
 CREDENTIALS_STEP = "Export the Ubicloud cache credentials"
-#: Jobs that bind sccache to the Actions cache service rather than to a
-#: directory this repository archives. On Ubicloud that service is Ubicloud's
-#: own proxy, which these lanes read and write directly, so no job publishes a
-#: generation for them. The store is branch scoped under Ubicloud's default
-#: protection: pull requests read what `coverage-upload` writes on `main`.
+#: Jobs binding sccache to the Actions service rather than an archived
+#: directory. On Ubicloud that service is its proxy, so no job publishes a
+#: generation; the store is branch scoped, and PRs read what `main` writes.
 GHA_BACKEND_JOBS: typ.Final = (
     ("ci.yml", "coverage"),
     ("coverage-main.yml", "coverage-upload"),
@@ -268,20 +262,15 @@ MAKE_UV_PATHS: typ.Final = (".uv-cache", ".uv-tools")
 #: Every job that compiles Rust. sccache is the single owner of compiler
 #: output for every build shape in this repository, so each of these installs
 #: the wrapper and reports its counters, and none of them archives `target`.
-#: `typecheck-test` is absent: one of its legs only typechecks, so the wrapper
-#: is installed conditionally there and a job-wide contract cannot describe it.
-#: `test_the_typecheck_only_leg_installs_no_wrapper` covers that case instead.
-#: The guard every statistics step carries. With no server, `sccache
-#: --show-stats` prints empty default statistics rather than starting one, so
-#: reading statistics after the composite fell back would publish misleading
-#: zeroes; the guard prevents that.
-NOT_FALLEN_BACK: typ.Final = "steps.sccache.outputs.status != 'fallback'"
-#: The step id every `setup-sccache` call carries, which the guard above reads.
-SCCACHE_STEP_ID: typ.Final = "sccache"
+#: `typecheck-test` is included: every remaining leg runs steps that can invoke
+#: Cargo, and each leg is the sole writer of its own interpreter family. Its
+#: steps carry the `LEG_RUNS` conjunct, so a guard in that job is compared
+#: through `tests/helpers/ci_leg_gate.ungated` rather than as written.
 SCCACHE_JOBS: typ.Final = (
     ("rust-boundaries.yml", "native"),
     ("rust-boundaries.yml", "verus"),
     ("ci.yml", "lint-test"),
+    ("ci.yml", "typecheck-test"),
     ("ci.yml", "extension-tests"),
     ("ci.yml", "modern-stable"),
     ("ci.yml", "coverage"),
@@ -290,6 +279,13 @@ SCCACHE_JOBS: typ.Final = (
     ("coverage-main.yml", "coverage-upload"),
     ("loom.yml", "loom"),
 )
+#: The guard every statistics step carries. With no server, `sccache
+#: --show-stats` prints empty default statistics rather than starting one, so
+#: reading statistics after the composite fell back would publish misleading
+#: zeroes; the guard prevents that.
+NOT_FALLEN_BACK: typ.Final = "steps.sccache.outputs.status != 'fallback'"
+#: The step id every `setup-sccache` call carries, which the guard above reads.
+SCCACHE_STEP_ID: typ.Final = "sccache"
 #: Paths no cache step may ever carry. A `target` tree is invalidated far more
 #: often than the registry beside it, and sccache already holds the objects it
 #: would preserve, keyed by the flags that distinguish the debug, cranelift,
