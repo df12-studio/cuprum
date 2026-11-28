@@ -12,7 +12,7 @@ import doctest
 
 import pytest
 
-from scripts import compiler_cache_summary as summary_reader
+from scripts import compiler_cache_gate as gate_reader
 from tests.helpers.ci_compiler_gate import (
     Observation,
     console,
@@ -25,9 +25,9 @@ from tests.helpers.ci_compiler_gate import (
 )
 
 
-def test_the_summary_module_examples_run() -> None:
+def test_the_gate_module_examples_run() -> None:
     """The `_worth_it` examples are executable contracts, not prose."""
-    result = doctest.testmod(summary_reader, verbose=False)
+    result = doctest.testmod(gate_reader, verbose=False)
     assert result.failed == 0, f"{result.failed} module examples failed"
 
 

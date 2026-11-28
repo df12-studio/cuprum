@@ -104,15 +104,37 @@ def snapshot_path(environ: cabc.Mapping[str, str], bracket: str, phase: str) -> 
     return Path(environ["EVIDENCE_DIR"]) / "snapshots" / f"{bracket}-{phase}.json"
 
 
-def read_snapshot(path: Path) -> dict[str, object] | None:
-    """Return the parsed snapshot, or ``None`` when it is unusable."""
+class SnapshotRead(typ.NamedTuple):
+    """One snapshot read and the cause when it could not be used."""
+
+    record: dict[str, object] | None
+    detail: str
+
+
+def read_snapshot(
+    path: Path, *, read: probe.ReadText = probe.read_text
+) -> SnapshotRead:
+    """Return the parsed snapshot and whether it could be used.
+
+    Returns
+    -------
+    SnapshotRead
+        The record, or ``None`` with ``absent``, ``unreadable``,
+        ``invalid-json``, or ``not-object`` as the cause.
+    """
     try:
-        document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    return (
-        typ.cast("dict[str, object]", document) if isinstance(document, dict) else None
-    )
+        text = read(path)
+    except FileNotFoundError:
+        return SnapshotRead(None, "absent")
+    except OSError:
+        return SnapshotRead(None, "unreadable")
+    try:
+        document = json.loads(text)
+    except json.JSONDecodeError:
+        return SnapshotRead(None, "invalid-json")
+    if not isinstance(document, dict):
+        return SnapshotRead(None, "not-object")
+    return SnapshotRead(typ.cast("dict[str, object]", document), "measured")
 
 
 def load_bracket(
@@ -134,18 +156,34 @@ def load_bracket(
     ValueError
         If the bracket is invalid, a snapshot is missing, or a snapshot lacks
         a required mapping.
-    """
+    """  # ruff: ignore[docstring-extraneous-exception] - the helpers raise ValueError.
+    bracket = _bracket_label(environ)
+    return (
+        bracket,
+        _required_snapshot(environ, bracket, "pre"),
+        _required_snapshot(environ, bracket, "post"),
+    )
+
+
+def _bracket_label(environ: cabc.Mapping[str, str]) -> str:
+    """Return the declared bracket, refusing an unset or malformed one."""
     bracket = schema.bounded(environ.get("EVIDENCE_BRACKET"), schema.BRACKET)
     if bracket == "unknown":
         msg = "invalid bracket"
         raise ValueError(msg)
-    pre = read_snapshot(snapshot_path(environ, bracket, "pre"))
-    post = read_snapshot(snapshot_path(environ, bracket, "post"))
-    if pre is None or post is None:
-        msg = "missing snapshot"
+    return bracket
+
+
+def _required_snapshot(
+    environ: cabc.Mapping[str, str], bracket: str, phase: str
+) -> dict[str, object]:
+    """Return one snapshot, refusing a missing or malformed one."""
+    observed = read_snapshot(snapshot_path(environ, bracket, phase))
+    if observed.record is None:
+        msg = f"snapshot is {observed.detail}"
         raise ValueError(msg)
-    for snapshot in (pre, post):
-        if any(not isinstance(snapshot.get(name), dict) for name in SNAPSHOT_FIELDS):
-            msg = "snapshot is missing required fields"
-            raise ValueError(msg)
-    return bracket, pre, post
+    snapshot = observed.record
+    if any(not isinstance(snapshot.get(name), dict) for name in SNAPSHOT_FIELDS):
+        msg = "snapshot is missing required fields"
+        raise ValueError(msg)
+    return snapshot

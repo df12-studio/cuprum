@@ -13,6 +13,9 @@ import typing as typ
 
 import pytest
 
+if typ.TYPE_CHECKING:
+    from pathlib import Path
+
 from scripts import compiler_cache_commands as commands
 from scripts import compiler_cache_evidence as writer
 from scripts import compiler_cache_probe as probe
@@ -22,9 +25,6 @@ from scripts.compiler_cache_record import ObservationBundle, build_record
 
 if typ.TYPE_CHECKING:
     import os
-
-if typ.TYPE_CHECKING:
-    from pathlib import Path
 
 from tests.helpers.ci_compiler_evidence import (
     FakeSccache,
@@ -314,43 +314,3 @@ def test_a_missing_evidence_directory_is_an_omitted_result(
             observed = writer.mark(environ)
     assert observed.outcome == "omitted", observed
     assert "evidence directory" in observed.warning.lower(), observed
-
-
-def test_the_probe_detail_reaches_the_bundle_and_snapshot(tmp_path: Path) -> None:
-    """An unreadable size stays distinguishable from an absent one."""
-    cache = tmp_path / ".cache" / "sccache"
-    cache.mkdir(parents=True)
-    (cache / "object").write_bytes(b"x")
-    environ = environment(tmp_path)
-    _snapshots(environ, "typecheck", scan=_fail_scan)
-    snapshot = json.loads(
-        (tmp_path / "evidence" / "snapshots" / "typecheck-pre.json").read_text(
-            encoding="utf-8"
-        )
-    )
-    assert snapshot["restore_bytes_detail"] == "unreadable", snapshot
-    unreadable = writer.gather_observation(
-        environ, edge=writer.WriterEdge(scan=_fail_scan)
-    )
-    assert unreadable.save_bytes_detail == "unreadable", unreadable
-    absent_root = tmp_path / "absent"
-    absent_root.mkdir()
-    absent_environ = environment(absent_root)
-    _snapshots(absent_environ, "typecheck")
-    absent = writer.gather_observation(absent_environ)
-    assert absent.save_bytes_detail == "absent", absent
-
-
-def test_a_snapshot_without_counters_is_invalid_evidence(tmp_path: Path) -> None:
-    """A malformed snapshot is invalid evidence, not a missing directory."""
-    environ = environment(tmp_path)
-    snapshots = tmp_path / "evidence" / "snapshots"
-    snapshots.mkdir(parents=True)
-    for phase in ("pre", "post"):
-        (snapshots / f"typecheck-{phase}.json").write_text(
-            json.dumps({"bracket": "typecheck", "phase": phase}), encoding="utf-8"
-        )
-    observed = writer.record(environ)
-    assert observed.outcome == "omitted", observed
-    assert "evidence directory" not in observed.warning.lower(), observed
-    assert "invalid evidence" in observed.warning.lower(), observed

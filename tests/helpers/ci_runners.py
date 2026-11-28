@@ -50,9 +50,8 @@ from tests.helpers.ci_workflows import (
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-# Re-exported so the manifests and the readers arrive from one import in every
-# contract test. The split is by responsibility: this module declares what the
-# workflows are meant to contain, `ci_workflows` reads what they do contain.
+# Re-exported so the manifests and readers arrive from one import in every
+# contract test: this module declares intent, `ci_workflows` reads reality.
 # fmt: off
 __all__ = (
     "AUTHOR_FIELD",
@@ -90,12 +89,10 @@ __all__ = (
 )
 # fmt: on
 
-#: The one Ubicloud shape this repository uses. The recipe treats
-#: `ubicloud-standard-4` as a ceiling reached only with measured evidence, and
-#: no job here has produced that evidence.
+#: The one Ubicloud shape used here. `ubicloud-standard-4` is a measured-evidence
+#: ceiling, and no job has produced that evidence.
 UBICLOUD_LABEL = "ubicloud-standard-2"
-#: vCPUs behind ``UBICLOUD_LABEL``. Test and build concurrency is bounded by
-#: this number because the job is billed for exactly these cores.
+#: vCPUs behind ``UBICLOUD_LABEL``; concurrency is bounded by the billed cores.
 UBICLOUD_VCPUS = 2
 GITHUB_LABEL = "ubuntu-latest"
 WINDOWS_LABEL = "windows-2022"
@@ -104,18 +101,15 @@ CACHE_KEYS_ACTION = "./.github/actions/cache-keys"
 CACHE_KEYS_ACTION_FILE = ROOT / ".github" / "actions" / "cache-keys" / "action.yml"
 SCCACHE_ACTION = "./.github/actions/setup-sccache"
 SCCACHE_ACTION_FILE = ROOT / ".github" / "actions" / "setup-sccache" / "action.yml"
-#: The shared action that republishes Ubicloud's cache-proxy credentials
-#: through `GITHUB_ENV`. A `run:` step never sees `ACTIONS_CACHE_URL`, so
-#: without this an sccache server binds local disk for the whole job.
+#: The shared action republishing Ubicloud's cache-proxy credentials through
+#: `GITHUB_ENV`; without it an sccache server binds local disk for the job.
 CREDENTIALS_ACTION = (
     "leynos/shared-actions/.github/actions/export-ubicloud-cache-credentials"
 )
 CREDENTIALS_STEP = "Export the Ubicloud cache credentials"
-#: Jobs that bind sccache to the Actions cache service rather than to a
-#: directory this repository archives. On Ubicloud that service is Ubicloud's
-#: own proxy, which these lanes read and write directly, so no job publishes a
-#: generation for them. The store is branch scoped under Ubicloud's default
-#: protection: pull requests read what `coverage-upload` writes on `main`.
+#: Jobs binding sccache to the Actions service rather than an archived
+#: directory. On Ubicloud that service is its proxy, so no job publishes a
+#: generation; the store is branch scoped, and PRs read what `main` writes.
 GHA_BACKEND_JOBS: typ.Final = (
     ("ci.yml", "coverage"),
     ("coverage-main.yml", "coverage-upload"),

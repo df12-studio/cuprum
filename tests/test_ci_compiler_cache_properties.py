@@ -16,7 +16,7 @@ from hypothesis import strategies as st
 from scripts import compiler_cache_cost as cost_reader
 from scripts import compiler_cache_observations as observations_reader
 from scripts import compiler_cache_schema as schema
-from scripts.compiler_cache_summary import _minimum_worthwhile, _worth_it
+from scripts.compiler_cache_gate import _minimum_worthwhile, _worth_it
 from tests.helpers.ci_compiler_evidence import record_fixture
 from tests.helpers.ci_compiler_gate import Observation, console, family, jobs, summary
 

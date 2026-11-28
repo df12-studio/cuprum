@@ -26,11 +26,12 @@ build shape.
 
 ## Record contract
 
-`scripts/compiler_cache_evidence.py` writes schema version 1. The workflow
-brackets a compiling step with a `snapshot` before and after it, writes a
-`mark` before a cache restore or save, and appends the bracket's `record` after
-the save so the transfer it measures is inside the record. Each bracket
-contributes one line to `records.jsonl`, uploaded as the artefact
+The writer entry point `scripts/compiler_cache_evidence.py`, and the command
+edge in `scripts/compiler_cache_commands.py`, write schema version 1. The
+workflow brackets a compiling step with a `snapshot` before and after it,
+writes a `mark` before a cache restore or save, and appends the bracket's
+`record` after the save so the transfer it measures is inside the record. Each
+bracket contributes one line to `records.jsonl`, uploaded as the artefact
 `compiler-cache-evidence-${job}-${matrix_leg}-${run_attempt}` with 90-day
 retention, matching the benchmark-gate and release telemetry convention.
 

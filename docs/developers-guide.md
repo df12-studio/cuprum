@@ -622,12 +622,19 @@ pure classifiers, and the ok/degraded/noncompliant record state,
 `compiler_cache_probe.py` is the only code that runs `sccache` and `rustc` (its
 reads return typed results and take an injected process runner),
 `compiler_cache_record.py` assembles one record from an already-read
-observation bundle, `compiler_cache_evidence.py` is the command edge that
-gathers the snapshots and markers and writes one redacted JSONL line per
-bracket, `compiler_cache_observations.py` classifies and groups observations,
+observation bundle, `compiler_cache_evidence.py` is the checked-in script entry
+and import facade, `compiler_cache_commands.py` is the command edge (snapshot,
+mark, record, `CommandResult` outcomes, and the `WriterEdge` seams),
+`compiler_cache_snapshots.py` captures and reads snapshots,
+`compiler_cache_observations.py` classifies and groups observations,
 `compiler_cache_pairs.py` pairs control and candidate observations and decides
 provenance comparability, `compiler_cache_families.py` computes each family's
 statistics, `compiler_cache_records.py` owns the filesystem and JSON boundaries,
+`compiler_cache_validation.py` validates each record against the versioned
+schema (exact keys, closed vocabularies, finite numbers) and raises
+`InvalidEvidenceError` on a violation, `compiler_cache_jobs.py` parses GitHub
+job timestamps and joins records to jobs API entries through the declared name
+template, returning `unknown` for a missing or ambiguous match,
 `compiler_cache_cost.py` turns whole-job seconds into the family-scoped cost
 view, `compiler_cache_summary.py` evaluates the predeclared gate, and
 `compiler_cache_report.py` owns the command line and Markdown view.
