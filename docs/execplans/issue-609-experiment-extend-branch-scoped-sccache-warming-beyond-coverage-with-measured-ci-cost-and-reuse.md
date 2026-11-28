@@ -6,13 +6,14 @@ This ExecPlan is a living document. The sections `Constraints`, `Tolerances`,
 be kept up to date as work proceeds.
 
 Status: COMPLETE — pull request #743 is open and ready for review. The latest
-recorded six-gate run is `d18a7f3ff`; this header tracks the latest gate run,
+recorded six-gate run is `6eb80d647`; this header tracks the latest gate run,
 and the full commit history is in `Progress`. The code-changing commits since
 the first gate run are `7717d0f`, `99aebe6`, `fb1da7d`, `389583e`, `60bf7f2`,
-`07ff587`, `68697ea`, `87bb414`, `7e228aa`, `285fded`, `71a3a33` and `d18a7f3`.
-The experiment baseline remains `87de64c2c`, recorded on 22 November 2026. No
-candidate family is adopted by this change; the deliverable is the
-measured-qualification apparatus plus a reviewable adopt/reject record.
+`07ff587`, `68697ea`, `87bb414`, `7e228aa`, `285fded`, `71a3a33`, `d18a7f3` and
+`6eb80d6`. The experiment baseline remains `87de64c2c`, recorded on
+22 November 2026. No candidate family is adopted by this change; the
+deliverable is the measured-qualification apparatus plus a reviewable
+adopt/reject record.
 
 ## Purpose / big picture
 
@@ -284,6 +285,14 @@ its own evidence and decision.
 - [x] 28 November 2026: M5 re-gates at `d18a7f3ff` — all six gates pass in a
       clean environment. Recorded in
       `/tmp/final-gate-clean-cuprum-issue-609-d18a7f3ff.log`.
+- [x] 28 November 2026: the merge ref's lint cap was fixed by trimming
+      `tests/helpers/ci_runners.py`; `read_snapshot` returns a typed cause;
+      timing details are asserted for measured, absent, and unreadable spans;
+      gate policy moved to `compiler_cache_gate.py`; and the guide names the
+      snapshot, command, validation, and jobs modules.
+- [x] 28 November 2026: M5 re-gates at `6eb80d647` — all six gates pass in a
+      clean environment. Recorded in
+      `/tmp/final-gate-clean-cuprum-issue-609-6eb80d647.log`.
 - [ ] M5 delivery: push the refreshed head and merge the pull request.
 
 ## Surprises & Discoveries
