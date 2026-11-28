@@ -248,11 +248,11 @@ def test_a_tail_that_fits_after_settlement_is_still_delivered() -> None:
     asyncio.run(scenario())
 
 
-def test_capacity_waiting_reports_an_outstanding_put() -> None:
-    """The flag is true only while a put is actually parked on a full queue."""
+def test_capacity_waiting_tracks_space_not_rescheduling() -> None:
+    """The flag clears the moment space frees, before the producer resumes."""
 
     async def scenario() -> None:
-        """Fill the queue, park a put, assert, then release it."""
+        """Fill the queue, park a put, then read without yielding."""
         queue = _ByteQueue(4)
         await queue.put(b"abcd")
         assert not queue.capacity_waiting, (
@@ -261,11 +261,35 @@ def test_capacity_waiting_reports_an_outstanding_put() -> None:
         producer = asyncio.create_task(queue.put(b"efgh"))
         await asyncio.sleep(0)
         assert queue.capacity_waiting, "a parked put must be observable"
+        # A second get would block: the producer has not resumed yet. The
+        # first frees exactly the space it is waiting for, so the flag must
+        # clear here, before the producer can be rescheduled.
         assert await queue.get() == b"abcd", "the parked put must not change the head"
+        assert not queue.capacity_waiting, (
+            "freeing space must clear the wait before the producer resumes"
+        )
         await asyncio.wait_for(producer, timeout=1.0)
         assert not queue.capacity_waiting, (
-            "a put that completed must clear the outstanding wait"
+            "a put that completed must leave no outstanding wait"
         )
+
+    asyncio.run(scenario())
+
+
+def test_capacity_waiting_clears_when_the_reader_closes() -> None:
+    """A closed queue stops reporting a wait and releases the producer."""
+
+    async def scenario() -> None:
+        """Park a put, then close the reader without yielding first."""
+        queue = _ByteQueue(4)
+        await queue.put(b"abcd")
+        producer = asyncio.create_task(queue.put(b"efgh"))
+        await asyncio.sleep(0)
+        assert queue.capacity_waiting, "a parked put must be observable"
+        queue.close_reader()
+        assert not queue.capacity_waiting, "a closed queue must report no wait"
+        await asyncio.wait_for(producer, timeout=1.0)
+        assert await queue.get() is None, "a closed reader must stop its consumer"
 
     asyncio.run(scenario())
 

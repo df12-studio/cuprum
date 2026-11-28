@@ -99,7 +99,7 @@ class _ByteQueue:
     def __init__(self, capacity: int) -> None:
         """Create an empty queue with *capacity* payload bytes of headroom."""
         self._capacity = _validate_buffered_bytes(capacity)
-        self._capacity_waiting = 0
+        self._capacity_waiting = False
         self._items: collections.deque[bytes] = collections.deque()
         self._buffered_bytes = 0
         self._discarded_bytes = 0
@@ -140,22 +140,24 @@ class _ByteQueue:
         Returns
         -------
         int
-            The discarded count. A non-zero value prevents a later
-            ``producer_eof()`` from reporting a clean ``EOF``.
+            The discarded count; a non-zero value prevents a later clean
+            ``EOF``.
         """
         return self._discarded_bytes
 
     @property
     def capacity_waiting(self) -> bool:
-        """Whether a live ``put`` is parked waiting for capacity right now.
+        """Whether a live ``put`` is parked with no space in the queue.
+
+        Clears when the consumer frees space, not when the notified producer
+        resumes, so it never reports a wait that is already over.
 
         Returns
         -------
         bool
-            ``True`` while a ``put`` awaits space; a full queue alone does not
-            prove that, because a read can end exactly at the bound.
+            ``True`` while a ``put`` is parked and no capacity is available.
         """
-        return self._capacity_waiting > 0
+        return self._capacity_waiting
 
     @property
     def ending(self) -> StreamClosure | None:
@@ -170,12 +172,12 @@ class _ByteQueue:
 
     @property
     def failure(self) -> BaseException | None:
-        """The failure stored out of band, if one was recorded.
+        """The producer-side failure stored out of band, if one was recorded.
 
         Returns
         -------
         BaseException | None
-            The producer-side failure, or ``None`` while none was recorded.
+            The recorded failure, or ``None``.
         """
         return self._failure
 
@@ -236,11 +238,11 @@ class _ByteQueue:
             # these statements on this loop.
             if self._capacity - self._buffered_bytes > 0:
                 continue
-            self._capacity_waiting += 1
+            self._capacity_waiting = True
             try:
                 await self._space_ready.wait()
             finally:
-                self._capacity_waiting -= 1
+                self._capacity_waiting = False
 
     async def get(self) -> bytes | None:
         """Return the next queued chunk, or ``None`` once it has no more.
@@ -265,6 +267,7 @@ class _ByteQueue:
             if self._items:
                 item = self._items.popleft()
                 self._buffered_bytes -= len(item)
+                self._capacity_waiting = False
                 self._space_ready.set()
                 return item
             if self._ending is not None:
@@ -282,9 +285,8 @@ class _ByteQueue:
         Returns
         -------
         StreamClosure
-            The published terminal state, including ``FAILED``. A caller that
-            must report the failure reads :attr:`failure` as well, so the queue
-            never raises a caller-facing error of its own.
+            The published terminal state, including ``FAILED``; a caller
+            reporting the failure also reads :attr:`failure`.
         """
         while self._ending is None:
             self._terminal_ready.clear()
@@ -294,26 +296,23 @@ class _ByteQueue:
         return self._ending
 
     def note_eof(self) -> None:
-        """Record that the drain observed the child's genuine end-of-stream.
+        """Record that the drain observed a genuine end, publishing nothing.
 
-        This publishes no terminal state. The drain has not finalized its
-        capture yet, and a finalization failure must be able to publish
-        ``FAILED`` before any reader observes a clean end. :meth:`complete`
-        publishes the end once the drain task succeeds.
+        The drain has not finalized its capture yet, and a finalization failure
+        must be able to publish ``FAILED`` first. :meth:`complete` publishes
+        the end once the drain task succeeds.
         """
         self._eof_observed = True
 
     def complete(self) -> None:
         """Publish the end a successful drain task observed, if it saw one.
 
-        A clean ``EOF`` requires both an observed end and no discarded byte.
-        Settlement may have begun before the drain observed the end — that is
-        the ordinary case, because the exit wait can return before the final
-        read — but if every chunk still fitted the queue, the reader did
-        receive the whole stream and ``EOF`` is the honest state. Any
-        discarded byte makes the terminal state ``TRUNCATED_BY_SETTLEMENT``
-        instead. A drain that never observed an end is left to settlement's
-        own finalization. An already published state is never overwritten.
+        A clean ``EOF`` needs both an observed end and no discarded byte.
+        Settlement often begins before the drain sees the end, because the
+        exit wait can return before the final read; if every chunk still
+        fitted, the reader did receive the whole stream. Any discarded byte
+        publishes ``TRUNCATED_BY_SETTLEMENT`` instead. A drain that saw no end
+        is left to settlement, and a published state is never overwritten.
         """
         if self._ending is not None or not self._eof_observed:
             return
@@ -325,20 +324,19 @@ class _ByteQueue:
     def begin_settlement(self) -> None:
         """Stop waiting for space and wake a producer blocked on capacity.
 
-        This is the provisional half of settlement. It publishes no status:
-        the drain may still reach a clean EOF during the reconciliation
-        window, and :meth:`finalize_settlement` publishes the truncation only
-        for a queue that never got one. A chunk that fits is still enqueued;
-        only the remainder is discarded.
+        The provisional half of settlement: it publishes no status, because
+        the drain may still reach a clean EOF during reconciliation. A chunk
+        that fits is still enqueued; only the remainder is discarded.
         """
         self._settling = True
+        self._capacity_waiting = False
         self._space_ready.set()
 
     def finalize_settlement(self) -> None:
         """Publish ``TRUNCATED_BY_SETTLEMENT`` if no state exists yet.
 
         Called once reconciliation ends, so a reader waiting on a queue that
-        never reached a clean end is released rather than left waiting.
+        never reached a clean end is released.
         """
         if self._ending is None:
             self._publish(StreamClosure.TRUNCATED_BY_SETTLEMENT)
@@ -370,9 +368,8 @@ class _ByteQueue:
     def close_reader(self) -> None:
         """Publish ``READER_CLOSED`` and discard queued items.
 
-        Idempotent, and it never overrides a state already published. The
-        queue's bytes are released because the consumer has said it will not
-        read them, and later live chunks are discarded rather than buffered.
+        Idempotent, and never overrides a state already published. Queued bytes
+        are released and later live chunks are discarded, not buffered.
         """
         self._items.clear()
         self._buffered_bytes = 0
@@ -386,6 +383,7 @@ class _ByteQueue:
         if self._ending is not None:
             return
         self._ending = ending
+        self._capacity_waiting = False
         self._release_waiters()
 
     def _release_waiters(self) -> None:

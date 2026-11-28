@@ -285,7 +285,12 @@ def test_a_cancelled_waiter_leaves_the_settlement_running() -> None:
         with pytest.raises(asyncio.CancelledError):
             await waiter
         result = await handle.kill()
-        assert result.exit_code == -9, f"the child ended as {result.exit_code}"
+        if os.name == "posix":
+            assert result.exit_code == -9, f"the child ended as {result.exit_code}"
+        else:
+            assert result.exit_code != 0, (
+                f"a killed child must not report success, got {result.exit_code}"
+            )
         assert handle.result is not None, "the settlement must still be recorded"
         pending = [
             task
@@ -335,14 +340,14 @@ def test_repeated_cancellation_during_teardown_still_settles(
         holder.cancel()
         if os.name == "posix":
             # The child ignores SIGTERM, so teardown is still inside its grace
-            # window; these repeats land while teardown is already running. On
-            # Windows termination is immediate, so that ordering cannot be
-            # established and only the settlement is asserted below.
+            # window; these repeats land while teardown is already running.
+            # Windows terminates immediately, so the repeats there are issued
+            # as soon as teardown yields rather than at a fixed offset.
             await asyncio.sleep(0.05)
             assert not holder.done(), "teardown must still be running"
+        for _ in range(2):
             holder.cancel()
             await asyncio.sleep(0)
-            holder.cancel()
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(holder, timeout=10.0)
         assert handle.result is not None, "the settlement must still be recorded"
@@ -484,9 +489,15 @@ def test_cancellation_with_blocked_output_reaps_the_child() -> None:
         with pytest.raises(asyncio.CancelledError):
             await holder
         assert handle.result is not None, "teardown must settle the handle"
-        assert handle.result.exit_code in {-15, -9}, (
-            f"the child ended as {handle.result.exit_code}"
-        )
+        if os.name == "posix":
+            assert handle.result.exit_code in {-15, -9}, (
+                f"the child ended as {handle.result.exit_code}"
+            )
+        else:
+            assert handle.result.exit_code != 0, (
+                "a terminated child must not report success, got "
+                f"{handle.result.exit_code}"
+            )
         assert handle.stdout.closure in {
             StreamClosure.EOF,
             StreamClosure.TRUNCATED_BY_SETTLEMENT,

@@ -1983,7 +1983,8 @@ the drain is parked waiting for this reader to make room. `aclose()` closes one
 reader without stopping the child, the other stream, or the capture.
 `capacity_waiting` is diagnostic only: a full queue is not by itself proof of
 backpressure, because a read can end exactly at the bound, whereas the flag is
-true only while a `put` is actually waiting for space.
+true only while a `put` is parked with no space. It clears when the consumer
+frees space, not when the notified producer resumes.
 
 `StreamClosure` has four members:
 

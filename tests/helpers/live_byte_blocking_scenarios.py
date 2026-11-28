@@ -193,14 +193,14 @@ async def repeated_cancellation_during_teardown() -> None:
         holder.cancel()
         if os.name == "posix":
             # The child ignores SIGTERM, so teardown is still inside its grace
-            # window; the later cancels land while teardown is running. On
-            # Windows termination is immediate, so only the settlement below
-            # is portable.
+            # window; the repeats land while teardown is already running.
+            # Windows terminates immediately, so the repeats there are issued
+            # as soon as teardown yields rather than at a fixed offset.
             await asyncio.sleep(0.05)
             _require(not holder.done(), "teardown must still be running")
+        for _ in range(2):
             holder.cancel()
             await asyncio.sleep(0)
-            holder.cancel()
         try:
             await asyncio.wait_for(holder, timeout=10.0)
         except asyncio.CancelledError:

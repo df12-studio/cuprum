@@ -249,27 +249,28 @@ repository, so the budgets are conservative rather than historical.
   #706 in full and merge it. Re-derived with `git diff --numstat` from the
   merge base with `origin/main` (`5d2e4a91`) to the branch head, excluding
   `docs/execplans/**` (this file is outside the measured set, so revising it
-  does not change the totals): 64 files, 7,312 added and 791 deleted lines, for
-  6,521 net lines. By category:
+  does not change the totals): 64 files, 7,348 added and 791 deleted lines, for
+  6,557 net lines. By category:
 
-  - Python: 5,785 net lines over 52 files (2,478 net production over 35 files
-    and 3,307 net tests over 17 files).
-  - Documentation: 696 net lines over nine files, including `CHANGELOG.md`.
+  - Python: 5,818 net lines over 52 files (2,476 net production over 35 files
+    and 3,342 net tests over 17 files).
+  - Documentation: 699 net lines over nine files, including `CHANGELOG.md`.
   - Test fixtures: 39 net lines over two files
     (`tests/features/live_byte_streams.feature` and the Maturin wheel
     snapshot).
   - Configuration: one net line in `pyproject.toml`.
 
   The plan's initial limits were 45 non-ExecPlan files and 3,500 net code
-  lines; the documentation (700) and configuration (50) limits hold. The
-  overage is driven by the acceptance criteria themselves: barrier-driven
-  real-child coverage, both reaping routes, cancellation and cleanup
-  assertions, public typing contracts, and the ADR/design/guide text. No
-  dependency or public interface beyond the issue scope was added. The exact
-  totals change with every source commit, so any later revision must re-derive
-  them with the command above rather than trust the figures. Date/Author:
-  2026-11-28, implementation agent acting on the owner's merge directive;
-  supersedes the earlier, stale derivations.
+  lines. The configuration limit (50) holds, and the documentation limit (700)
+  holds with one line to spare, so no further documentation may be added
+  without recording a separate escalation. The code overage is driven by the
+  acceptance criteria themselves: barrier-driven real-child coverage, both
+  reaping routes, cancellation and cleanup assertions, public typing contracts,
+  and the ADR/design/guide text. No dependency or public interface beyond the
+  issue scope was added. The exact totals change with every source commit, so
+  any later revision must re-derive them with the command above rather than
+  trust the figures. Date/Author: 2026-11-28, implementation agent acting on
+  the owner's merge directive; supersedes the earlier, stale derivations.
 
 - D10. Decision: settlement releases both live queues before the exit wait, not
   at reconciliation. Rationale: a full queue blocks its drain, a full pipe
