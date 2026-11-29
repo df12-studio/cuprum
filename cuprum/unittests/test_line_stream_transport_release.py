@@ -64,6 +64,7 @@ from cuprum.unittests._transport_release_support import (
     _DESCENDANT_LIFETIME_S,
     _WATCHDOG_S,
     BackendTraversal,
+    SpawnRecord,
     assert_descendant_holds_the_pipes,
     assert_output_transports_released,
     assert_released_before_the_descendant_ends,
@@ -612,7 +613,6 @@ def test_a_failing_termination_still_releases_the_descriptors(
     async def run_case() -> None:
         """Fail the start hook and the stop, then read the descriptors."""
         descendant_pid: int | None = None
-        child_pid: int | None = None
         stream: LineStream | None = None
         try:
             with sh.observe(_failing_start_hook(sentinel, pid_file)):
@@ -622,7 +622,6 @@ def test_a_failing_termination_still_releases_the_descriptors(
             assert record.process is not None, (
                 f"{context} never spawned a child through the wrapped entry"
             )
-            child_pid = record.process.pid
             descendant_pid = recorded_descendant_or_fail(pid_file)
             assert record.process.returncode is None, (
                 "a failed stop must leave the child un-reaped, or this case is "
@@ -631,12 +630,33 @@ def test_a_failing_termination_still_releases_the_descriptors(
             assert_descendant_holds_the_pipes(descendant_pid, context=context)
             assert_output_transports_released(record, context=context)
         finally:
-            if stream is not None:
-                with contextlib.suppress(Exception):
-                    await stream.aclose()
-            if child_pid is not None:
-                with contextlib.suppress(ProcessLookupError):
-                    os.kill(child_pid, signal.SIGKILL)
-            reap_descendant(pid_file, descendant_pid)
+            await _reclaim_failed_termination(record, stream, pid_file, descendant_pid)
 
     asyncio.run(run_case())
+
+
+async def _reclaim_failed_termination(
+    record: SpawnRecord,
+    stream: LineStream | None,
+    pid_file: pathlib.Path,
+    descendant_pid: int | None,
+) -> None:
+    """Kill and reap whatever the failed-termination case left running.
+
+    The child is read from the spawn record rather than from a local bound
+    after the assertions, because an unexpected failure before those assertions
+    must still reclaim it: the patched termination never stopped it, so nothing
+    else will. The ``wait4`` owner reaps only when its ``wait`` is awaited, so
+    the kill is followed by that await; otherwise the killed child would stay a
+    zombie in the test process for its remaining lifetime.
+    """
+    if stream is not None:
+        with contextlib.suppress(Exception):
+            await stream.aclose()
+    process = record.process
+    if process is not None and process.returncode is None:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(process.pid, signal.SIGKILL)
+        with contextlib.suppress(TimeoutError, ProcessLookupError):
+            await asyncio.wait_for(process.wait(), _WATCHDOG_S)
+    reap_descendant(pid_file, descendant_pid)
