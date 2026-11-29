@@ -155,80 +155,84 @@ def test_sandbox_purge_skips_a_subprocess_temporary_directory(
 
 
 #: Script the probe runs in a fresh interpreter: import the root conftest with
-#: the sandbox as its working directory, then report what it observed.
+#: the sandbox as its working directory, report what it observed, plant one more
+#: generated directory, then run ``pytest_configure``.
 _CONFTEST_PROBE = (
     "import importlib.util\n"
     "import os\n"
     "import sys\n"
-    "repo = sys.argv[1]\n"
-    "cache = sys.argv[2]\n"
+    "repo, cache, pytest_cache, late = sys.argv[1:5]\n"
     "sys.path.insert(0, repo)\n"
     "spec = importlib.util.spec_from_file_location(\n"
     "    'root_conftest', repo + '/conftest.py'\n"
     ")\n"
     "module = importlib.util.module_from_spec(spec)\n"
     "spec.loader.exec_module(module)\n"
+    "print('bootstrap_phases', sorted(module._BOOTSTRAP_PHASES))\n"
     "print('gone_after_import', not os.path.exists(cache))\n"
+    "print('pytest_cache_gone_after_import', not os.path.exists(pytest_cache))\n"
     "present = sorted(module._PROJECT_MODULES_PRESENT_AT_BOOTSTRAP)\n"
     "print('project_modules_present', present)\n"
+    "os.makedirs(late)\n"
     "module.pytest_configure(None)\n"
+    "print('late_removed_by_configure', not os.path.exists(late))\n"
 )
 
 
-def _sandbox_probe_environment() -> dict[str, str]:
-    """Return the probe's environment: the statistics phase, extension optional."""
-    return {
-        **os.environ,
-        "MUTANT_UNDER_TEST": "stats",
-        "CUPRUM_REQUIRE_RUST_EXTENSION": "",
-    }
-
-
-def test_purge_runs_before_collection_on_a_resumed_run(tmp_path: Path) -> None:
-    """A resumed run purges the cache it copied before listing tests."""
-    (tmp_path / ".git").mkdir()
-    sandbox = tmp_path / "mutants"
+def _run_conftest_probe(
+    sandbox: Path, phase: str, *, in_worktree: bool = True
+) -> subprocess.CompletedProcess[str]:
+    """Import the root conftest in a sandbox and return what the probe printed."""
+    parent = sandbox.parent
+    if in_worktree:
+        (parent / ".git").mkdir(exist_ok=True)
     cache = sandbox / "scripts" / "__pycache__"
-    cache.mkdir(parents=True)
-    (cache / "release.cpython-313.pyc").write_bytes(b"")
-
-    removed = purge_sandbox_generated_directories(
-        sandbox, {"MUTANT_UNDER_TEST": "list_all_tests"}
-    )
-
-    assert "scripts/__pycache__" in removed, (
-        "the collection pass of a resumed run copies also_copy again, so the "
-        f"purge must run there too; removed: {removed}"
-    )
-    assert not cache.exists(), "the copied bytecode must not survive to collection"
-
-
-def test_pytest_configure_purges_the_statistics_sandbox(tmp_path: Path) -> None:
-    """The root conftest runs the purge from ``pytest_configure``."""
-    (tmp_path / ".git").mkdir()
-    sandbox = tmp_path / "mutants"
-    cache = sandbox / "scripts" / "__pycache__"
-    cache.mkdir(parents=True)
+    cache.mkdir(parents=True, exist_ok=True)
     (cache / "release.cpython-313.pyc").write_bytes(b"")
     (sandbox / "scripts" / "release.py").write_text("", encoding="utf-8")
-    # The bootstrap removes __pycache__ itself; this directory survives it, so
-    # the later pytest_configure purge still has something to report.
-    (sandbox / ".pytest_cache").mkdir()
-    (sandbox / ".pytest_cache" / "CACHEDIR.TAG").write_text("", encoding="utf-8")
-
+    pytest_cache = sandbox / ".pytest_cache"
+    pytest_cache.mkdir(exist_ok=True)
+    (pytest_cache / "CACHEDIR.TAG").write_text("", encoding="utf-8")
+    late = sandbox / "scripts" / ".hypothesis"
+    environment = {
+        **os.environ,
+        "MUTANT_UNDER_TEST": phase,
+        "CUPRUM_REQUIRE_RUST_EXTENSION": "",
+    }
     # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv: the
     # running interpreter and a literal probe script, with no shell.
-    result = subprocess.run(
-        [sys.executable, "-I", "-c", _CONFTEST_PROBE, str(repo_root()), str(cache)],
+    return subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            _CONFTEST_PROBE,
+            str(repo_root()),
+            str(cache),
+            str(pytest_cache),
+            str(late),
+        ],
         cwd=sandbox,
-        env=_sandbox_probe_environment(),
+        env=environment,
         capture_output=True,
         text=True,
         check=False,
     )
+
+
+def test_pytest_configure_purges_the_statistics_sandbox(tmp_path: Path) -> None:
+    """The bootstrap and ``pytest_configure`` both purge the sandbox."""
+    sandbox = tmp_path / "mutants"
+    sandbox.mkdir()
+    result = _run_conftest_probe(sandbox, "stats")
+
     assert result.returncode == 0, (
         f"the root conftest must run pytest_configure, got exit "
         f"{result.returncode}: {result.stderr}"
+    )
+    assert "bootstrap_phases ['list_all_tests', 'stats']" in result.stdout, (
+        "the inlined bootstrap must accept the same phases as the shared "
+        f"helper, got: {result.stdout}"
     )
     assert "project_modules_present []" in result.stdout, (
         "neither tests.helpers nor cuprum may be imported before the bootstrap "
@@ -240,12 +244,47 @@ def test_pytest_configure_purges_the_statistics_sandbox(tmp_path: Path) -> None:
         "importing: the purge has to run before any project module is loaded, "
         "or the sandbox can execute the host's bytecode"
     )
-    assert not cache.exists(), (
-        "pytest_configure must purge the sandbox's copied caches: mutmut's "
-        "copytree has no ignore filter, so the host's bytecode otherwise "
-        "reaches the baseline run"
+    assert "pytest_cache_gone_after_import True" in result.stdout, (
+        "the full import-time purge must remove every generated directory, not "
+        "only the interpreter caches, before collection starts"
+    )
+    assert "late_removed_by_configure True" in result.stdout, (
+        "pytest_configure must re-run the purge for anything created after the "
+        "import-time pass; the `or` shortcut must not skip it"
+    )
+    assert "purged 2 generated directories" in result.stdout, (
+        "the report must count the directory removed by the full "
+        "import-time purge and the one pytest_configure removed"
     )
     assert (sandbox / "scripts" / "release.py").is_file(), (
         "the purge must not remove the copied sources"
     )
-    assert "purged 1 generated directories" in result.stdout
+
+
+def test_import_time_purge_runs_in_the_collection_phase(tmp_path: Path) -> None:
+    """A resumed run's collection pass purges the tree it copied again."""
+    sandbox = tmp_path / "mutants"
+    sandbox.mkdir()
+    result = _run_conftest_probe(sandbox, "list_all_tests")
+
+    assert result.returncode == 0, result.stderr
+    assert "gone_after_import True" in result.stdout, (
+        "the collection pass of a resumed run imports every test module, so "
+        "the copied bytecode must be gone before that import"
+    )
+    assert "pytest_cache_gone_after_import True" in result.stdout
+
+
+def test_purge_requires_the_worktree_marker(tmp_path: Path) -> None:
+    """A directory named mutants outside a worktree is never purged."""
+    sandbox = tmp_path / "mutants"
+    sandbox.mkdir()
+    result = _run_conftest_probe(sandbox, "stats", in_worktree=False)
+
+    assert result.returncode == 0, result.stderr
+    assert "gone_after_import False" in result.stdout, (
+        "without a parent .git the conftest must not touch the tree: every "
+        "sandbox subprocess inherits MUTANT_UNDER_TEST"
+    )
+    assert "late_removed_by_configure False" in result.stdout
+    assert "purged" not in result.stdout

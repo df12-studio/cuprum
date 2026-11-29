@@ -31,6 +31,13 @@ from pathlib import Path
 import pytest
 from hypothesis import HealthCheck, settings
 
+#: Phases in which mutmut has populated the sandbox and is about to read it.
+#:
+#: Mirrors ``SANDBOX_PHASES`` in ``tests.helpers.sandbox_hygiene``, which cannot
+#: be imported here: that import would execute ``tests/helpers/__init__`` and
+#: load the helpers before the purge. The probe test pins both values.
+_BOOTSTRAP_PHASES: frozenset[str] = frozenset({"stats", "list_all_tests"})
+
 
 def _purge_imported_bytecode() -> None:
     """Remove copied interpreter caches before any project package is imported.
@@ -41,7 +48,7 @@ def _purge_imported_bytecode() -> None:
     ``__pycache__`` matters here — nothing else is consultable by the import
     system — and the full purge below removes every generated directory.
     """
-    if os.environ.get("MUTANT_UNDER_TEST") != "stats":
+    if os.environ.get("MUTANT_UNDER_TEST") not in _BOOTSTRAP_PHASES:
         return
     root = Path.cwd()
     if root.name != "mutants" or not (root.parent / ".git").exists():
@@ -116,10 +123,9 @@ pytest_plugins = (
 
 
 def _purge_mutation_sandbox() -> None:
-    """Report the import-time purge, re-running it for anything created since."""
-    removed = _MUTATION_SANDBOX_PURGE or purge_sandbox_generated_directories(
-        Path.cwd(), os.environ
-    )
+    """Report everything purged so far, removing anything created since import."""
+    late = purge_sandbox_generated_directories(Path.cwd(), os.environ)
+    removed = (*_MUTATION_SANDBOX_PURGE, *late)
     if removed:
         print(f"mutation sandbox: purged {len(removed)} generated directories")
 
