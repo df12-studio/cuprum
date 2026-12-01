@@ -22,6 +22,7 @@ import typing as typ
 from pathlib import Path
 
 from cuprum import ExecutionContext, StdinStream, StreamClosure
+from cuprum._process_handle.base import _OwnedCommandHandle
 from tests.helpers.live_byte_support import (
     PYTHON as _PYTHON,
 )
@@ -43,6 +44,9 @@ from tests.helpers.live_byte_support import (
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+    from cuprum._process_lifecycle import _TerminationOutcome
+    from cuprum.sh import BytesCommandResult
 
 __all__ = [
     "cancel_context_while_output_blocked",
@@ -171,6 +175,17 @@ async def repeated_cancellation_during_teardown() -> None:
         "time.sleep(30)\n"
     )
     before = _open_fd_count()
+    started = asyncio.Event()
+    original_stop = vars(_OwnedCommandHandle)["_stop"]
+
+    async def marked_stop(
+        self: _OwnedCommandHandle[BytesCommandResult],
+        grace: float | None,
+    ) -> _TerminationOutcome:
+        started.set()
+        return await original_stop(self, grace)
+
+    _OwnedCommandHandle._stop = marked_stop
     handle = await _PYTHON("-c", code, str(marker)).start_bytes(
         context=ExecutionContext(cancel_grace=0.5),
     )
@@ -191,13 +206,10 @@ async def repeated_cancellation_during_teardown() -> None:
         holder = asyncio.create_task(hold())
         await asyncio.sleep(0.05)
         holder.cancel()
-        if os.name == "posix":
-            # The child ignores SIGTERM, so teardown is still inside its grace
-            # window; the repeats land while teardown is already running.
-            # Windows terminates immediately, so the repeats there are issued
-            # as soon as teardown yields rather than at a fixed offset.
-            await asyncio.sleep(0.05)
-            _require(not holder.done(), "teardown must still be running")
+        # Wait for teardown's own first step rather than a fixed offset, so
+        # the repeats land while teardown is running on every platform.
+        await asyncio.wait_for(started.wait(), timeout=10.0)
+        _require(not holder.done(), "teardown must still be running")
         for _ in range(2):
             holder.cancel()
             await asyncio.sleep(0)
@@ -211,6 +223,7 @@ async def repeated_cancellation_during_teardown() -> None:
         _require(handle.result is not None, "teardown must settle the handle")
         _require_clean_teardown(before)
     finally:
+        _OwnedCommandHandle._stop = original_stop
         shutil.rmtree(marker.parent, ignore_errors=True)
 
 

@@ -41,6 +41,7 @@ from cuprum import (
     scoped,
     sh,
 )
+from cuprum._process_handle.base import _OwnedCommandHandle
 from cuprum.capture_policy import BoundedCapture, FileBackedCapture
 from tests.helpers.supervised_scenario import (
     ScenarioResult,
@@ -51,6 +52,7 @@ from tests.helpers.supervised_scenario import (
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from cuprum._process_lifecycle import _TerminationOutcome
     from cuprum.sh import BytesCommandResult, SafeCmdBuilder
 
 _PORTABLE_SCENARIOS = (
@@ -267,6 +269,34 @@ def _wait_for_marker(marker: Path, timeout: float = 10.0) -> None:
         time.sleep(0.01)
 
 
+def _mark_teardown_started(
+    monkeypatch: pytest.MonkeyPatch,
+) -> asyncio.Event:
+    """Record the shared handle teardown's first step.
+
+    The handle clears its cancellation and then stops the child, so wrapping
+    ``_stop`` marks the earliest point at which teardown is provably running,
+    on every platform. The monkeypatch restores the method when the test ends.
+
+    Returns
+    -------
+    asyncio.Event
+        The event set when teardown begins.
+    """
+    started = asyncio.Event()
+    original = _OwnedCommandHandle._stop
+
+    async def marked(
+        handle: _OwnedCommandHandle[BytesCommandResult],
+        grace: float | None,
+    ) -> _TerminationOutcome:
+        started.set()
+        return await original(handle, grace)
+
+    monkeypatch.setattr(_OwnedCommandHandle, "_stop", marked)
+    return started
+
+
 def _open_fd_count() -> int:
     """Count this process's open descriptors."""
     return sum(1 for _ in _FD_DIRECTORY.iterdir())
@@ -305,6 +335,7 @@ def test_a_cancelled_waiter_leaves_the_settlement_running() -> None:
 @pytest.mark.timeout(20)
 def test_repeated_cancellation_during_teardown_still_settles(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Cancelling the owning context again during teardown still settles once."""
     counting = _FD_DIRECTORY.is_dir()
@@ -335,16 +366,15 @@ def test_repeated_cancellation_during_teardown_still_settles(
             async with handle:
                 await asyncio.sleep(30)
 
+        started = _mark_teardown_started(monkeypatch)
         holder = asyncio.create_task(hold())
         await asyncio.sleep(0.05)
         holder.cancel()
-        if os.name == "posix":
-            # The child ignores SIGTERM, so teardown is still inside its grace
-            # window; these repeats land while teardown is already running.
-            # Windows terminates immediately, so the repeats there are issued
-            # as soon as teardown yields rather than at a fixed offset.
-            await asyncio.sleep(0.05)
-            assert not holder.done(), "teardown must still be running"
+        # Wait for teardown's own first step rather than a fixed offset: the
+        # repeats below therefore land while teardown is running, on every
+        # platform.
+        await asyncio.wait_for(started.wait(), timeout=10.0)
+        assert not holder.done(), "teardown must still be running"
         for _ in range(2):
             holder.cancel()
             await asyncio.sleep(0)

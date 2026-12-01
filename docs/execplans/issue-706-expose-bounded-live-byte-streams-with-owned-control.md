@@ -249,16 +249,17 @@ repository, so the budgets are conservative rather than historical.
   #706 in full and merge it. Re-derived with `git diff --numstat` from the
   merge base with `origin/main` (`5d2e4a91`) to the branch head, excluding
   `docs/execplans/**` (this file is outside the measured set, so revising it
-  does not change the totals): 64 files, 7,348 added and 791 deleted lines, for
-  6,557 net lines. By category:
+  does not change the totals): 65 files, 7,393 added and 792 deleted lines, for
+  6,601 net lines. By category:
 
-  - Python: 5,818 net lines over 52 files (2,476 net production over 35 files
-    and 3,342 net tests over 17 files).
+  - Python: 5,861 net lines over 52 files (2,476 net production over 35 files
+    and 3,385 net tests over 17 files).
   - Documentation: 699 net lines over nine files, including `CHANGELOG.md`.
   - Test fixtures: 39 net lines over two files
     (`tests/features/live_byte_streams.feature` and the Maturin wheel
     snapshot).
-  - Configuration: one net line in `pyproject.toml`.
+  - Configuration: one net line in `pyproject.toml`, and one net line in the
+    `Makefile` adding the live-byte module to the extension-gated target list.
 
   The plan's initial limits were 45 non-ExecPlan files and 3,500 net code
   lines. The configuration limit (50) holds, and the documentation limit (700)
