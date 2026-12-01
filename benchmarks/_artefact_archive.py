@@ -153,6 +153,10 @@ def _remove_partial_outputs(
 ) -> None:
     """Remove files written by a failed extraction and their empty directories."""
     for path in reversed(extracted_paths):
+        # A crafted archive can name a file where an earlier member created a
+        # directory, so skip directories rather than masking the write failure.
+        if path.is_dir() and not path.is_symlink():
+            continue
         path.unlink(missing_ok=True)
     for directory in {path.parent for path in extracted_paths}:
         _prune_empty_directories(directory, output_root=output_root)

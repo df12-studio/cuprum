@@ -126,7 +126,7 @@ def test_extract_rejects_member_declaring_more_than_member_budget(
             ),
         )
 
-    assert list(output_dir.iterdir()) == [], "no output should be written"
+    assert not list(output_dir.iterdir()), "no output should be written"
 
 
 def test_extract_rejects_declared_total_above_archive_budget(
@@ -150,7 +150,7 @@ def test_extract_rejects_declared_total_above_archive_budget(
             ),
         )
 
-    assert list(output_dir.iterdir()) == [], "no output should be written"
+    assert not list(output_dir.iterdir()), "no output should be written"
 
 
 def test_extract_rejects_archive_with_too_many_members(
@@ -198,7 +198,7 @@ def test_extract_rejects_high_ratio_member_before_decompression(
             ),
         )
 
-    assert list(output_dir.iterdir()) == [], "no output should be written"
+    assert not list(output_dir.iterdir()), "no output should be written"
 
 
 def test_extract_stops_observed_member_growth_at_member_budget(
@@ -262,12 +262,38 @@ def test_extract_stops_total_growth_and_removes_partial_outputs(
         )
 
     assert second_stream.bytes_read == 16, "the aggregate counter should stop early"
-    assert list(output_dir.iterdir()) == [], (
+    assert not list(output_dir.iterdir()), (
         "the completed and partial members must both be removed"
     )
 
 
-def test_extract_writes_ordinary_baseline_artifacts_within_budgets(
+def test_extract_removes_partial_outputs_after_a_write_failure(
+    tmp_path: pth.Path,
+) -> None:
+    """A member colliding with an existing directory fails and cleans up."""
+    archive_bytes = _zip_bytes({
+        "nested/child.json": b'{"child": true}',
+        "nested": b"not-a-directory",
+    })
+    output_dir = tmp_path / "output"
+
+    with pytest.raises(IsADirectoryError, match="directory"):
+        extract_artefact_archive(
+            archive_bytes=archive_bytes,
+            output_dir=output_dir,
+            limits=ArchiveLimits(
+                max_member_bytes=1024,
+                max_total_bytes=4096,
+                max_members=10,
+            ),
+        )
+
+    assert not list(output_dir.iterdir()), (
+        "cleanup must remove the written child and the blocking directory"
+    )
+
+
+def test_extract_writes_ordinary_baseline_artefacts_within_budgets(
     tmp_path: pth.Path,
 ) -> None:
     """Ordinary nested baseline artefacts extract when every budget is met."""
