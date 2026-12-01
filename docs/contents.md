@@ -158,10 +158,10 @@ and the content boundary.
   proposed decision to keep the serial one-process-per-entry suite, ship an
   opt-in layout runner and session-evidence plugin, and adopt consolidation or
   selective `pytest-xdist` only on matched CI evidence.
-- [ADR-030: Retain default nextest scheduling][adr-030-nextest] - accepted
-  decision to keep nextest's default ordering, grouping, and concurrency,
-  closing #606 as superseded because ADR-027 removed the `compile_tests`
-  binaries it proposed to re-order.
+- [ADR-031: Retain default nextest scheduling][adr-031] - accepted decision to
+  keep nextest's default ordering, grouping, and concurrency, closing #606 as
+  superseded because ADR-027 removed the `compile_tests` binaries it proposed
+  to re-order.
 
 ## Requests for comments
 
@@ -248,7 +248,7 @@ and the content boundary.
 [adr-028]: adrs/adr-0028-detached-command-launch.md
 [adr-029]: adrs/adr-0029-shared-build-resources-and-prepared-cargo-state.md
 [adr-030]: adrs/adr-0030-pytest-session-layout-is-deferred.md
-[adr-030-nextest]: adrs/adr-0030-retain-default-nextest-scheduling.md
+[adr-031]: adrs/adr-0031-retain-default-nextest-scheduling.md
 [local-validation]: local-validation-of-github-actions-with-act-and-pytest.md
 [migration-020]: v0-2-0-migration-guide.md
 [rstest-bdd-guide]: rstest-bdd-users-guide.md

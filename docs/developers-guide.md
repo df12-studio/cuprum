@@ -9223,7 +9223,7 @@ time contracts run as doctests in the ordinary build graph: do not add a
 names `compile_tests` in `[profile.default]` or any named profile.
 `docs/coverage-timeout-tiers.md`, "Retired trybuild compile tier", records the
 cost history behind the rule.
-[ADR-030](adrs/adr-0030-retain-default-nextest-scheduling.md) records the
+[ADR-031](adrs/adr-0031-retain-default-nextest-scheduling.md) records the
 scheduling decision that follows from it. With the long-running binaries gone,
 issue #606's priority and one-slot test-group candidates have no target, so
 nextest's default ordering, grouping, and concurrency stay, and the caller-owned

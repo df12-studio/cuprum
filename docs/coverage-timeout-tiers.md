@@ -61,7 +61,7 @@ queued for the host-wide compiler admission pool. That override was raised from
 belongs to the host rather than the test, so no allowance could bound it. Those
 contracts are now ordinary and `compile_fail` doctests compiled against the
 workspace's existing artefacts, and the override is gone.
-[ADR-030](adrs/adr-0030-retain-default-nextest-scheduling.md) records the
+[ADR-031](adrs/adr-0031-retain-default-nextest-scheduling.md) records the
 scheduling half of that outcome: with the long-running binaries removed, the
 priority and test-group candidates in issue #606 have no target, so nextest's
 default ordering, grouping, and concurrency are retained and pinned.

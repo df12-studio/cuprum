@@ -1,4 +1,4 @@
-# Architectural decision record (ADR) 0030: Retain default nextest scheduling
+# Architectural decision record (ADR) 0031: Retain default nextest scheduling
 
 ## Status
 

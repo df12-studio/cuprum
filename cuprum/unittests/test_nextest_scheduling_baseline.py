@@ -4,7 +4,7 @@ Issue #606 asked whether re-ordering Cuprum's expensive `trybuild` tests would
 shorten the Continuous Integration (CI) critical path. Before the question
 could be measured, ADR-027 moved the compile-time contracts into the ordinary
 build graph and removed the `compile_tests` binaries, their `trybuild`
-dependency, and the `binary(compile_tests)` nextest override. ADR-0030
+dependency, and the `binary(compile_tests)` nextest override. ADR-0031
 therefore retains nextest's default scheduling and records why the experiment
 is superseded.
 
@@ -30,7 +30,7 @@ coverage jobs bind `NEXTEST_TEST_THREADS` and `CARGO_BUILD_JOBS` to
 binding. This module reads only the nextest configuration.
 
 See `docs/coverage-timeout-tiers.md` for the timeout tiers that remain, and
-ADR-0030 for the evidence and the rollback condition.
+ADR-0031 for the evidence and the rollback condition.
 """
 
 from __future__ import annotations
@@ -48,7 +48,7 @@ if typ.TYPE_CHECKING:
 #: The decision record every refusal here points at, so a change that trips one
 #: has to update the decision rather than work around the assertion.
 DECISION_RECORD: typ.Final[str] = (
-    "docs/adrs/adr-0030-retain-default-nextest-scheduling.md"
+    "docs/adrs/adr-0031-retain-default-nextest-scheduling.md"
 )
 
 #: Profile-level keys that change the schedule. A `test-threads = 1` serializes
