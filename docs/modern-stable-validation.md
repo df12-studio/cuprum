@@ -276,7 +276,7 @@ re-ran on the same tree with the existing 1.99.1 pin:
 | `make modern-stable-test`        | 309 passed, 40 skipped (the ignored parity cases)                            |
 | `make modern-stable-doc`         | Passed                                                                       |
 | `make modern-stable-doctest`     | Passed                                                                       |
-| `make modern-stable-extension`   | 367 passed, 11 skipped; 40 boundary parity cases passed                      |
+| `make modern-stable-extension`   | 368 passed, 11 skipped; 40 boundary parity cases passed                      |
 
 The skipped parity cases remain extension-only and run through the dedicated
 parity target inside `make modern-stable-extension`. No speedup is claimed; the
