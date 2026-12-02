@@ -109,24 +109,32 @@ fn minimum_elapsed(input: &[u8]) -> Duration {
     })
 }
 
+/// Assert that measuring `workload` at both sizes stays within the ratio bound.
+fn assert_near_linear(workload: Workload, measure: fn(&[u8]) -> Duration, failure: &str) {
+    let small = workload.build(SMALL_INPUT);
+    let large = workload.build(LARGE_INPUT);
+
+    let small_elapsed = measure(&small).max(FLOOR);
+    let large_elapsed = measure(&large);
+    let bound = small_elapsed.saturating_mul(MAX_RATIO);
+
+    assert!(
+        large_elapsed <= bound,
+        "{workload:?}: {LARGE_INPUT} bytes took {large_elapsed:?} against a {SMALL_INPUT}-byte \
+         baseline of {small_elapsed:?} (bound {MAX_RATIO}x); {failure}"
+    );
+}
+
 #[rstest]
 #[case::all_invalid(Workload::AllInvalid)]
 #[case::alternating_ascii(Workload::AlternatingAscii)]
 #[case::truncated_three_byte(Workload::TruncatedThreeByte)]
 #[case::lone_continuation(Workload::LoneContinuation)]
 fn malformed_input_decodes_in_near_linear_time(#[case] workload: Workload) {
-    let small = workload.build(SMALL_INPUT);
-    let large = workload.build(LARGE_INPUT);
-
-    let small_elapsed = minimum_elapsed(&small).max(FLOOR);
-    let large_elapsed = minimum_elapsed(&large);
-    let bound = small_elapsed.saturating_mul(MAX_RATIO);
-
-    assert!(
-        large_elapsed <= bound,
-        "{workload:?}: decoding {LARGE_INPUT} bytes took {large_elapsed:?} against a \
-         {SMALL_INPUT}-byte baseline of {small_elapsed:?} (bound {MAX_RATIO}x); the decoder may \
-         have regressed to quadratic work"
+    assert_near_linear(
+        workload,
+        minimum_elapsed,
+        "the decoder may have regressed to quadratic work",
     );
 }
 
@@ -166,18 +174,10 @@ fn minimum_single_byte_elapsed(input: &[u8]) -> Duration {
 #[case::all_invalid(Workload::AllInvalid)]
 #[case::alternating_ascii(Workload::AlternatingAscii)]
 fn repeated_single_byte_reads_decode_in_near_linear_time(#[case] workload: Workload) {
-    let small = workload.build(SMALL_INPUT);
-    let large = workload.build(LARGE_INPUT);
-
-    let small_elapsed = minimum_single_byte_elapsed(&small).max(FLOOR);
-    let large_elapsed = minimum_single_byte_elapsed(&large);
-    let bound = small_elapsed.saturating_mul(MAX_RATIO);
-
-    assert!(
-        large_elapsed <= bound,
-        "{workload:?}: {LARGE_INPUT} single-byte reads took {large_elapsed:?} against a \
-         {SMALL_INPUT}-byte baseline of {small_elapsed:?} (bound {MAX_RATIO}x); the output \
-         scratch may have regressed to quadratic page work"
+    assert_near_linear(
+        workload,
+        minimum_single_byte_elapsed,
+        "the output scratch may have regressed to quadratic page work",
     );
 }
 
