@@ -146,8 +146,8 @@ samples, and 2 m 11 s on the cold rebased head, while every test together took
 under 3.1 s warm and 7.307 s cold. Reordering tests can change only the
 test-execution portion, so the whole nextest run is an upper bound on any
 possible saving: a few seconds against a two-to-three-minute compile. That
-bound is small and does not move the critical path, but it is not zero, and
-this record does not claim otherwise.
+bound is small relative to the compile, but these observations do not measure
+critical-path movement, and this record makes no claim about it.
 
 ### Doctest successor
 
@@ -191,8 +191,8 @@ missing measurement as a zero cost.
 
 ### Positive
 
-- The suite keeps nextest's default ordering, which already starts every test
-  within the first three seconds of the run.
+- The suite keeps nextest's default ordering, so no repository-specific
+  priority or group is needed to run it.
 - No configuration claims a scheduling remedy for a binary that no longer
   exists.
 - The guard fails a future priority, group, `test-threads`, or
@@ -277,7 +277,7 @@ The post-merge confirmation procedure is:
    the decision as confirmed.
 
 The machine-readable summary and the historical configuration and target-file
-diffs are attached to the implementation pull request for issue [#606].
+diffs are attached to [PR #739] for issue [#606].
 
 ## Assumptions
 
@@ -292,6 +292,7 @@ diffs are attached to the implementation pull request for issue [#606].
   passing silently.
 
 [#606]: https://github.com/leynos/cuprum/issues/606
+[PR #739]: https://github.com/leynos/cuprum/pull/739
 [ADR-027]: adr-0027-compile-contracts-in-the-build-graph.md
 [test groups]: https://nexte.st/docs/configuration/test-groups/
 [test priorities]: https://nexte.st/docs/configuration/test-priorities/
