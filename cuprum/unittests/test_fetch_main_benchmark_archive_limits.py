@@ -14,11 +14,7 @@ import zlib
 
 import pytest
 
-from benchmarks._artefact_archive import (
-    _EXTRACTION_CHUNK_BYTES,
-    ArchiveLimits,
-    extract_artefact_archive,
-)
+from benchmarks._artefact_archive import ArchiveLimits, extract_artefact_archive
 from cuprum.unittests._artefact_archive_support import (
     archive_limits as _limits,
 )
@@ -53,94 +49,25 @@ def _patch_declared_size(
     return bytes(patched)
 
 
-class _FakeMember:
-    """Minimal ``ZipInfo`` stand-in with a controllable declared size."""
-
-    def __init__(self, filename: str, *, declared_size: int) -> None:
-        """Record the member name and the size the archive declares."""
-        self.filename = filename
-        self.file_size = declared_size
-        self.compress_type = zipfile.ZIP_DEFLATED
-
-    @staticmethod
-    def is_dir() -> bool:
-        """Report that the fake member is a regular file."""
-        return False
-
-
-class _FakeStream:
-    """Source stream that expands to *total* bytes in bounded reads."""
-
-    def __init__(self, *, total: int, chunk: int) -> None:
-        """Record how far the member expands and the per-read increment."""
-        self._remaining = total
-        self._chunk = chunk
-        self.bytes_read = 0
-        self.read_sizes: list[int] = []
-
-    def __enter__(self) -> _FakeStream:
-        """Return this stream for use as a context manager."""
-        return self
-
-    def __exit__(self, *_exc: object) -> None:
-        """Leave the context without suppressing exceptions."""
-
-    def read(self, size: int) -> bytes:
-        """Return the next bounded chunk, or signal EOF."""
-        self.read_sizes.append(size)
-        if self._remaining <= 0:
-            return b""
-        amount = min(size, self._chunk, self._remaining)
-        self._remaining -= amount
-        self.bytes_read += amount
-        return b"x" * amount
-
-
-class _FakeArchive:
-    """Archive stand-in returning prebuilt members and expansion streams."""
-
-    def __init__(
-        self,
-        members: cabc.Sequence[_FakeMember],
-        streams: cabc.Mapping[str, _FakeStream],
-    ) -> None:
-        """Record the members and the stream each member name resolves to."""
-        self._members = members
-        self._streams = streams
-
-    def __enter__(self) -> _FakeArchive:
-        """Return this archive for use as a context manager."""
-        return self
-
-    def __exit__(self, *_exc: object) -> None:
-        """Leave the context without suppressing exceptions."""
-
-    def infolist(self) -> list[_FakeMember]:
-        """Return the declared members in archive order."""
-        return list(self._members)
-
-    def open(self, member: _FakeMember, *, mode: str) -> _FakeStream:
-        """Return the expansion stream registered for *member*."""
-        assert mode == "r", "archive members should be opened for reading"
-        return self._streams[member.filename]
-
-
 def _assert_extraction_rejected(
     tmp_path: pth.Path,
     archive_bytes: bytes,
     *,
     limits: ArchiveLimits,
     match: str,
+    error: type[Exception] = ValueError,
 ) -> None:
     """Assert extraction rejects the archive and publishes nothing."""
     output_dir = tmp_path / "output"
-    with pytest.raises(ValueError, match=match):
+    with pytest.raises(error, match=match):
         extract_artefact_archive(
             archive_bytes=archive_bytes,
             output_dir=output_dir,
             limits=limits,
         )
-    assert not list(output_dir.iterdir()), "no output should be written"
+    assert not output_dir.exists() or not list(output_dir.iterdir()), (
+        "no output should be published"
+    )
 
 
 def test_extract_rejects_member_declaring_more_than_member_budget(
@@ -381,10 +308,10 @@ def test_extract_rejects_compression_without_a_bounded_read(
     )
 
 
-def test_extract_bounds_an_understated_real_member(
+def test_extract_rejects_an_understated_real_member(
     tmp_path: pth.Path,
 ) -> None:
-    """A real archive that understates its size yields only declared bytes."""
+    """A member that expands past its declaration is rejected."""
     content = b"a" * (64 * 1024)
     archive_bytes = _zip_bytes({"understated.json": content})
     assert len(archive_bytes) < 4096, "fixture should be a small archive"
@@ -395,93 +322,118 @@ def test_extract_bounds_an_understated_real_member(
         declared_size=declared_size,
         declared_crc=zlib.crc32(content[:declared_size]),
     )
-    output_dir = tmp_path / "output"
 
-    extracted = extract_artefact_archive(
-        archive_bytes=archive_bytes,
-        output_dir=output_dir,
-        limits=ArchiveLimits(
-            max_member_bytes=4096,
-            max_total_bytes=8192,
-            max_members=10,
-        ),
-    )
-
-    assert [path.name for path in extracted] == ["understated.json"]
-    assert extracted[0].stat().st_size == declared_size, (
-        "the ZIP reader must stop at the declared expansion"
+    _assert_extraction_rejected(
+        tmp_path,
+        archive_bytes,
+        limits=_limits(max_member_bytes=4096, max_total_bytes=8192),
+        match="expands beyond",
+        error=zipfile.BadZipFile,
     )
 
 
-def test_extract_stops_observed_member_growth_at_member_budget(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: pth.Path,
-) -> None:
-    """The streaming counter rejects expansion the declaration understates."""
-    members = [_FakeMember("grows.json", declared_size=8)]
-    stream = _FakeStream(total=64, chunk=8)
-    # The payload only satisfies the directory preflight; the patched reader
-    # supplies the member whose expansion the streaming counter sees.
-    archive_bytes = _zip_bytes({"placeholder.json": b"x"})
-    monkeypatch.setattr(
-        "benchmarks._artefact_archive.zipfile.ZipFile",
-        lambda *_args, **_kwargs: _FakeArchive(members, {"grows.json": stream}),
-    )
+def _central_record(archive_bytes: bytearray) -> int:
+    """Return the first central-directory record's offset."""
+    central = archive_bytes.find(b"PK\x01\x02")
+    assert central >= 0, "fixture should contain a central directory record"
+    return central
 
-    with pytest.raises(ValueError, match="exceeds 16 expanded bytes"):
-        extract_artefact_archive(
-            archive_bytes=archive_bytes,
-            output_dir=tmp_path / "output",
-            limits=ArchiveLimits(
-                max_member_bytes=16,
-                max_total_bytes=100,
-                max_members=10,
+
+def _truncate_deflate(archive_bytes: bytearray) -> None:
+    """Shorten the declared compressed size to truncate the stream."""
+    central = _central_record(archive_bytes)
+    archive_bytes[central + 20 : central + 24] = (4).to_bytes(4, "little")
+
+
+def _corrupt_crc(archive_bytes: bytearray) -> None:
+    """Replace the member CRC with a mismatching value."""
+    central = _central_record(archive_bytes)
+    archive_bytes[central + 16 : central + 20] = (0).to_bytes(4, "little")
+    local = int.from_bytes(archive_bytes[central + 42 : central + 46], "little")
+    archive_bytes[local + 14 : local + 18] = (0).to_bytes(4, "little")
+
+
+def _mismatch_stored_sizes(archive_bytes: bytearray) -> None:
+    """Declare a STORED member smaller than its data."""
+    central = _central_record(archive_bytes)
+    archive_bytes[central + 24 : central + 28] = (1024).to_bytes(4, "little")
+
+
+def _mark_encrypted(archive_bytes: bytearray) -> None:
+    """Set the encryption flag in both headers."""
+    central = _central_record(archive_bytes)
+    archive_bytes[central + 8 : central + 10] = (1).to_bytes(2, "little")
+    local = int.from_bytes(archive_bytes[central + 42 : central + 46], "little")
+    archive_bytes[local + 6 : local + 8] = (1).to_bytes(2, "little")
+
+
+@dc.dataclass(frozen=True, slots=True)
+class _MalformedMember:
+    """Describe one malformed-member fixture and its expected rejection."""
+
+    compression: int
+    mutate: cabc.Callable[[bytearray], None]
+    match: str
+    error: type[Exception]
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param(
+            _MalformedMember(
+                compression=zipfile.ZIP_DEFLATED,
+                mutate=_truncate_deflate,
+                match="truncated",
+                error=zipfile.BadZipFile,
             ),
-        )
-
-    assert stream.bytes_read == 24, "the counter should stop at the first overrun"
-    assert set(stream.read_sizes) == {_EXTRACTION_CHUNK_BYTES}, (
-        "members must stream in bounded chunks"
-    )
-
-
-def test_extract_stops_total_growth_and_removes_partial_outputs(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: pth.Path,
-) -> None:
-    """The aggregate counter rejects an overrun and removes every partial file."""
-    members = [
-        _FakeMember("first.json", declared_size=4),
-        _FakeMember("second.json", declared_size=8),
-    ]
-    first_stream = _FakeStream(total=4, chunk=2)
-    second_stream = _FakeStream(total=64, chunk=8)
-    # The payload only satisfies the directory preflight; the patched reader
-    # supplies the members whose expansion the counters see.
-    archive_bytes = _zip_bytes({"placeholder.json": b"x"})
-    monkeypatch.setattr(
-        "benchmarks._artefact_archive.zipfile.ZipFile",
-        lambda *_args, **_kwargs: _FakeArchive(
-            members,
-            {"first.json": first_stream, "second.json": second_stream},
+            id="truncated-deflate",
         ),
-    )
-    output_dir = tmp_path / "output"
-
-    with pytest.raises(ValueError, match="expanded size exceeds 16 bytes"):
-        extract_artefact_archive(
-            archive_bytes=archive_bytes,
-            output_dir=output_dir,
-            limits=ArchiveLimits(
-                max_member_bytes=32,
-                max_total_bytes=16,
-                max_members=10,
+        pytest.param(
+            _MalformedMember(
+                compression=zipfile.ZIP_DEFLATED,
+                mutate=_corrupt_crc,
+                match="bad CRC",
+                error=zipfile.BadZipFile,
             ),
-        )
+            id="bad-crc",
+        ),
+        pytest.param(
+            _MalformedMember(
+                compression=zipfile.ZIP_STORED,
+                mutate=_mismatch_stored_sizes,
+                match="inconsistent STORED",
+                error=zipfile.BadZipFile,
+            ),
+            id="stored-size-mismatch",
+        ),
+        pytest.param(
+            _MalformedMember(
+                compression=zipfile.ZIP_DEFLATED,
+                mutate=_mark_encrypted,
+                match="encrypted",
+                error=ValueError,
+            ),
+            id="encrypted",
+        ),
+    ],
+)
+def test_extract_rejects_malformed_members(
+    tmp_path: pth.Path,
+    case: _MalformedMember,
+) -> None:
+    """A structurally invalid member is rejected before publication."""
+    archive_bytes = bytearray(
+        _zip_bytes({"member.json": b"a" * 4096}, compression=case.compression)
+    )
+    case.mutate(archive_bytes)
 
-    assert second_stream.bytes_read == 16, "the aggregate counter should stop early"
-    assert not list(output_dir.iterdir()), (
-        "the completed and partial members must both be removed"
+    _assert_extraction_rejected(
+        tmp_path,
+        bytes(archive_bytes),
+        limits=_limits(max_member_bytes=8192, max_total_bytes=8192),
+        match=case.match,
+        error=case.error,
     )
 
 
@@ -567,6 +519,38 @@ def test_extract_preserves_an_existing_file_when_a_later_member_fails(
     assert [path.name for path in output_dir.iterdir()] == ["main-plan.json"], (
         "the staging directory must be removed after failure"
     )
+
+
+def test_publication_failure_preserves_existing_file(tmp_path: pth.Path) -> None:
+    """A directory destination is rejected before any file is published."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    existing = output_dir / "a.json"
+    existing.write_text("keep", encoding="utf-8")
+    (output_dir / "nested").mkdir()
+    archive_bytes = _zip_bytes({
+        "a.json": b'{"new": true}',
+        "nested": b"not-a-directory",
+    })
+
+    with pytest.raises(ValueError, match="destination is a directory"):
+        extract_artefact_archive(
+            archive_bytes=archive_bytes,
+            output_dir=output_dir,
+            limits=ArchiveLimits(
+                max_member_bytes=1024,
+                max_total_bytes=4096,
+                max_members=10,
+            ),
+        )
+
+    assert existing.read_text(encoding="utf-8") == "keep", (
+        "publication must not replace a file before all destinations are valid"
+    )
+    assert sorted(path.name for path in output_dir.iterdir()) == [
+        "a.json",
+        "nested",
+    ], "staging must be removed and the existing entries preserved"
 
 
 def test_extract_replaces_an_existing_destination_on_success(

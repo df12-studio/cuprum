@@ -4,14 +4,13 @@ The HTTP layer caps the compressed download, so this module owns the matching
 expanded-size policy: only STORED and DEFLATED members are accepted, a bounded
 preflight counts central-directory records before ``ZipFile`` allocates them,
 and per-member, whole-archive, and member-count ceilings bound the rest.
-Members are streamed into a staging directory in fixed-size chunks, and the
-staged files are published only after every member has been validated, so a
-rejected archive leaves existing outputs untouched.
+Members are streamed into a staging directory with bounded zlib output chunks,
+and the staged files are published only after every member has been validated,
+so a rejected archive leaves existing outputs untouched.
 """
 
 from __future__ import annotations
 
-import dataclasses as dc
 import io
 import pathlib as pth
 import shutil
@@ -19,26 +18,16 @@ import tempfile
 import typing as typ
 import zipfile
 
+from benchmarks._archive_stream import (
+    ArchiveLimits,
+    _ExpansionBudget,
+    _require_supported_compression,
+    _stream_member_to_disk,
+)
+
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-_EXTRACTION_CHUNK_BYTES = 64 * 1024
-# GitHub caps the compressed artefact download at 64 MiB. A benchmark baseline
-# is a handful of small JSON files, so the expanded budget stays deliberately
-# modest: one member may reach the compressed cap, the whole archive may reach
-# four times that, and an archive may declare at most 1024 entries.
-_MAX_EXPANDED_MEMBER_BYTES = 64 * 1024 * 1024
-_MAX_EXPANDED_ARCHIVE_BYTES = 4 * _MAX_EXPANDED_MEMBER_BYTES
-_MAX_ARCHIVE_MEMBERS = 1024
-# Only these methods have a bounded read path across supported CPython
-# versions. Python 3.14's ZIP reader decompresses BZIP2 and LZMA without an
-# output bound, so a member could allocate its whole expansion before the
-# chunk counter runs. GitHub Actions artefact archives use DEFLATED (or
-# STORED), so rejecting the rest costs no supported input.
-_SUPPORTED_COMPRESSION_METHODS = frozenset({
-    zipfile.ZIP_STORED,
-    zipfile.ZIP_DEFLATED,
-})
 _EOCD_SIGNATURE = b"PK\x05\x06"
 _CENTRAL_DIRECTORY_SIGNATURE = b"PK\x01\x02"
 _EOCD_MIN_BYTES = 22
@@ -48,44 +37,7 @@ _ZIP64_SENTINEL_32 = 0xFFFFFFFF
 _ZIP64_LOCATOR_SIGNATURE = b"PK\x06\x07"
 _ZIP64_LOCATOR_BYTES = 20
 
-
-@dc.dataclass(frozen=True, slots=True)
-class ArchiveLimits:
-    """Expanded-size and member-count ceilings for artefact extraction."""
-
-    max_member_bytes: int = _MAX_EXPANDED_MEMBER_BYTES
-    max_total_bytes: int = _MAX_EXPANDED_ARCHIVE_BYTES
-    max_members: int = _MAX_ARCHIVE_MEMBERS
-
-
 _DEFAULT_ARCHIVE_LIMITS = ArchiveLimits()
-
-
-@dc.dataclass(slots=True)
-class _ExpansionBudget:
-    """Track observed expansion against the configured ceilings."""
-
-    limits: ArchiveLimits
-    total_bytes: int = 0
-
-    def consume(
-        self,
-        *,
-        member_name: str,
-        member_bytes: int,
-        chunk_bytes: int,
-    ) -> None:
-        """Charge one chunk, raising on a per-member or aggregate overrun."""
-        if member_bytes > self.limits.max_member_bytes:
-            msg = (
-                f"archive member {member_name!r} exceeds "
-                f"{self.limits.max_member_bytes} expanded bytes"
-            )
-            raise ValueError(msg)
-        if self.total_bytes + chunk_bytes > self.limits.max_total_bytes:
-            msg = f"archive expanded size exceeds {self.limits.max_total_bytes} bytes"
-            raise ValueError(msg)
-        self.total_bytes += chunk_bytes
 
 
 def _artefact_member_path(*, output_dir: pth.Path, archive_name: str) -> pth.Path:
@@ -219,16 +171,6 @@ def _file_members(
     return [member for member in members if not member.is_dir()]
 
 
-def _require_supported_compression(member: zipfile.ZipInfo) -> None:
-    """Reject a member whose compression method lacks a bounded read path."""
-    if member.compress_type not in _SUPPORTED_COMPRESSION_METHODS:
-        msg = (
-            f"archive member {member.filename!r} uses unsupported compression "
-            f"method {member.compress_type}"
-        )
-        raise ValueError(msg)
-
-
 def _require_declared_expanded_size(
     members: cabc.Sequence[zipfile.ZipInfo],
     *,
@@ -258,26 +200,6 @@ def _require_declared_expanded_size(
         raise ValueError(msg)
 
 
-def _stream_member_to_disk(
-    archive: zipfile.ZipFile,
-    member: zipfile.ZipInfo,
-    sink: typ.IO[bytes],
-    *,
-    budget: _ExpansionBudget,
-) -> None:
-    """Stream *member* into *sink*, charging each chunk to *budget*."""
-    member_bytes = 0
-    with archive.open(member, mode="r") as source:
-        while chunk := source.read(_EXTRACTION_CHUNK_BYTES):
-            member_bytes += len(chunk)
-            budget.consume(
-                member_name=member.filename,
-                member_bytes=member_bytes,
-                chunk_bytes=len(chunk),
-            )
-            sink.write(chunk)
-
-
 def _stage_artefact_members(
     archive_bytes: bytes,
     *,
@@ -301,16 +223,56 @@ def _stage_artefact_members(
             staged = staging_dir / destination.relative_to(output_root)
             staged.parent.mkdir(parents=True, exist_ok=True)
             with staged.open("wb") as sink:
-                _stream_member_to_disk(archive, member, sink, budget=budget)
+                _stream_member_to_disk(archive_bytes, member, sink, budget)
             outputs[destination] = staged
     return outputs
 
 
-def _publish_staged_outputs(outputs: cabc.Mapping[pth.Path, pth.Path]) -> None:
-    """Replace each destination with its fully extracted staged file."""
-    for destination, staged in outputs.items():
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        staged.replace(destination)
+def _backup_existing_outputs(
+    outputs: cabc.Mapping[pth.Path, pth.Path],
+    *,
+    staging_dir: pth.Path,
+) -> dict[pth.Path, pth.Path]:
+    """Copy existing destinations into staging and reject directory targets."""
+    backups: dict[pth.Path, pth.Path] = {}
+    for index, destination in enumerate(outputs):
+        if destination.is_dir():
+            msg = f"extraction destination is a directory: {destination}"
+            raise ValueError(msg)
+        if destination.exists():
+            backup = staging_dir / f".backup-{index}"
+            shutil.copy2(destination, backup)
+            backups[destination] = backup
+    return backups
+
+
+def _rollback_outputs(
+    published: cabc.Sequence[pth.Path],
+    backups: cabc.Mapping[pth.Path, pth.Path],
+) -> None:
+    """Remove newly published files and restore the saved destinations."""
+    for destination in reversed(published):
+        destination.unlink(missing_ok=True)
+    for destination, backup in backups.items():
+        backup.replace(destination)
+
+
+def _publish_staged_outputs(
+    outputs: cabc.Mapping[pth.Path, pth.Path],
+    *,
+    staging_dir: pth.Path,
+) -> None:
+    """Replace each destination, rolling back if publication fails."""
+    backups = _backup_existing_outputs(outputs, staging_dir=staging_dir)
+    published: list[pth.Path] = []
+    try:
+        for destination, staged in outputs.items():
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            staged.replace(destination)
+            published.append(destination)
+    except OSError:
+        _rollback_outputs(published, backups)
+        raise
 
 
 def extract_artefact_archive(
@@ -356,7 +318,7 @@ def extract_artefact_archive(
             output_root=output_root,
             limits=limits,
         )
-        _publish_staged_outputs(outputs)
+        _publish_staged_outputs(outputs, staging_dir=staging_dir)
     finally:
         shutil.rmtree(staging_dir, ignore_errors=True)
     return tuple(outputs)

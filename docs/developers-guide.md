@@ -4525,20 +4525,23 @@ importing the private modules directly.
 
 Benchmarks (`benchmarks/`):
 
-- `benchmarks/_artefact_archive.py` — bounded extraction of downloaded
+- `benchmarks/_archive_stream.py` — bounded member decompression for artefact
+  extraction. Only STORED and DEFLATE members are accepted; DEFLATE is expanded
+  with `zlib.decompressobj` using bounded input and output chunks, and a member
+  that expands past its declared size is rejected at the first excess byte. The
+  writer validates the declared size and CRC and charges observed bytes against
+  the per-member and whole-archive budgets. `ArchiveLimits` carries those
+  ceilings and the member-count ceiling.
+- `benchmarks/_artefact_archive.py` — extraction orchestration for downloaded
   artefact archives. `extract_artefact_archive` rejects member paths that
-  escape the output directory and accepts only STORED and DEFLATED members,
-  because Python 3.14's ZIP reader decompresses BZIP2 and LZMA without an
-  output bound. A preflight walks the central directory without allocating a
-  `ZipInfo` per entry and rejects an archive over the member-count ceiling
-  before `ZipFile` parses it. The function then enforces the configured
-  per-member and whole-archive expanded-byte ceilings from the archive's
-  declarations before decompressing anything, and streams each member in 64 KiB
-  chunks while charging observed bytes against the same budgets. Members are
-  staged in a temporary directory inside the output directory and published
-  only after every member has been extracted and validated, so a rejected
-  archive leaves existing outputs untouched. `ArchiveLimits` carries the
-  per-member, whole-archive, and member-count ceilings.
+  escape the output directory and walks the central directory without
+  allocating a `ZipInfo` per entry, so an archive over the member-count ceiling
+  is rejected before `ZipFile` parses it. Declared expanded sizes are checked
+  before decompression. Members are staged in a temporary directory inside the
+  output directory and published only after every member has been extracted and
+  validated; a publication failure restores existing destinations and removes
+  newly published files, and a rejected archive leaves existing outputs
+  untouched.
 - `benchmarks/_github_http.py` — authenticated GitHub request construction,
   bounded response reads, retries, and cross-origin redirect policy for
   benchmark baseline discovery and downloads. `_load_bounded_response_bytes`
