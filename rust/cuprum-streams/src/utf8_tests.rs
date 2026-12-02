@@ -49,8 +49,7 @@ struct NamedInput {
 /// two-split matrix alone perform 131,841 decodes, and that matrix also runs
 /// under Miri. This row therefore stays short, while [`LONG_INVALID_RUN`]
 /// supplies long-run coverage to the single-shot test only. Long-run scaling is
-/// pinned natively by `utf8_scaling_tests.rs`, which is compiled out under
-/// Miri.
+/// pinned natively by `utf8_scaling_tests.rs`, which is compiled out under Miri.
 const INVALID_RUN: [u8; 8] = [0xff; 8];
 
 /// Borrowed form of [`INVALID_RUN`] for the named-row table.

@@ -3,13 +3,10 @@
 The file-backed oracle can only request a fixed read size, so its CPython
 schedule is an expected schedule rather than an observed read trace. These
 tests write one chunk at a time to a pipe and wait for the native consumer to
-drain it before writing the next. The consumer's buffer is at least as large as
-the payload, so a POSIX read returns the whole drained chunk; only an
-interrupted read can split it, and the native loop retries those. The test
-therefore requests the generated boundaries, and CPython's incremental decoder
-is evaluated on the same sequence for comparison. It does not record the native
-read lengths: a split read would only make the comparison finer, so the parity
-assertion remains valid.
+drain it before writing the next. The test requests those boundaries and
+compares the resulting output; it does not record the native read lengths or
+assert the native read trace. A split read would only make the comparison
+finer, so the parity assertion remains valid.
 """
 
 from __future__ import annotations
@@ -105,7 +102,7 @@ def _write_chunks(
 
 
 def _consume_via_pipe(payload: bytes, boundaries: list[int]) -> str:
-    """Consume ``payload`` so each chunk is one native read, then return the text."""
+    """Offer each chunk separately, then return the native consumer's text."""
     read_fd, write_fd = os.pipe()
     try:
         process = subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed interpreter and script argv.
