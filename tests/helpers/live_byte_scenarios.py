@@ -87,6 +87,11 @@ async def prefix_before_input() -> None:
     _require(result.ok, f"the child exited {result.exit_code}")
 
 
+def _mark(step: str) -> None:
+    """Report a scenario step on stderr, which the supervisor captures."""
+    print(f"step:{step}", file=sys.stderr, flush=True)
+
+
 async def independent_eof() -> None:
     """Observe stdout EOF while stderr and the child remain live."""
     released = asyncio.Event()
@@ -96,10 +101,14 @@ async def independent_eof() -> None:
         await released.wait()
         yield b"go\n"
 
+    # Closing fd 1 explicitly, then pointing it at devnull, is what makes the
+    # pipe's write end close while the child remains alive. Closing only the
+    # Python stream is not enough: stdio streams are opened with closefd off.
     code = (
         "import os, sys\n"
         "sys.stdout.buffer.write(b'out')\n"
         "sys.stdout.buffer.flush()\n"
+        "os.close(1)\n"
         "null = os.open(os.devnull, os.O_WRONLY)\n"
         "os.dup2(null, 1)\n"
         "sys.stdin.buffer.readline()\n"
@@ -109,14 +118,21 @@ async def independent_eof() -> None:
     async with await _PYTHON("-c", code).start_bytes(
         stdin=StdinStream(produce()),
     ) as handle:
-        out = await _read_all(handle.stdout)
+        # Bound each observation below the supervisor's watchdog so a stall on
+        # one platform reports which step it was, not just a killed process.
+        _mark("reading-stdout")
+        out = await asyncio.wait_for(_read_all(handle.stdout), timeout=10.0)
+        _mark("stdout-eof")
         _require(out == b"out", f"stdout was {out!r}")
         _require(handle.stdout.closure is StreamClosure.EOF, "stdout must reach EOF")
         _require(handle.stderr.closure is None, "stderr must remain live")
         _require(handle.result is None, "the child must still be running")
+        _mark("releasing-stdin")
         released.set()
-        err = await _read_all(handle.stderr)
-        result = await handle.wait()
+        err = await asyncio.wait_for(_read_all(handle.stderr), timeout=10.0)
+        _mark("stderr-eof")
+        result = await asyncio.wait_for(handle.wait(), timeout=10.0)
+        _mark("settled")
     _require(err == b"err", f"stderr was {err!r}")
     _require(result.stderr == b"err", "capture must equal the live bytes")
 
