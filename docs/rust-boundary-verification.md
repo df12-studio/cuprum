@@ -603,10 +603,12 @@ accounting was empty.
 The verification step itself ran 02:24:07Z–02:34:53Z (10m46s) for the first
 dispatch, 04:20:25Z–04:31:22Z (10m57s) for the second, and 06:20:37Z–06:30:52Z
 (10m15s) for the assessed-head dispatch. The corresponding job durations were
-11m18s, 12m24s, and 11m39s. All three dispatches used the GitHub-hosted
-`ubuntu-latest` label and the installer's `ubuntu2404` image argument. The
-first dispatch's failing harness last recorded `converting SSA`
-(`Runtime Convert SSA: 5.06925s`) before the watchdog stopped it.
+11m18s, 12m24s, and 11m39s. All three dispatches ran on the GitHub-hosted
+`ubuntu-latest` label; the job logs identify the actual runner image as
+`ubuntu-26.04` (`20261122.9.1`). The installer's `ubuntu2404` argument is its
+archive-cache image label, not the runner image. The first dispatch's failing
+harness last recorded `converting SSA` (`Runtime Convert SSA: 5.06925s`) before
+the watchdog stopped it.
 
 Table 4. Per-harness supervised Kani measurements from the three dispatches.
 
@@ -615,7 +617,7 @@ Each run cell is
 MemAvailable, oom_kill delta`.
 Memory is MiB. `n/a` means the five-second sampler took no sample before the
 harness finished. The shared cgroup `memory.peak` reached 15,207 MiB in the
-first dispatch, 14,807 MiB in the second, and 14,938 MiB in the assessed-head
+first dispatch, 14,808 MiB in the second, and 14,938 MiB in the assessed-head
 dispatch; it is shared with the rest of the job and is not a per-harness peak.
 
 | Harness                                                                                | Run 46793561881 (first)                                          | Run 46808381613 (second)                                 | Run 46823825118 (assessed head)                          |
