@@ -212,6 +212,7 @@ PYTEST_TARGETS ?= cuprum/unittests/test_*.py \
   scripts/tests/test_cargo_workspace_state.py \
   scripts/tests/test_check_fmt_import_order_contract.py \
   scripts/tests/test_check_kani_inventory.py \
+  scripts/tests/test_check_kani_inventory_validation.py \
   scripts/tests/test_install_pypy312.py \
   scripts/tests/test_prepare_cargo_state.py \
   scripts/tests/test_pytest_*.py \

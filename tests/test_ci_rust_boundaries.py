@@ -239,6 +239,16 @@ def test_boundary_kani_runs_each_harness_through_the_supervisor() -> None:
     assert "KANI_LIBRARY_PATH" not in tokens, (
         "the supervisor derives the release's library path itself"
     )
+    checker_index = tokens.index("scripts/check_kani_inventory.py")
+    supervisor_run = [
+        index for index, word in enumerate(tokens) if word == "harnesses"
+    ][1]
+    assert checker_index < supervisor_run, (
+        "the inventory must be checked before the supervisor runs the proofs"
+    )
+    assert not any(
+        word == "-" or word.startswith("-$(UV_RUN_ENV)") for word in tokens
+    ), "a make error-ignore prefix would let a failed inventory check continue"
 
 
 def test_shared_installer_calls_use_the_repository_pin() -> None:

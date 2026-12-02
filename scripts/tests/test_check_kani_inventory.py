@@ -16,9 +16,7 @@ checked by ``scripts/check_kani_inventory.py`` at the start of
 from __future__ import annotations
 
 import dataclasses as dc
-import json
 import re
-import typing as typ
 from collections import Counter
 from pathlib import Path
 
@@ -32,9 +30,7 @@ from scripts.check_kani_inventory import (
     compare_identities,
     read_expected_identities,
 )
-
-if typ.TYPE_CHECKING:
-    import collections.abc as cabc
+from scripts.tests.kani_inventory_support import run_checker, write_inventory
 
 ROOT = Path(__file__).resolve().parents[2]
 HARNESSES = ROOT / "tools/kani/HARNESSES"
@@ -85,7 +81,7 @@ def test_matching_inventory_succeeds(
 ) -> None:
     """A document naming the reviewed identities passes."""
     identities = ("cuprum-native-io::kani_proofs::one", "cuprum-streams::two")
-    code = _run(tmp_path, expected=identities, actual=identities)
+    code = run_checker(tmp_path, expected=identities, actual=identities)
     captured = capsys.readouterr()
     assert code == 0, f"matching inventory failed: {captured.err}"
     assert "matches 2 reviewed harness identities" in captured.out, (
@@ -99,7 +95,7 @@ def test_cyclopts_entry_point_parses_the_documented_flags(tmp_path: Path) -> Non
     inventory = tmp_path / "inventory.json"
     identities = ("p::a", "p::b")
     expected.write_text("\n".join(identities) + "\n", encoding="utf-8")
-    _write_inventory(inventory, identities)
+    write_inventory(inventory, identities)
     code = check_kani_inventory.app(
         tokens=[
             "--inventory",
@@ -112,83 +108,66 @@ def test_cyclopts_entry_point_parses_the_documented_flags(tmp_path: Path) -> Non
     assert code == 0, f"the documented CLI flags must parse, got {code!r}"
 
 
-def test_a_missing_identity_is_named(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param(
+            (
+                ("p::present", "p::absent"),
+                ("p::present",),
+                ("missing from inventory: p::absent",),
+            ),
+            id="missing",
+        ),
+        pytest.param(
+            (
+                ("p::proof", "p::proof"),
+                ("p::proof", "p::proof"),
+                ("duplicate reviewed identity: p::proof (2 occurrences)",),
+            ),
+            id="duplicate-reviewed",
+        ),
+        pytest.param(
+            (
+                ("p::proof",),
+                ("p::proof", "p::proof"),
+                ("duplicate inventory identity: p::proof (2 occurrences)",),
+            ),
+            id="duplicate-inventory",
+        ),
+        pytest.param(
+            (
+                ("p::present",),
+                ("p::present", "p::unreviewed"),
+                ("unexpected in inventory: p::unreviewed",),
+            ),
+            id="unexpected",
+        ),
+        pytest.param(
+            (
+                ("p::before",),
+                ("p::after",),
+                (
+                    "missing from inventory: p::before",
+                    "unexpected in inventory: p::after",
+                ),
+            ),
+            id="substitution",
+        ),
+    ],
+)
+def test_inventory_problems_are_named(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    case: tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]],
 ) -> None:
-    """A reviewed identity absent from discovery must be reported by name."""
-    code = _run(
-        tmp_path,
-        expected=("p::present", "p::absent"),
-        actual=("p::present",),
-    )
-    assert code == 1, "a missing reviewed identity must fail the check"
-    assert "missing from inventory: p::absent" in capsys.readouterr().err, (
-        "the failure must name the identity that discovery did not find"
-    )
-
-
-def test_a_duplicate_reviewed_identity_is_named(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """A repeated reviewed line is a failure even when discovery repeats it."""
-    code = _run(
-        tmp_path,
-        expected=("p::proof", "p::proof"),
-        actual=("p::proof", "p::proof"),
-    )
-    assert code == 1, "a duplicate reviewed identity must fail the check"
-    assert "duplicate reviewed identity: p::proof (2 occurrences)" in (
-        capsys.readouterr().err
-    ), "the failure must name the duplicated identity and its count"
-
-
-def test_a_duplicate_inventory_identity_is_named(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """A document that names one proof twice must fail by name."""
-    code = _run(
-        tmp_path,
-        expected=("p::proof",),
-        actual=("p::proof", "p::proof"),
-    )
-    assert code == 1, "a duplicate discovered identity must fail the check"
-    assert "duplicate inventory identity: p::proof (2 occurrences)" in (
-        capsys.readouterr().err
-    ), "the failure must name the duplicated discovered identity"
-
-
-def test_an_unexpected_identity_is_named(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """A newly discovered proof must not pass unreviewed."""
-    code = _run(
-        tmp_path,
-        expected=("p::present",),
-        actual=("p::present", "p::unreviewed"),
-    )
-    assert code == 1, "an unreviewed discovered identity must fail the check"
-    assert "unexpected in inventory: p::unreviewed" in capsys.readouterr().err, (
-        "the failure must name the identity that needs review"
-    )
-
-
-def test_an_equal_count_substitution_is_missing_and_unexpected(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """A rename must report both the old and new identities."""
-    code = _run(
-        tmp_path,
-        expected=("p::before",),
-        actual=("p::after",),
-    )
+    """Every mismatch fails and names each missing, duplicate or unexpected id."""
+    expected, actual, messages = case
+    code = run_checker(tmp_path, expected=expected, actual=actual)
     captured = capsys.readouterr()
-    assert code == 1, "an equal-count substitution must fail the check"
-    assert "missing from inventory: p::before" in captured.err, (
-        "the failure must name the identity the review expected"
-    )
-    assert "unexpected in inventory: p::after" in captured.err, (
-        "the failure must name the identity discovery reported instead"
-    )
+    assert code == 1, f"the mismatch must fail the check: {expected!r} vs {actual!r}"
+    for message in messages:
+        assert message in captured.err, f"the failure must name {message!r}"
 
 
 def test_malformed_json_fails_closed(
@@ -213,7 +192,7 @@ def test_an_unqualified_reviewed_line_is_refused(
     expected = tmp_path / "HARNESSES"
     inventory = tmp_path / "inventory.json"
     expected.write_text("proof\n", encoding="utf-8")
-    _write_inventory(inventory, ("p::proof",))
+    write_inventory(inventory, ("p::proof",))
     code = check_kani_inventory.main(inventory, expected)
     assert code == 1, "an unqualified reviewed identity must fail the check"
     assert "is not a package-qualified identity" in capsys.readouterr().err, (
@@ -251,52 +230,6 @@ def test_compare_identities_matches_multiset_semantics(
     assert problems == compare_identities(
         list(reversed(expected)), list(reversed(actual))
     ), "the problem list must not depend on input order"
-
-
-def _run(
-    tmp_path: Path,
-    *,
-    expected: cabc.Sequence[str],
-    actual: cabc.Sequence[str],
-) -> int:
-    """Write one pair of files and run the checker over them."""
-    expected_path = tmp_path / "HARNESSES"
-    inventory_path = tmp_path / "inventory.json"
-    expected_path.write_text("\n".join(expected) + "\n", encoding="utf-8")
-    _write_inventory(inventory_path, actual)
-    return check_kani_inventory.main(inventory_path, expected_path)
-
-
-def _write_inventory(path: Path, identities: cabc.Sequence[str]) -> None:
-    """Write a version-1 document carrying ``identities``."""
-    path.write_text(
-        json.dumps(_document(identities), indent=2),
-        encoding="utf-8",
-    )
-
-
-def _document(identities: cabc.Sequence[str]) -> dict[str, object]:
-    """Build a version-1 inventory document from package-qualified names."""
-    packages: dict[str, list[dict[str, object]]] = {}
-    for identity in identities:
-        package, _, harness = identity.partition("::")
-        packages.setdefault(package, []).append({
-            "package": package,
-            "target": package.replace("-", "_"),
-            "target_kind": "lib",
-            "harness": harness,
-            "source": "src/proofs.rs",
-            "line": 1,
-            "conditional": False,
-            "attributes": ["kani::proof"],
-        })
-    return {
-        "schema": 1,
-        "packages": [
-            {"package": package, "harnesses": entries}
-            for package, entries in packages.items()
-        ],
-    }
 
 
 def _source_identities() -> tuple[str, ...]:
