@@ -45,6 +45,8 @@ _EOCD_MIN_BYTES = 22
 _EOCD_MAX_COMMENT_BYTES = 0xFFFF
 _CENTRAL_DIRECTORY_RECORD_BYTES = 46
 _ZIP64_SENTINEL_32 = 0xFFFFFFFF
+_ZIP64_LOCATOR_SIGNATURE = b"PK\x06\x07"
+_ZIP64_LOCATOR_BYTES = 20
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -114,21 +116,37 @@ def _require_archive_member_count(
 
 def _locate_eocd(archive_bytes: bytes) -> int:
     """Return the offset of the archive's end-of-central-directory record."""
-    search_end = len(archive_bytes)
-    search_start = max(0, search_end - (_EOCD_MIN_BYTES + _EOCD_MAX_COMMENT_BYTES))
-    while (
-        offset := archive_bytes.rfind(_EOCD_SIGNATURE, search_start, search_end)
-    ) >= 0:
-        if offset + _EOCD_MIN_BYTES <= len(archive_bytes):
-            comment_length = int.from_bytes(
-                archive_bytes[offset + 20 : offset + 22],
-                "little",
-            )
-            if offset + _EOCD_MIN_BYTES + comment_length == len(archive_bytes):
-                return offset
-        search_end = offset
-    msg = "archive has no end-of-central-directory record"
-    raise ValueError(msg)
+    search_start = max(
+        0,
+        len(archive_bytes) - (_EOCD_MIN_BYTES + _EOCD_MAX_COMMENT_BYTES),
+    )
+    offset = archive_bytes.rfind(_EOCD_SIGNATURE, search_start)
+    if offset < 0:
+        msg = "archive has no end-of-central-directory record"
+        raise ValueError(msg)
+    if offset + _EOCD_MIN_BYTES > len(archive_bytes):
+        msg = "archive end-of-central-directory record is truncated"
+        raise ValueError(msg)
+    comment_length = int.from_bytes(
+        archive_bytes[offset + 20 : offset + 22],
+        "little",
+    )
+    if offset + _EOCD_MIN_BYTES + comment_length != len(archive_bytes):
+        # ZipFile follows the final signature, so falling back to an earlier
+        # record would count a directory the reader never uses.
+        msg = "archive end-of-central-directory records are ambiguous"
+        raise ValueError(msg)
+    return offset
+
+
+def _has_zip64_locator(archive_bytes: bytes, eocd_offset: int) -> bool:
+    """Return whether a ZIP64 locator immediately precedes the end record."""
+    locator_offset = eocd_offset - _ZIP64_LOCATOR_BYTES
+    if locator_offset < 0:
+        return False
+    return (
+        archive_bytes[locator_offset : locator_offset + 4] == _ZIP64_LOCATOR_SIGNATURE
+    )
 
 
 def _directory_bounds(archive_bytes: bytes, eocd_offset: int) -> tuple[int, int]:
@@ -141,7 +159,9 @@ def _directory_bounds(archive_bytes: bytes, eocd_offset: int) -> tuple[int, int]
         archive_bytes[eocd_offset + 16 : eocd_offset + 20],
         "little",
     )
-    if _ZIP64_SENTINEL_32 in {directory_size, directory_offset}:
+    if _ZIP64_SENTINEL_32 in {directory_size, directory_offset} or _has_zip64_locator(
+        archive_bytes, eocd_offset
+    ):
         msg = "ZIP64 archives are not supported"
         raise ValueError(msg)
     # ZipFile tolerates data prepended before an otherwise valid archive by
