@@ -19,13 +19,18 @@ import typing as typ
 
 import pytest
 
+from tests.helpers.ci_env_precedence import vcpu_budget_defects
 from tests.helpers.ci_runners import (
     GENERATE_COVERAGE,
     ROOT,
+    UBICLOUD_LABEL,
+    UBICLOUD_VCPUS,
     expand,
     job,
+    job_env,
     step_inputs,
     steps,
+    workflow_env,
 )
 
 if typ.TYPE_CHECKING:
@@ -143,6 +148,85 @@ def test_coverage_keeps_the_warnings_posture_and_core_budget(
             f"{workflow_name}:{job_name} must bound {name} by {VCPU_EXPRESSION}, "
             f"got {environment.get(name)!r}"
         )
+
+
+@pytest.mark.parametrize(("workflow_name", "job_name"), COVERAGE_JOBS)
+def test_the_coverage_thread_budget_is_the_billed_vcpu_count(
+    workflow_name: str, job_name: str
+) -> None:
+    """Tie the coverage thread budget to the runner shape it is billed for.
+
+    Both coverage jobs derive `CARGO_BUILD_JOBS` and `NEXTEST_TEST_THREADS`
+    from `LINUX_RUNNER_VCPUS`, so that binding is only meaningful while the
+    inherited value states the runner's real core count. A job-level
+    declaration is visible to the expressions and must equal the billed count;
+    a step-level declaration is evaluated after them and is refused outright.
+    `ci.yml`'s workflow value is pinned by `test_ci_worker_bounds.py`, which
+    does not read `coverage-main.yml`.
+    """
+    step_env = _coverage_step(workflow_name, job_name).get("env")
+    assert isinstance(step_env, dict), (
+        f"{workflow_name}:{job_name} coverage must declare step env"
+    )
+    defects = vcpu_budget_defects(
+        workflow_env(workflow_name),
+        job_env(workflow_name, job_name),
+        step_env,
+        str(UBICLOUD_VCPUS),
+    )
+    assert not defects, (
+        f"{workflow_name}:{job_name} must derive its thread budget from the "
+        f"{UBICLOUD_VCPUS} vCPU of {UBICLOUD_LABEL}; got {defects}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("workflow", "job", "step", "expected"),
+    [
+        pytest.param({"LINUX_RUNNER_VCPUS": "2"}, {}, {}, [], id="workflow-only"),
+        pytest.param(
+            {"LINUX_RUNNER_VCPUS": "2"},
+            {"LINUX_RUNNER_VCPUS": "2"},
+            {},
+            [],
+            id="job-equal",
+        ),
+        pytest.param(
+            {"LINUX_RUNNER_VCPUS": "2"},
+            {"LINUX_RUNNER_VCPUS": "4"},
+            {},
+            ["inherited-value"],
+            id="job-shadows-workflow",
+        ),
+        pytest.param(
+            {"LINUX_RUNNER_VCPUS": "2"},
+            {"LINUX_RUNNER_VCPUS": "4"},
+            {"LINUX_RUNNER_VCPUS": "2"},
+            ["step-declaration", "inherited-value"],
+            id="step-declaration-cannot-shadow",
+        ),
+        pytest.param({}, {}, {}, ["inherited-value"], id="undeclared"),
+    ],
+)
+def test_the_vcpu_budget_scanner_reports_each_defect(
+    *,
+    workflow: dict[str, object],
+    job: dict[str, object],
+    step: dict[str, object],
+    expected: list[str],
+) -> None:
+    """Each defect must be seen, or the live assertion proves nothing.
+
+    `job-shadows-workflow` is the row a workflow-only reader gets wrong.
+    `step-declaration-cannot-shadow` is the counterexample from the review: a
+    step declaring the billed value still leaves the expressions reading the
+    job's value, so both defects must be reported.
+    """
+    found = vcpu_budget_defects(workflow, job, step, "2")
+    assert found == expected, (
+        f"the scanner reported {found} for workflow {workflow}, job {job} "
+        f"and step {step}, not {expected}"
+    )
 
 
 def test_no_other_job_executes_the_rust_suite() -> None:

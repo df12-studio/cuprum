@@ -774,6 +774,10 @@ as "no steps" would let every "no step does X" contract over it pass having
 read nothing. `tests/helpers/ci_run_scripts.py` sweeps workflows, jobs, and
 steps for `run:` scripts, returning each script with the location that holds
 it, and reports its own emptiness for the same reason.
+`tests/helpers/ci_env_precedence.py` reads the environment a step's expressions
+inherit — job values over workflow values — and reports a same-step declaration
+of a variable those expressions derive from, which GitHub merges too late to
+affect them.
 
 These boundaries have their own contracts, driven with synthetic input:
 `tests/test_ci_makefile_boundaries.py` for the Makefile readers and
@@ -1180,6 +1184,18 @@ workflow carries a literal count, and `tests/test_ci_worker_bounds.py` refuses
 one, along with any `--jobs 1` or `CARGO_BUILD_JOBS` assignment in the Makefile.
 `TEST_JOBS` stays: it is nextest's test-thread count, not a Cargo build limit.
 Raising the label means raising the constant in the same change.
+
+Both coverage jobs declare `LINUX_RUNNER_VCPUS` once, at workflow level, and
+derive `CARGO_BUILD_JOBS` and `NEXTEST_TEST_THREADS` from it through
+`${{ env.LINUX_RUNNER_VCPUS }}`. GitHub evaluates a step's `env` expressions
+against the inherited workflow and job environment, before merging that same
+step's own entries. A step-level declaration is therefore invisible to the
+expressions it would be meant to size, so declare the constant in the workflow
+or at job level; a step-level declaration is refused.
+`tests/helpers/ci_env_precedence.py` reads the inherited value (job over
+workflow) and reports each defect, and
+`tests/test_ci_test_coverage_overlap.py::test_the_coverage_thread_budget_is_the_billed_vcpu_count`
+enforces the rule for both workflows.
 
 pytest stays serial. `PYTEST_WORKERS` defaults to `0` and the coverage action
 runs with `pytest-workers: ''`, because the batches compile and reuse the same
@@ -9223,6 +9239,14 @@ time contracts run as doctests in the ordinary build graph: do not add a
 names `compile_tests` in `[profile.default]` or any named profile.
 `docs/coverage-timeout-tiers.md`, "Retired trybuild compile tier", records the
 cost history behind the rule.
+[ADR-031](adrs/adr-0031-retain-default-nextest-scheduling.md) records the
+scheduling decision that follows from it. With the long-running binaries gone,
+issue #606's priority and one-slot test-group candidates have no target, so
+nextest's default ordering, grouping, and concurrency stay, and the caller-owned
+`NEXTEST_TEST_THREADS` setting is the only concurrency control.
+`cuprum/unittests/test_nextest_scheduling_baseline.py` refuses a priority, a
+test group, or a profile `test-threads` or `threads-required`; a legitimate
+future use must update the decision record first.
 
 Doctests in a module compiled only under `cfg(windows)`, such as the
 synchronous-handle cases on `read_once` and `write_once` in
