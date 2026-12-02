@@ -5,7 +5,12 @@ members = ["cuprum-rust", "cuprum-streams", "cuprum-native-io"]
 [workspace.package]
 # This public compatibility contract also supplies Clippy's MSRV-aware lints
 # when Linux debug linting uses the separately pinned dev-fast nightly.
-rust-version = "1.87.0"
+#
+# `std::io::pipe` set the previous 1.87.0 floor; `encoding_rs` 0.8.44, which
+# now owns incremental UTF-8 replacement decoding, declares Rust 1.88. The
+# floor moves together with that dependency rather than adding a historical
+# version exclusion.
+rust-version = "1.88.0"
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }

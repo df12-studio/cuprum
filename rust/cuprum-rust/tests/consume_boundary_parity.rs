@@ -6,8 +6,8 @@
 //! with the fallback rather than with a copy of itself.
 //!
 //! The whole file is `#[ignore]`d and runs only through `make
-//! test-boundary-parity`, which selects the three ignored tests, runs them, and
-//! fails unless the run reports exactly 30 tests. Ordinary `make test` does not
+//! test-boundary-parity`, which selects the ignored cases, runs them, and
+//! fails unless the run reports exactly 40 tests. Ordinary `make test` does not
 //! execute them: each case launches a child interpreter, and the extension has
 //! to be built first. The count guard is what stops a renamed or dropped case
 //! from silently shrinking the suite while still exiting zero.
@@ -116,10 +116,20 @@ where
 #[case::valid_three_byte_scalar(b"\xe2\x98\x83", 3)]
 #[case::valid_four_byte_scalar(b"\xf0\x9f\x8c\xb1", 4)]
 #[case::lone_continuation(b"\x80", 1)]
+#[case::lead_then_ascii(b"\xc2\x7f", 2)]
 #[case::overlong_encoding(b"\xc0\xaf", 2)]
+#[case::overlong_two_byte(b"\xc0\x80", 2)]
+#[case::overlong_three_byte(b"\xe0\x80\x80", 3)]
+#[case::overlong_four_byte(b"\xf0\x80\x80\x80", 4)]
 #[case::surrogate_encoding(b"\xed\xa0\x80", 3)]
+#[case::surrogate_upper_bound(b"\xed\xbf\xbf", 3)]
 #[case::above_unicode_maximum(b"\xf4\x90\x80\x80", 4)]
 #[case::truncated_at_eof(b"prefix-\xe2\x98", 8)]
+#[case::truncated_four_byte_at_eof(b"prefix-\xf0\x9f\x98", 8)]
+#[case::leading_bom(b"\xef\xbb\xbfhello", 4)]
+#[case::midstream_bom(b"abc\xef\xbb\xbfdef", 5)]
+#[case::bom_only(b"\xef\xbb\xbf", 1)]
+#[case::split_bom(b"\xef\xbb\xbf", 2)]
 #[ignore = "requires the compiled extension; run make test-boundary-parity"]
 fn native_boundary_named_utf8_witnesses(#[case] payload: &[u8], #[case] buffer_size: u32) {
     run_boundary_case(&BoundaryCase::new(payload, buffer_size))

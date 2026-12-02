@@ -171,7 +171,7 @@ def _invocation(
         "CARGO_TARGET_DIR": str(target_directory),
         "LD_LIBRARY_PATH": f"{kani}/toolchain/lib:{kani}/lib",
         "VERUS_Z3_PATH": str(context.root / ".cache/boundary-z3/z3"),
-        "RUSTUP_TOOLCHAIN": "1.98.0" if check.program != "cargo" else "1.87.0",
+        "RUSTUP_TOOLCHAIN": "1.98.0" if check.program != "cargo" else "1.88.0",
     })
     if check.program != "cargo":
         return _Invocation(check.args, environment)

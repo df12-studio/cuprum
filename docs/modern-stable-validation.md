@@ -1,7 +1,7 @@
 # Modern-stable Rust validation
 
 This document records the independent modern-stable Rust route, the Cargo
-warning-policy boundary, and the evidence that supports it. Rust 1.87.0 remains
+warning-policy boundary, and the evidence that supports it. Rust 1.88.0 remains
 Cuprum's published source compatibility floor; this route still validates
 against that floor rather than redefining it, and it is not a runtime speedup
 claim.
@@ -18,7 +18,11 @@ vtable miscompilation fixed by the 1.98.1 patch release[^1]. At implementation,
 the official Rust release index[^2] identified Rust 1.99.1, released on
 15 October 2026, as current stable. The route therefore selects Rust/Cargo
 1.99.1. It is an explicit Makefile pin; `rust/rust-toolchain.toml` and the
-workspace's `rust-version = "1.87.0"` remain unchanged.
+workspace's `rust-version = "1.88.0"` remain unchanged.
+
+On 2 December 2026 the workspace floor moved from 1.87.0 to 1.88.0 because
+`encoding_rs` 0.8.44 declares Rust 1.88 (issue #758). The modern-stable pin is
+unchanged and remains an additional validation route, not the MSRV gate.
 
 Cargo 1.97 introduced `build.warnings` and the matching `CARGO_BUILD_WARNINGS`
 environment variable. See the Cargo configuration reference[^3] and Rust 1.97
@@ -58,14 +62,14 @@ compiler-cache shape is shared with the existing routes.
 | Modern documentation      | Rust/Cargo `1.99.1`                  | `RUSTDOC_FLAGS` with `-D warnings`; Cargo policy omitted                     | Retained                           |
 | Modern doctests           | Rust/Cargo `1.99.1`                  | Stable-compatible `RUSTDOC_FLAGS` (rustdoc lints only); Cargo policy omitted | Retained                           |
 | Linux debug and lint      | Pinned dev-fast nightly and fragment | Existing `-D warnings`, codegen, and linker flags                            | Unchanged                          |
-| Published MSRV check      | Rust/Cargo `1.87.0`                  | Existing check command and manifest levels                                   | Unchanged                          |
+| Published MSRV check      | Rust/Cargo `1.88.0`                  | Existing check command and manifest levels                                   | Unchanged                          |
 | Whitaker                  | Independently pinned verifier        | `WHITAKER_RUSTFLAGS` includes `-D warnings`                                  | Unchanged                          |
 | Release and wheel builds  | Existing release selection           | Existing route and manifest policy                                           | Unchanged                          |
 | Coverage and verification | Existing independent toolchains      | Existing route and manifest policy                                           | Unchanged                          |
 
 _Table 2: Routes, toolchains, and the policy boundary exercised by this change._
 
-The published MSRV route uses Cargo 1.87.0, which predates Cargo 1.97 and does
+The published MSRV route uses Cargo 1.88.0, which predates Cargo 1.97 and does
 not support `build.warnings`; it keeps its existing check and manifest policy.
 The shared Linux dev-fast route and Whitaker retain their explicit
 `-D warnings` flags because their compiler and verifier selections remain
@@ -101,7 +105,7 @@ CI adds one Linux `modern-stable` job, with a 90-minute ceiling and no matrix.
 Pull requests run it only when the dedicated `modern` path filter finds a
 validation input; documentation-only changes skip this paid route. Pushes to
 `main` and manual dispatches continue to run it. It installs the project Rust
-1.87.0 toolchain and separately installs the modern pin with the minimal
+1.88.0 toolchain and separately installs the modern pin with the minimal
 profile and Clippy, without changing rustup's default toolchain. Cargo build
 jobs and test threads follow `LINUX_RUNNER_VCPUS`. Nextest is installed from
 the official prebuilt release and checked against pinned archive and binary
@@ -258,6 +262,28 @@ the affected package compiling or being checked again. Maturin emitted the
 separate `build-backend` packaging diagnostic; the local Rust warning still
 failed under Cargo's policy and the restored source rebuilt successfully.
 
+## Revalidation after the `encoding_rs` MSRV bump (2026-12-02)
+
+Issue [#758] raised the workspace floor to Rust 1.88.0 and replaced the custom
+incremental UTF-8 decoder with `encoding_rs` 0.8.44. The modern-stable route
+re-ran on the same tree with the existing 1.99.1 pin:
+
+| Check                            | Result                                                                       |
+| -------------------------------- | ---------------------------------------------------------------------------- |
+| Toolchain guard                  | `rustc 1.99.1 (58cf8f9c3 2026-10-13)`, `cargo 1.99.1 (5f94df478 2026-08-27)` |
+| `make modern-stable-cargo-check` | Passed with `CARGO_BUILD_WARNINGS=deny`                                      |
+| `make modern-stable-clippy`      | Passed with Cargo warning denial                                             |
+| `make modern-stable-test`        | 306 passed, 40 skipped (the ignored parity cases)                            |
+| `make modern-stable-doc`         | Passed                                                                       |
+| `make modern-stable-doctest`     | Passed                                                                       |
+| `make modern-stable-extension`   | 367 passed, 11 skipped; 40 boundary parity cases passed                      |
+
+The skipped parity cases remain extension-only and run through the dedicated
+parity target inside `make modern-stable-extension`. No speedup is claimed; the
+revalidation confirms the 1.99.1 route remains green after the MSRV move.
+
+[#758]: https://github.com/leynos/cuprum/issues/758
+
 ## Limits and interpretation
 
 The modern-stable runtime evidence is Linux-only. No Windows or macOS runtime
@@ -275,7 +301,7 @@ remains a separately reviewable follow-up.
 This route pins Rust 1.99.1, which is newer than 1.95, but that pin is not
 permission to use 1.95-only APIs in shared sources. The
 [Rust 1.95 cold-path and `cfg_select!` assessment](rust-1-95-cold-path-and-cfg-select-assessment-2026-11-08.md)
-records both opportunities as deferred, because the declared 1.87.0 floor and
+records both opportunities as deferred, because the declared 1.88.0 floor and
 the Loom and Kani pins still compile the same files.
 
 [^1]: <https://blog.rust-lang.org/2026/09/03/Rust-1.98.1/>

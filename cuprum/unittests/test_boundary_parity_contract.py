@@ -81,7 +81,7 @@ def test_boundary_target_selects_all_ignored_parity_cases() -> None:
         "the extension child must use the interpreter from the project environment"
     )
     assert "CUPRUM_BOUNDARY_PYTHON=" in output
-    assert "boundary parity target did not select all 30 ignored tests" in output, (
+    assert "boundary parity target did not select all 40 ignored tests" in output, (
         "a partial ignored-test selection must fail acceptance"
     )
 

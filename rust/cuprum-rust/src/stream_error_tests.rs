@@ -171,6 +171,7 @@ fn a_rejected_size_never_reports_as_a_descriptor_or_stream_failure() {
 #[case::length_overflow(PumpError::LengthOverflow)]
 #[case::buffer_range_exceeded(PumpError::BufferRangeExceeded)]
 #[case::buffer_allocation_failed(PumpError::BufferAllocationFailed)]
+#[case::decoder_stalled(PumpError::DecoderStalled)]
 fn a_stream_failure_retains_its_source(#[case] source: PumpError) {
     let expected = std::mem::discriminant(&source);
     let wrapped = RustStreamError::from(source);

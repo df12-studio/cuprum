@@ -4,6 +4,11 @@
 //! Windows synchronous-handle capability, while the crate root keeps a single
 //! `consume_stream` name. [`consume_with_reader`] is the shared loop over a
 //! read closure and the seam the crate's tests drive directly.
+//!
+//! Every positive read is decoded straight from the scratch buffer by the
+//! incremental wrapper in [`crate::utf8`]. A zero-length read is end of
+//! stream, where that wrapper is finalized exactly once; an incomplete tail is
+//! therefore replaced only at EOF and never merely because a chunk ended.
 
 #[cfg(unix)]
 use cuprum_native_io::AsStream;
@@ -15,7 +20,7 @@ use crate::{
     buffer::allocate_buffer,
     errors::PumpError,
     io_utils::{operation_span, read_retry_count, read_stream, reset_retry_counters},
-    utf8::{FinalChunk, decode_utf8_replace},
+    utf8::{ReservationCap, Utf8ReplacementDecoder},
 };
 
 /// Decode a borrowed stream as UTF-8 with replacement semantics.
@@ -84,11 +89,39 @@ fn read_nonempty(
     Ok((read_len != 0).then_some(read_len))
 }
 
-/// Decoded text so far, plus any incomplete trailing UTF-8 sequence.
-#[derive(Default)]
+/// Decoded text so far and the stream's incremental decoder.
 struct DecodeState {
-    pending: Vec<u8>,
+    decoder: Utf8ReplacementDecoder,
     output: String,
+}
+
+impl DecodeState {
+    /// Start an empty stream with the requested reservation policy.
+    fn new(reservation: ReservationCap) -> Self {
+        Self {
+            decoder: Utf8ReplacementDecoder::new(reservation),
+            output: String::new(),
+        }
+    }
+
+    /// Append the decoded text for one scratch-buffer read.
+    fn absorb(&mut self, input: &[u8]) -> Result<(), PumpError> {
+        self.decoder.decode(input, &mut self.output)
+    }
+
+    /// Return how many output-full retries the decoder performed.
+    #[cfg(test)]
+    const fn retries(&self) -> usize { self.decoder.retries() }
+
+    /// Finalize the stream and return its completed text.
+    fn finish(self) -> Result<String, PumpError> {
+        let Self {
+            decoder,
+            mut output,
+        } = self;
+        decoder.finish(&mut output)?;
+        Ok(output)
+    }
 }
 
 /// Decode the first `read_len` bytes of `buffer` into `state`. Returns the
@@ -100,14 +133,7 @@ fn absorb_read(
     state: &mut DecodeState,
 ) -> Result<u64, PumpError> {
     let read_bytes = read_length_as_u64(read_len, platform)?;
-    state
-        .pending
-        .extend_from_slice(filled_prefix(buffer, read_len)?);
-    decode_utf8_replace(
-        &mut state.pending,
-        &mut state.output,
-        FinalChunk::new(false),
-    );
+    state.absorb(filled_prefix(buffer, read_len)?)?;
     Ok(read_bytes)
 }
 
@@ -118,10 +144,41 @@ fn absorb_read(
 /// Windows synchronous-handle boundary. `platform` labels the length-overflow
 /// event so it names the entry point's platform.
 pub(crate) fn consume_with_reader(
-    mut read: impl FnMut(&mut [u8]) -> Result<usize, PumpError>,
+    read: impl FnMut(&mut [u8]) -> Result<usize, PumpError>,
     buffer_size: BufferSize,
     platform: &'static str,
 ) -> Result<String, PumpError> {
+    consume_with_reader_impl(read, buffer_size, platform, ReservationCap::UNLIMITED)
+        .map(|(output, _retries)| output)
+}
+
+/// Drain `read` to EOF with a test-only output reservation cap.
+///
+/// Returns the decoded text and the number of output-full retries, so tests
+/// can prove the retry loop makes progress under a deliberately small output
+/// buffer.
+#[cfg(test)]
+pub(crate) fn consume_with_reader_capped(
+    read: impl FnMut(&mut [u8]) -> Result<usize, PumpError>,
+    buffer_size: BufferSize,
+    platform: &'static str,
+    reservation_cap: usize,
+) -> Result<(String, usize), PumpError> {
+    consume_with_reader_impl(
+        read,
+        buffer_size,
+        platform,
+        ReservationCap::limited(reservation_cap),
+    )
+}
+
+/// Shared consume loop over an arbitrary read closure.
+fn consume_with_reader_impl(
+    mut read: impl FnMut(&mut [u8]) -> Result<usize, PumpError>,
+    buffer_size: BufferSize,
+    platform: &'static str,
+    reservation: ReservationCap,
+) -> Result<(String, usize), PumpError> {
     // Operation span (see `operation_span`) so the read seam's `warn!`/`error!`
     // events inherit this operation's context even under a `warn`/`error`-only
     // production filter.
@@ -130,7 +187,7 @@ pub(crate) fn consume_with_reader(
     reset_retry_counters();
 
     let mut buffer = allocate_buffer(buffer_size.value())?;
-    let mut state = DecodeState::default();
+    let mut state = DecodeState::new(reservation);
     let mut total_read = 0_u64;
 
     while let Some(read_len) = read_nonempty(&mut read, &mut buffer)? {
@@ -138,9 +195,13 @@ pub(crate) fn consume_with_reader(
         total_read = total_read.saturating_add(absorbed);
     }
 
-    decode_utf8_replace(&mut state.pending, &mut state.output, FinalChunk::new(true));
+    #[cfg(test)]
+    let retries = state.retries();
+    #[cfg(not(test))]
+    let retries = 0_usize;
+    let output = state.finish()?;
 
     span.record("total_bytes", total_read);
     span.record("read_retries", read_retry_count());
-    Ok(state.output)
+    Ok((output, retries))
 }

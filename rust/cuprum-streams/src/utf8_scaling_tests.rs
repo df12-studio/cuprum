@@ -2,17 +2,20 @@
 //!
 //! `rust_consume_stream` exposes the decoder to lower-trust bytes, so a
 //! malformed chunk is adversarial input rather than a programming error. The
-//! decoder must therefore do a bounded amount of work per byte: it scans with
-//! a moving offset and compacts only the at-most-three-byte incomplete tail.
-//! An implementation that re-validated and drained the whole remainder per
-//! replacement would grow quadratically, turning one buffered read of invalid
-//! UTF-8 into a CPU-exhaustion vector.
+//! `encoding_rs` engine decodes each byte at most once per call and retains
+//! only the incomplete tail; the wrapper must not reintroduce a rescan or copy
+//! the whole read per retry. An implementation that re-validated the remaining
+//! buffer per replacement would grow quadratically, turning one buffered read
+//! of invalid UTF-8 into a CPU-exhaustion vector.
 //!
 //! Timing is never exact, so these tests compare the *minimum* of several
 //! repeats and allow a generous ratio bound. Near-linear decoding of eight
 //! times the input stays far below that bound, while the quadratic regression
-//! this guards against would exceed it by a wide margin. These tests compile
-//! out under Miri and Kani, where wall-clock measurement is meaningless.
+//! this guards against would exceed it by a wide margin. The input slice is
+//! passed directly and the empty output `String` is created outside the timed
+//! region, so the measurement excludes the input copy the previous decoder
+//! required. These tests compile out under Miri and Kani, where wall-clock
+//! measurement is meaningless.
 
 use std::time::{Duration, Instant};
 
@@ -22,7 +25,7 @@ use crate::{
     BufferSize,
     consume_tests::{ScriptedReader, Step},
     consume_with_reader,
-    utf8::{FinalChunk, decode_utf8_replace},
+    utf8::{ReservationCap, Utf8ReplacementDecoder},
 };
 
 /// Small input size, in bytes.
@@ -74,23 +77,24 @@ impl Workload {
 
 /// Decode `input` once as a final chunk and return the measured duration.
 ///
-/// The lossy-decoding and pending assertions run after the clock stops so
-/// they cannot flatter or penalize the measurement.
+/// The lossy-decoding assertion runs after the clock stops so it cannot
+/// flatter or penalize the measurement.
 fn decode_once(input: &[u8]) -> Duration {
-    let mut pending = input.to_vec();
     let mut output = String::new();
+    let mut decoder = Utf8ReplacementDecoder::new(ReservationCap::UNLIMITED);
     let start = Instant::now();
-    decode_utf8_replace(&mut pending, &mut output, FinalChunk::new(true));
+    if let Err(error) = decoder.decode(input, &mut output) {
+        panic!("scaling input must decode: {error}");
+    }
+    if let Err(error) = decoder.finish(&mut output) {
+        panic!("scaling input must finalize: {error}");
+    }
     let elapsed = start.elapsed();
 
     assert_eq!(
         output,
         String::from_utf8_lossy(input).into_owned(),
         "decoded output must match lossy decoding"
-    );
-    assert!(
-        pending.is_empty(),
-        "final chunk must retain no pending bytes"
     );
     elapsed
 }

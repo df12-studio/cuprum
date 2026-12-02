@@ -52,10 +52,27 @@ pub(crate) fn small_payload_strategy() -> BoxedStrategy<Payload> {
             1365,
         ),
         1 => scalar_run(prop::char::range('\u{10000}', '\u{10ffff}'), 1024),
+        1 => bom_prefixed_payload_strategy(),
         2 => mixed_valid_and_invalid_payload_strategy(),
     ]
     .prop_map(Payload::new)
     .boxed()
+}
+
+/// Return a payload with a leading UTF-8 BOM followed by arbitrary bytes.
+///
+/// The decoder must preserve the BOM as U+FEFF, matching Python's `utf-8`
+/// codec rather than `utf-8-sig`, even when a small read buffer splits the
+/// three-byte sequence across reads.
+fn bom_prefixed_payload_strategy() -> BoxedStrategy<Vec<u8>> {
+    prop::collection::vec(any::<u8>(), 0..=4093)
+        .prop_map(|body| {
+            let mut payload = Vec::with_capacity(body.len() + 3);
+            payload.extend_from_slice(b"\xEF\xBB\xBF");
+            payload.extend(body);
+            payload
+        })
+        .boxed()
 }
 
 /// Return a buffer strategy confined to one plan-defined small-input band.

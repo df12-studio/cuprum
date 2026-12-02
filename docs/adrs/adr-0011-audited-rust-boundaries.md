@@ -335,3 +335,28 @@ share the transport's status flags. A failed acquisition resumes the reader and
 falls back to the Python pump without draining; a drain failure or cancellation
 closes the unactivated pair exactly once and resumes the reader. The
 descriptor-reuse regression covers this contract.
+
+## Addendum (2026-12-02): `encoding_rs` owns incremental UTF-8 replacement
+
+Issue [#758] replaces Cuprum's custom incremental UTF-8 replacement decoder with
+`encoding_rs` 0.8.44. The dependency owns incomplete-tail retention,
+replacement decisions, and EOF flushing; `cuprum-streams` retains only the
+stream policy around it. The decoder is created with
+`new_decoder_without_bom_handling`, so a leading UTF-8 BOM is preserved as
+U+FEFF, matching Python's `utf-8` codec. The wrapper reserves worst-case output
+capacity fallibly, retries `OutputFull` with the unconsumed input, and reports
+a typed stall if a retry makes no progress.
+
+`encoding_rs` requires Rust 1.88, so the workspace `rust-version`, root
+toolchain pin, and MSRV routes move to 1.88.0. The dependency is licensed
+`(Apache-2.0 OR MIT) AND BSD-3-Clause`, compatible with Cuprum's ISC licence,
+and its internal unsafe is treated as third-party trusted code rather than as
+Cuprum's audited unsafe surface. The former decoder Kani harnesses are
+historical evidence for deleted code; they are not proofs of the dependency.
+Differential tests against CPython, Miri interpretation of the paths reached,
+and the existing native boundary checks replace that claim. Native consume
+remains outside the production dispatch path, pending issue [#314]; broader
+verification coverage remains tracked by issue [#233].
+
+[#314]: https://github.com/leynos/cuprum/issues/314
+[#758]: https://github.com/leynos/cuprum/issues/758

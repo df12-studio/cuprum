@@ -1,193 +1,189 @@
-//! UTF-8 decoding with replacement semantics.
+//! Incremental UTF-8 decoding with replacement semantics.
 //!
-//! This module provides incremental UTF-8 decoding that matches Python's
-//! `errors="replace"` behaviour, replacing invalid sequences with the
-//! Unicode replacement character (U+FFFD).
+//! `encoding_rs` owns the byte-level state machine: an incomplete trailing
+//! sequence is retained between calls, malformed input is replaced with
+//! U+FFFD according to the Encoding Standard, and an explicit final call
+//! flushes any incomplete tail. This module supplies only Cuprum's stream
+//! policies: which constructor to use, how much output capacity to reserve,
+//! how allocation failure and non-progress surface, and when the stream ends.
 //!
-//! Decoding is linear in the size of each buffered chunk. The decoder scans
-//! forward with a moving offset and never re-validates bytes it has already
-//! consumed, so a chunk of lower-trust invalid bytes cannot drive quadratic
-//! work. Only the at-most-three-byte incomplete tail is retained between
-//! calls.
+//! The decoder is created with `new_decoder_without_bom_handling`, so a
+//! leading UTF-8 BOM is preserved as U+FEFF. Python's `utf-8` codec preserves
+//! the BOM; only `utf-8-sig` strips it. `new_decoder` is unsuitable because
+//! BOM sniffing can morph the decoder into UTF-16, and
+//! `new_decoder_with_bom_removal` would silently drop the BOM.
+//!
+//! Each call decodes straight from the caller's slice into the output
+//! `String`, without copying the input into a temporary buffer. The worst-case
+//! output size for the remaining input is reserved fallibly before every call,
+//! so a refusal returns [`PumpError::BufferAllocationFailed`] instead of
+//! aborting the embedding interpreter. A test-only reservation cap can force
+//! `OutputFull` returns; the loop retries with the unconsumed input and fails
+//! with [`PumpError::DecoderStalled`] if a retry makes no progress.
 
-/// Marker for how far into the pending buffer is valid UTF-8.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ValidUpTo(usize);
+use encoding_rs::{CoderResult, UTF_8};
 
-impl ValidUpTo {
-    pub(crate) const fn value(self) -> usize { self.0 }
+use crate::{PumpError, buffer};
+
+/// Minimum spare output capacity required by `encoding_rs` for UTF-8 output.
+///
+/// Reserving less can leave the decoder unable to emit one scalar, which is
+/// the documented infinite-loop condition rather than an `OutputFull` result.
+const MIN_OUTPUT_SPACE: usize = 4;
+
+/// Ceiling on output capacity reserved for one decoder call.
+///
+/// Production passes [`ReservationCap::UNLIMITED`] and always reserves the
+/// full worst case. Tests pass a small cap to force `OutputFull` returns and
+/// observe the retry path.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ReservationCap(Option<usize>);
+
+impl ReservationCap {
+    /// Reserve the decoder's full worst-case output.
+    pub(crate) const UNLIMITED: Self = Self(None);
+
+    /// Reserve at most `bytes` beyond the current output length.
+    #[cfg(test)]
+    pub(crate) const fn limited(bytes: usize) -> Self { Self(Some(bytes)) }
+
+    /// Return the capacity to reserve, never dropping below the API floor.
+    fn reserve_amount(self, worst_case: usize) -> usize {
+        let requested = worst_case.max(MIN_OUTPUT_SPACE);
+        self.0
+            .map_or(requested, |cap| requested.min(cap.max(MIN_OUTPUT_SPACE)))
+    }
 }
 
-/// Marker indicating whether this is the final chunk of input.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct FinalChunk(bool);
-
-impl FinalChunk {
-    pub(crate) const fn new(is_final: bool) -> Self { Self(is_final) }
-
-    pub(crate) const fn is_final(self) -> bool { self.0 }
+/// Stateful UTF-8 replacement decoder for one stream.
+pub(crate) struct Utf8ReplacementDecoder {
+    decoder: encoding_rs::Decoder,
+    reservation: ReservationCap,
+    #[cfg(test)]
+    retries: usize,
 }
 
-/// Decode pending bytes as UTF-8, replacing invalid sequences.
-///
-/// This function processes the pending buffer incrementally:
-/// - Valid UTF-8 is appended to output and removed from pending
-/// - Invalid sequences are replaced with U+FFFD
-/// - Incomplete sequences at the end are preserved (unless `final_chunk`)
-///
-/// The scan keeps a byte offset into `pending` instead of draining the
-/// consumed prefix on every replacement. Each iteration therefore validates
-/// only bytes it has not seen, and the single compaction at the end moves at
-/// most one incomplete UTF-8 sequence. Both properties keep the work linear in
-/// `pending.len()`, which matters because the input may come from a
-/// lower-trust stream.
-pub(crate) fn decode_utf8_replace(
-    pending: &mut Vec<u8>,
-    output: &mut String,
-    final_chunk: FinalChunk,
-) {
-    let mut offset = 0_usize;
-    loop {
-        match scan_once(pending, output, offset) {
-            ScanOutcome::Consumed => break,
-            ScanOutcome::Continue(next) => offset = next,
-            ScanOutcome::Incomplete(tail_start) => {
-                handle_incomplete_sequence(pending, output, tail_start, final_chunk);
-                return;
-            }
+impl Utf8ReplacementDecoder {
+    /// Create a decoder that preserves a leading BOM and never changes encoding.
+    pub(crate) fn new(reservation: ReservationCap) -> Self {
+        Self {
+            decoder: UTF_8.new_decoder_without_bom_handling(),
+            reservation,
+            #[cfg(test)]
+            retries: 0,
         }
     }
-    pending.clear();
-}
 
-/// Result of one forward scan over the unconsumed part of the buffer.
-#[derive(Clone, Copy, Debug)]
-enum ScanOutcome {
-    /// Every remaining byte was consumed.
-    Consumed,
-    /// Resume scanning at this absolute offset.
-    Continue(usize),
-    /// The buffer ends inside an incomplete sequence starting at this offset.
-    Incomplete(usize),
-}
+    /// Return how many `OutputFull` retries this decoder has performed.
+    #[cfg(test)]
+    pub(crate) const fn retries(&self) -> usize { self.retries }
 
-/// Scan from `offset` until a definite error, an incomplete tail, or the end.
-fn scan_once(pending: &[u8], output: &mut String, offset: usize) -> ScanOutcome {
-    // Checked slicing keeps the offset total even if a future change let it
-    // outrun the buffer.
-    let Some(remaining) = pending.get(offset..) else {
-        return ScanOutcome::Consumed;
-    };
-    match std::str::from_utf8(remaining) {
-        Ok(valid) => {
-            output.push_str(valid);
-            ScanOutcome::Consumed
-        }
-        Err(err) => {
-            append_valid_prefix(remaining, output, ValidUpTo(err.valid_up_to()));
-            match handle_utf8_error(output, &err) {
-                ErrorStep::Advance(advance) => resume_at(pending.len(), offset, advance),
-                ErrorStep::Incomplete(valid_up_to) => {
-                    ScanOutcome::Incomplete(offset.saturating_add(valid_up_to))
+    /// Decode one non-final chunk, appending complete text to `output`.
+    ///
+    /// # Errors
+    /// Returns a length, allocation, or progress failure.
+    pub(crate) fn decode(&mut self, input: &[u8], output: &mut String) -> Result<(), PumpError> {
+        self.decode_with(input, output, false)
+    }
+
+    /// Finalize the stream, appending a replacement for an incomplete tail.
+    ///
+    /// Consuming the decoder makes a second finalization impossible: the
+    /// `encoding_rs` contract forbids using a finished decoder.
+    ///
+    /// # Errors
+    /// Returns a length, allocation, or progress failure.
+    pub(crate) fn finish(mut self, output: &mut String) -> Result<(), PumpError> {
+        self.decode_with(&[], output, true)
+    }
+
+    /// Decode `input` until every byte is consumed or the output is full.
+    fn decode_with(
+        &mut self,
+        input: &[u8],
+        output: &mut String,
+        last: bool,
+    ) -> Result<(), PumpError> {
+        let mut remaining = input;
+        loop {
+            let worst_case = self
+                .decoder
+                .max_utf8_buffer_length(remaining.len())
+                .ok_or(PumpError::LengthOverflow)?;
+            output
+                .len()
+                .checked_add(worst_case)
+                .ok_or(PumpError::LengthOverflow)?;
+            buffer::reserve_string(output, self.reservation.reserve_amount(worst_case))?;
+
+            let before = output.len();
+            let (result, read, _replaced) = self.decoder.decode_to_string(remaining, output, last);
+            let unconsumed = remaining
+                .get(read..)
+                .ok_or(PumpError::BufferRangeExceeded)?;
+            let wrote = output.len().saturating_sub(before);
+            remaining = unconsumed;
+
+            match classify_decode(&result, read, wrote)? {
+                DecodeStep::Finished => return Ok(()),
+                DecodeStep::Retried => {
+                    #[cfg(test)]
+                    self.record_retry();
                 }
             }
         }
     }
+
+    /// Record one output-full retry for the test-only counter.
+    #[cfg(test)]
+    const fn record_retry(&mut self) { self.retries = self.retries.saturating_add(1); }
 }
 
-/// Continue scanning unless the advance reaches the end of the buffer.
-const fn resume_at(pending_len: usize, offset: usize, advance: usize) -> ScanOutcome {
-    let next = offset.saturating_add(advance);
-    if next >= pending_len {
-        ScanOutcome::Consumed
-    } else {
-        ScanOutcome::Continue(next)
+/// What the decode loop must do after one `encoding_rs` call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DecodeStep {
+    /// Every input byte was consumed.
+    Finished,
+    /// The output filled; retry with the unconsumed input.
+    Retried,
+}
+
+/// Classify one decoder result, rejecting a retry that made no progress.
+///
+/// The `encoding_rs` documentation calls `OutputFull` with no input read and
+/// no output written the infinite-loop condition. The worst-case reservation
+/// prevents it in production, but a test cap or a future policy change must
+/// surface as an error rather than spin.
+const fn classify_decode(
+    result: &CoderResult,
+    read: usize,
+    wrote: usize,
+) -> Result<DecodeStep, PumpError> {
+    match result {
+        CoderResult::InputEmpty => Ok(DecodeStep::Finished),
+        CoderResult::OutputFull if read == 0 && wrote == 0 => Err(PumpError::DecoderStalled),
+        CoderResult::OutputFull => Ok(DecodeStep::Retried),
     }
 }
 
-/// One step of the decoder's forward scan.
-#[derive(Clone, Copy, Debug)]
-enum ErrorStep {
-    /// Append one replacement and resume scanning this many bytes further on.
-    Advance(usize),
-    /// The remainder is an incomplete sequence whose valid prefix ends here.
-    Incomplete(usize),
-}
-
-/// Decode multiple byte chunks through the incremental replacement decoder.
-#[cfg(any(test, kani))]
-pub(crate) fn decode_chunks(chunks: &[&[u8]], final_chunk: bool) -> (String, Vec<u8>) {
-    let mut pending = Vec::new();
+/// Decode `chunks` through one incremental decoder.
+///
+/// With `final_chunk`, the helper finalizes exactly once; without it, the
+/// decoder is dropped with any incomplete tail unflushed. A second
+/// finalization is impossible because finalization consumes the decoder.
+#[cfg(test)]
+pub(crate) fn decode_chunks(chunks: &[&[u8]], final_chunk: bool) -> Result<String, PumpError> {
+    let mut decoder = Utf8ReplacementDecoder::new(ReservationCap::UNLIMITED);
     let mut output = String::new();
     for chunk in chunks {
-        pending.extend_from_slice(chunk);
-        decode_utf8_replace(&mut pending, &mut output, FinalChunk::new(false));
+        decoder.decode(chunk, &mut output)?;
     }
-    decode_utf8_replace(&mut pending, &mut output, FinalChunk::new(final_chunk));
-    (output, pending)
-}
-
-/// Append the valid UTF-8 prefix from the remaining slice to output.
-fn append_valid_prefix(remaining: &[u8], output: &mut String, valid_up_to: ValidUpTo) {
-    if valid_up_to.value() == 0 {
-        return;
+    if final_chunk {
+        decoder.finish(&mut output)?;
     }
-    // The prefix normally comes from Utf8Error; keep validation local so
-    // an incorrect bound cannot introduce undefined behaviour.
-    let Some(prefix_bytes) = remaining.get(..valid_up_to.value()) else {
-        return;
-    };
-    if let Ok(valid_prefix) = std::str::from_utf8(prefix_bytes) {
-        output.push_str(valid_prefix);
-    }
-}
-
-/// Replace one definite UTF-8 error and report how far to advance.
-///
-/// The caller has already appended the valid prefix. `Advance` carries the
-/// already-appended prefix plus the invalid sequence, so the next scan starts
-/// at the first unconsumed byte. No pending bytes are removed here.
-fn handle_utf8_error(output: &mut String, err: &std::str::Utf8Error) -> ErrorStep {
-    err.error_len().map_or_else(
-        || ErrorStep::Incomplete(err.valid_up_to()),
-        |error_len| {
-            output.push('\u{FFFD}');
-            // `Utf8Error` derives both bounds from the same slice, so the sum
-            // stays in range; saturating addition keeps the step total without
-            // trusting that invariant for panic-freedom.
-            ErrorStep::Advance(err.valid_up_to().saturating_add(error_len))
-        },
-    )
-}
-
-/// Finish a scan that ended inside an incomplete UTF-8 sequence.
-///
-/// `tail_start` is the absolute position where the incomplete sequence starts.
-/// A final chunk replaces the sequence and drops the buffer; otherwise the
-/// already-consumed prefix is compacted away once, leaving only the at-most
-/// three-byte tail for the next call.
-fn handle_incomplete_sequence(
-    pending: &mut Vec<u8>,
-    output: &mut String,
-    tail_start: usize,
-    final_chunk: FinalChunk,
-) {
-    if final_chunk.is_final() {
-        output.push('\u{FFFD}');
-        pending.clear();
-        return;
-    }
-    let tail = tail_start.min(pending.len());
-    if tail > 0 {
-        // Keep only the incomplete tail; the prefix is already in `output`.
-        pending.drain(..tail);
-    }
+    Ok(output)
 }
 
 #[cfg(test)]
 #[path = "utf8_tests.rs"]
 mod tests;
-
-#[cfg(kani)]
-#[path = "utf8_kani_proofs.rs"]
-mod kani_proofs;

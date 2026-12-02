@@ -25,6 +25,14 @@ pub enum PumpError {
     /// embedding interpreter raise it rather than die with it.
     #[error("failed to allocate the stream buffer")]
     BufferAllocationFailed,
+    /// The incremental UTF-8 decoder returned full output without progress.
+    ///
+    /// `encoding_rs` can livelock when the output buffer cannot fit one
+    /// scalar. Reserving the documented worst case prevents that, but the
+    /// failure must stay observable rather than spinning if a reservation
+    /// policy changes.
+    #[error("incremental UTF-8 decoder made no progress")]
+    DecoderStalled,
     /// An operating-system I/O failure.
     #[error(transparent)]
     Io(#[from] io::Error),
@@ -54,6 +62,7 @@ impl PumpError {
             Self::LengthOverflow => Some("integer length conversion overflowed"),
             Self::BufferRangeExceeded => Some("computed range exceeded the buffer bounds"),
             Self::BufferAllocationFailed => Some("failed to allocate the stream buffer"),
+            Self::DecoderStalled => Some("incremental UTF-8 decoder made no progress"),
             Self::Io(_) => None,
         }
     }

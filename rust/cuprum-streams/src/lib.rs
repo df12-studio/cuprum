@@ -121,6 +121,9 @@ pub(crate) use consume::consume_stream_files;
 // `-D warnings`.
 #[cfg(any(test, windows))]
 pub(crate) use consume::consume_with_reader;
+// Only the crate's tests drive the deliberately capped retry path.
+#[cfg(test)]
+pub(crate) use consume::consume_with_reader_capped;
 #[cfg(unix)]
 use cuprum_native_io::{AsStream, OwnedStream};
 #[cfg(windows)]

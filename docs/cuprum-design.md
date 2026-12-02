@@ -4248,9 +4248,11 @@ def is_available() -> bool:
     ...
 ```
 
-`rust_consume_stream` performs incremental UTF-8 decoding with a pending byte
-buffer so that chunk boundaries do not affect output. Invalid byte sequences
-are replaced with the Unicode replacement character (U+FFFD).
+`rust_consume_stream` performs incremental UTF-8 replacement decoding through
+`encoding_rs`. The decoder is created without BOM handling, so a leading BOM is
+preserved as U+FEFF to match Python's `utf-8` codec; an incomplete trailing
+sequence is retained between reads and replaced with U+FFFD only when the
+stream is finalized at EOF. Chunk boundaries therefore do not affect output.
 
 The Phase 1 tee hot-path profiling baseline
 ([2026-06-12](tee-hotpath-profiling-baseline-2026-06-12.md)) supports wiring a
@@ -4299,13 +4301,13 @@ sequenceDiagram
         Impl->>ImplFiles: consume_stream_files(reader_fd, buffer_size)
     end
 
-    loop read loop
+    loop read loop until a zero-length read
         ImplFiles->>ImplFiles: read(buffer)
-        ImplFiles-->>ImplFiles: pending.extend(buffer[..read_len])
-        ImplFiles->>ImplFiles: decode_utf8_replace(pending, output, final_chunk=false)
+        ImplFiles->>ImplFiles: decoder.decode(&buffer[..read_len], output)
+        Note over ImplFiles: encoding_rs retains any incomplete tail
     end
 
-    ImplFiles->>ImplFiles: decode_utf8_replace(pending, output, final_chunk=true)
+    ImplFiles->>ImplFiles: decoder.finish(output) at EOF
     ImplFiles-->>Impl: Ok(output_string)
     Impl-->>RustFn: Ok(output_string)
     RustFn-->>PyShim: Python str result
@@ -4314,41 +4316,26 @@ sequenceDiagram
 
 *Figure 22: Python-to-Rust call flow for `rust_consume_stream`.*
 
-For screen readers: The following flowchart outlines the decision flow inside
-`decode_utf8_replace`, including how valid UTF-8 prefixes, invalid sequences,
-and incomplete trailing bytes are handled.
+For screen readers: The following flowchart outlines the wrapper around
+`encoding_rs`, including worst-case reservation, output-full retries, and the
+stall guard that prevents a non-progressing retry.
 
 ```mermaid
 flowchart TD
-    A[Start decode_utf8_replace] --> B[Set scan offset to zero]
-    B --> C[Attempt from_utf8 on pending from offset]
-    C -->|Ok| D[Append entire valid string to output]
-    D --> E[Clear pending]
-    E --> F[Stop]
-
-    C -->|Err Utf8Error| G[Get valid_up_to and error_len]
-    G --> H[append_valid_prefix using valid_up_to]
-
-    H --> I{error_len is Some}
-    I -->|Yes| J[Push replacement char U+FFFD to output]
-    J --> K[Advance offset by valid_up_to + error_len]
-    K --> L{offset reached end of pending}
-    L -->|Yes| E
-    L -->|No| C
-
-    I -->|No| M[Note incomplete sequence at offset + valid_up_to]
-    M --> N{final_chunk is true}
-    N -->|Yes| O[Push replacement char U+FFFD]
-    O --> P[Clear pending]
-    P --> F
-
-    N -->|No| Q{tail start is greater than zero}
-    Q -->|Yes| R[Drain the consumed prefix once, keep the tail]
-    R --> F
-    Q -->|No| F
+    A[Start decode] --> B[remaining = input]
+    B --> C[Query max_utf8_buffer_length for remaining]
+    C -->|None| D[LengthOverflow]
+    C -->|Some| E[Reserve worst-case output fallibly]
+    E -->|Refused| F[BufferAllocationFailed]
+    E -->|Reserved| G[decode_to_string remaining into output]
+    G --> H[Advance remaining by bytes read]
+    H --> I{Result}
+    I -->|InputEmpty| J[Stop]
+    I -->|OutputFull with no read or write| K[DecoderStalled]
+    I -->|OutputFull with progress| C
 ```
 
-*Figure 23: Decision flow inside `decode_utf8_replace`.*
+*Figure 23: Decode, reserve, and retry flow around the `encoding_rs` decoder.*
 
 The extension accepts raw file descriptors rather than asyncio stream objects.
 This enables operation outside the Python runtime whilst the dispatcher handles

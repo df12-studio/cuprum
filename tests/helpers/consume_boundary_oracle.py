@@ -23,7 +23,10 @@ text is.
 
 How a descriptor reaches the extension, and which call variants exist, live in
 ``tests/helpers/consume_boundary_native.py``; this module asks it for the
-variants and judges only the text they return.
+variants and judges only the text they return. Named replacement cases are
+cross-checked by ``tests/helpers/consume_boundary_incremental.py``, which
+compares CPython's incremental decoder with its whole-payload decoder at every
+one-split partition.
 """
 
 from __future__ import annotations
@@ -45,6 +48,7 @@ from cuprum._stream_config import _StreamConfig
 from cuprum._streams import _consume_stream
 from cuprum.capture_policy import FullCapture
 from tests.helpers import consume_boundary_native
+from tests.helpers.consume_boundary_incremental import expected_text
 from tests.helpers.consume_boundary_subprocess import (
     capture_from_producer,
     is_streamable_payload,
@@ -245,7 +249,7 @@ def _load_native_modules() -> consume_boundary_native.NativeModules:
 
 
 def check_payload(payload: bytes, buffer_size: int) -> _OracleMetadata:
-    """Compare the independent Python oracle and five native consume calls.
+    """Compare the independent Python oracle and the bounded native consume calls.
 
     Parameters
     ----------
@@ -262,13 +266,13 @@ def check_payload(payload: bytes, buffer_size: int) -> _OracleMetadata:
     case = _PayloadCase(
         payload_size=len(payload),
         buffer_size=buffer_size,
-        expected=payload.decode("utf-8", errors="replace"),
+        expected=expected_text(payload),
     )
     _assert_equal("Python consumer", _capture_python(payload), case)
     modules = _load_native_modules()
     native_captures: list[str] = []
     for label, consume in consume_boundary_native.native_consumers(
-        modules, buffer_size
+        modules, buffer_size, len(payload)
     ):
         captured = _consume_file(payload, consume)
         _assert_equal(label, captured, case)

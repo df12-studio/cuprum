@@ -7,6 +7,10 @@ import typing as typ
 import pytest
 
 from cuprum import _rust_backend, _streams_rs
+from tests.helpers.consume_boundary_incremental import (
+    _INCREMENTAL_NAMED_CASES,
+    incremental_expected,
+)
 from tests.helpers.consume_boundary_oracle import (
     _capture_python,
     _is_streamed_witness,
@@ -91,9 +95,17 @@ def test_python_capture_remains_independent_of_rust(
         pytest.param(b"\xf0\x9f\x8c\xb1", 4, id="valid-four-byte-scalar"),
         pytest.param(b"\x80", 1, id="lone-continuation"),
         pytest.param(b"\xc0\xaf", 2, id="overlong-encoding"),
+        pytest.param(b"\xc0\x80", 2, id="overlong-two-byte"),
+        pytest.param(b"\xe0\x80\x80", 3, id="overlong-three-byte"),
+        pytest.param(b"\xf0\x80\x80\x80", 4, id="overlong-four-byte"),
+        pytest.param(b"\xc2\x7f", 2, id="lead-then-ascii"),
         pytest.param(b"\xed\xa0\x80", 3, id="surrogate-encoding"),
+        pytest.param(b"\xed\xbf\xbf", 3, id="surrogate-upper-bound"),
         pytest.param(b"\xf4\x90\x80\x80", 4, id="above-unicode-maximum"),
         pytest.param(b"truncated-\xe2\x98", 8, id="truncated-at-eof"),
+        pytest.param(b"\xef\xbb\xbfhello", 4, id="leading-bom"),
+        pytest.param(b"abc\xef\xbb\xbfdef", 5, id="midstream-bom"),
+        pytest.param(b"\xef\xbb\xbf", 1, id="bom-only"),
     ],
 )
 def test_native_wrapper_and_direct_defaults_match_python(
@@ -167,8 +179,10 @@ def test_incomplete_mebibyte_capture_drains_a_concurrent_producer() -> None:
     metadata = check_payload(payload, buffer_size=65_535)
     expected = payload.decode("utf-8", errors="replace")
 
-    assert len(metadata.native_captures) == 6, (
-        "the wrapper and direct-native capture paths must all be exercised"
+    assert len(metadata.native_captures) == 7, (
+        "the wrapper, direct-native, generated-buffer, and subprocess capture "
+        "paths must all be exercised for a megabyte-scale payload; single-byte "
+        "reads are bounded to small payloads"
     )
     assert all(capture == expected for capture in metadata.native_captures), (
         "all native paths must match the Python replacement oracle"
@@ -176,6 +190,20 @@ def test_incomplete_mebibyte_capture_drains_a_concurrent_producer() -> None:
     assert metadata.reader_open_checks == len(metadata.native_captures), (
         "native consume must borrow every reader through its complete lifetime"
     )
+
+
+def test_named_cases_match_cpython_incremental_decoding_at_every_split() -> None:
+    """CPython's incremental decoder and whole-payload decoder must agree.
+
+    The native extension is compared against the whole-payload text, so a
+    divergence between CPython's two decoding shapes would make the oracle
+    disagree with itself. This pins the premise for every named case.
+    """
+    for label, payload in _INCREMENTAL_NAMED_CASES:
+        expected = incremental_expected(payload, label)
+        assert expected == payload.decode("utf-8", errors="replace"), (
+            f"{label}: incremental and whole-payload decoding must agree"
+        )
 
 
 @pytest.mark.parametrize(

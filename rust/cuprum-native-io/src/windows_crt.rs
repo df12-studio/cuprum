@@ -268,8 +268,8 @@ fn crt_read_error() -> io::Error {
     // SAFETY: both CRT functions write one initialized scalar output. The
     // result is read immediately on the same thread as the failed call.
     unsafe {
-        get_doserrno(&mut dos_error);
-        get_errno(&mut crt_errno);
+        get_doserrno(&raw mut dos_error);
+        get_errno(&raw mut crt_errno);
     }
 
     classify_crt_error(dos_error, win32_error, crt_errno)
