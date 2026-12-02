@@ -603,49 +603,59 @@ accounting was empty. The later head changes `Makefile`,
 `docs/rust-boundary-verification.md`,
 `scripts/tests/kani_inventory_support.py`, the inventory tests, and the
 boundary recipe tests; the proof source changes only in the fixed harness's
-unwind bound. A dispatch at the final head is recorded below once it runs.
+unwind bound.
+
+The assessed-head dispatch, `46944079346` on 2 December 2026, ran at commit
+`b9ab54a99` with the fixed harness at bound 2. Its `extended (kani)` job passed
+from 18:48:10Z to 19:00:22Z. The fixed harness completed in 36.36 s with a 1.52
+GiB peak and 13.15 GiB minimum host availability; the symbolic harness
+completed in 547.44 s with an 11.18 GiB peak and 3.36 GiB minimum host
+availability. Every harness reported a zero `oom_kill` delta, and the report
+accounting was empty. The final documentation commit differs only in this file.
 
 The verification step itself ran 02:24:07Z–02:34:53Z (10m46s) for the first
-dispatch, 04:20:25Z–04:31:22Z (10m57s) for the second, and 06:20:37Z–06:30:52Z
-(10m15s) for the assessed-head dispatch. The corresponding job durations were
-11m18s, 12m24s, and 11m39s. All three dispatches ran on the GitHub-hosted
+dispatch, 04:20:25Z–04:31:22Z (10m57s) for the second, 06:20:37Z–06:30:52Z
+(10m15s) for the `a283fca85` dispatch, and 18:48:39Z–18:59:14Z (10m35s) for the
+assessed-head dispatch. The corresponding job durations were 11m18s, 12m24s,
+11m39s, and 12m12s. All four dispatches ran on the GitHub-hosted
 `ubuntu-latest` label; the job logs identify the actual runner image as
 `ubuntu-26.04` (`20261122.9.1`). The installer's `ubuntu2404` argument is its
 archive-cache image label, not the runner image. The first dispatch's failing
 harness last recorded `converting SSA` (`Runtime Convert SSA: 5.06925s`) before
 the watchdog stopped it.
 
-Table 4. Per-harness supervised Kani measurements from the three dispatches.
+Table 4. Per-harness supervised Kani measurements from the four dispatches.
 
 Each run cell is
 `status, duration, peak process-group RSS, minimum host
 MemAvailable, oom_kill delta`.
 Memory is MiB. `n/a` means the five-second sampler took no sample before the
 harness finished. The shared cgroup `memory.peak` reached 15,207 MiB in the
-first dispatch, 14,808 MiB in the second, and 14,938 MiB in the assessed-head
-dispatch; it is shared with the rest of the job and is not a per-harness peak.
+first dispatch, 14,808 MiB in the second, 14,938 MiB in the `a283fca85`
+dispatch, and 14,743 MiB in the assessed-head dispatch; it is shared with the
+rest of the job and is not a per-harness peak.
 
-| Harness                                                                                | Run 46793561881 (first)                                          | Run 46808381613 (second)                                 | Run 46823825118 (a283fca85)                              |
-| -------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | -------------------------------------------------------- | -------------------------------------------------------- |
-| `cuprum-native-io::fd_ownership_kani_proofs::an_unsuppressed_owning_handle_closes`     | passed, 2.3s, peak n/a MiB, min n/a MiB, oom_kill 0              | passed, 2.0s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 2.6s, peak n/a MiB, min n/a MiB, oom_kill 0      |
-| `cuprum-native-io::fd_ownership_kani_proofs::consume_borrows_its_only_reader`          | passed, 0.4s, peak n/a MiB, min n/a MiB, oom_kill 0              | passed, 0.5s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 0.4s, peak n/a MiB, min n/a MiB, oom_kill 0      |
-| `cuprum-native-io::fd_ownership_kani_proofs::pump_borrows_reader_and_consumes_writer`  | passed, 0.4s, peak n/a MiB, min n/a MiB, oom_kill 0              | passed, 0.5s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 0.4s, peak n/a MiB, min n/a MiB, oom_kill 0      |
-| `cuprum-native-io::fd_ownership_kani_proofs::repeated_borrows_never_close_the_reader`  | passed, 0.5s, peak n/a MiB, min n/a MiB, oom_kill 0              | passed, 0.6s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 0.7s, peak n/a MiB, min n/a MiB, oom_kill 0      |
-| `cuprum-native-io::kani_proofs::counts_stay_in_bounds`                                 | passed, 0.4s, peak n/a MiB, min n/a MiB, oom_kill 0              | passed, 1.3s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 0.5s, peak n/a MiB, min n/a MiB, oom_kill 0      |
-| `cuprum-native-io::kani_proofs::production_scope_preserves_reader_and_drops_writer`    | passed, 0.5s, peak n/a MiB, min n/a MiB, oom_kill 0              | passed, 0.6s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 0.4s, peak n/a MiB, min n/a MiB, oom_kill 0      |
-| `cuprum-native-io::kani_proofs::progress_is_exact_or_rejected`                         | passed, 0.6s, peak n/a MiB, min n/a MiB, oom_kill 0              | passed, 0.7s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 0.6s, peak n/a MiB, min n/a MiB, oom_kill 0      |
-| `cuprum-streams::pump_machine::kani_proofs::closed_writer_drains_without_writing`      | passed, 2.6s, peak n/a MiB, min n/a MiB, oom_kill 0              | passed, 3.1s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 2.5s, peak n/a MiB, min n/a MiB, oom_kill 0      |
-| `cuprum-streams::pump_machine::kani_proofs::eof_never_writes`                          | passed, 0.5s, peak n/a MiB, min n/a MiB, oom_kill 0              | passed, 0.6s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 0.5s, peak n/a MiB, min n/a MiB, oom_kill 0      |
-| `cuprum-streams::pump_machine::kani_proofs::loop_stops_exactly_on_eof`                 | passed, 0.5s, peak n/a MiB, min n/a MiB, oom_kill 0              | passed, 0.6s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 0.5s, peak n/a MiB, min n/a MiB, oom_kill 0      |
-| `cuprum-streams::pump_machine::kani_proofs::total_is_monotonic_across_a_step`          | passed, 0.5s, peak n/a MiB, min n/a MiB, oom_kill 0              | passed, 0.7s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 0.6s, peak n/a MiB, min n/a MiB, oom_kill 0      |
-| `cuprum-streams::pump_machine::kani_proofs::total_stays_monotonic_over_three_steps`    | passed, 0.7s, peak n/a MiB, min n/a MiB, oom_kill 0              | passed, 0.9s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 2.2s, peak n/a MiB, min n/a MiB, oom_kill 0      |
-| `cuprum-streams::pump_machine::kani_proofs::write_counts_bytes_and_latches_by_variant` | passed, 0.7s, peak n/a MiB, min n/a MiB, oom_kill 0              | passed, 0.8s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 0.9s, peak n/a MiB, min n/a MiB, oom_kill 0      |
-| `cuprum-streams::utf8::kani_proofs::append_valid_prefix_matches_checked_decode`        | passed, 10.5s, peak 341 MiB, min 14525 MiB, oom_kill 0           | passed, 11.6s, peak 328 MiB, min 14585 MiB, oom_kill 0   | passed, 9.9s, peak 190 MiB, min 14719 MiB, oom_kill 0    |
-| `cuprum-streams::utf8::kani_proofs::pending_state_is_valid_incomplete_utf8`            | passed, 2.8s, peak n/a MiB, min n/a MiB, oom_kill 0              | passed, 3.6s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 3.4s, peak n/a MiB, min n/a MiB, oom_kill 0      |
-| `cuprum-streams::utf8::kani_proofs::pending_tail_stays_bounded_for_symbolic_input`     | passed, 521.8s, peak 11005 MiB, min 4023 MiB, oom_kill 0         | passed, 556.2s, peak 11183 MiB, min 3602 MiB, oom_kill 0 | passed, 521.6s, peak 11269 MiB, min 3736 MiB, oom_kill 0 |
-| `cuprum-streams::utf8::kani_proofs::single_chunk_matches_from_utf8_lossy`              | memory-exhausted, 72.7s, peak 14961 MiB, min 210 MiB, oom_kill 0 | passed, 49.2s, peak 4844 MiB, min 10135 MiB, oom_kill 0  | passed, 45.4s, peak 4649 MiB, min 10236 MiB, oom_kill 0  |
-| `cuprum-streams::utf8::kani_proofs::two_chunk_boundaries_match_from_utf8_lossy`        | passed, 7.5s, peak 26 MiB, min 14992 MiB, oom_kill 0             | passed, 4.7s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 3.8s, peak n/a MiB, min n/a MiB, oom_kill 0      |
-| `cuprum-streams::utf8::kani_proofs::utf8_error_step_stays_in_range_and_advances`       | passed, 3.7s, peak n/a MiB, min n/a MiB, oom_kill 0              | passed, 3.5s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 2.8s, peak n/a MiB, min n/a MiB, oom_kill 0      |
+| Harness                                                                                | Run 46793561881 (first, bound 5)                                 | Run 46808381613 (second, bound 3)                        | Run 46823825118 (a283fca85, bound 3)                     | Run 46944079346 (assessed head, bound 2)                 |
+| -------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | -------------------------------------------------------- | -------------------------------------------------------- | -------------------------------------------------------- |
+| `cuprum-native-io::fd_ownership_kani_proofs::an_unsuppressed_owning_handle_closes`     | passed, 2.3s, peak n/a MiB, min n/a MiB, oom_kill 0              | passed, 2.0s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 2.6s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 2.3s, peak n/a MiB, min n/a MiB, oom_kill 0      |
+| `cuprum-native-io::fd_ownership_kani_proofs::consume_borrows_its_only_reader`          | passed, 0.4s, peak n/a MiB, min n/a MiB, oom_kill 0              | passed, 0.5s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 0.4s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 0.5s, peak n/a MiB, min n/a MiB, oom_kill 0      |
+| `cuprum-native-io::fd_ownership_kani_proofs::pump_borrows_reader_and_consumes_writer`  | passed, 0.4s, peak n/a MiB, min n/a MiB, oom_kill 0              | passed, 0.5s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 0.4s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 0.5s, peak n/a MiB, min n/a MiB, oom_kill 0      |
+| `cuprum-native-io::fd_ownership_kani_proofs::repeated_borrows_never_close_the_reader`  | passed, 0.5s, peak n/a MiB, min n/a MiB, oom_kill 0              | passed, 0.6s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 0.7s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 0.6s, peak n/a MiB, min n/a MiB, oom_kill 0      |
+| `cuprum-native-io::kani_proofs::counts_stay_in_bounds`                                 | passed, 0.4s, peak n/a MiB, min n/a MiB, oom_kill 0              | passed, 1.3s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 0.5s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 0.4s, peak n/a MiB, min n/a MiB, oom_kill 0      |
+| `cuprum-native-io::kani_proofs::production_scope_preserves_reader_and_drops_writer`    | passed, 0.5s, peak n/a MiB, min n/a MiB, oom_kill 0              | passed, 0.6s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 0.4s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 0.5s, peak n/a MiB, min n/a MiB, oom_kill 0      |
+| `cuprum-native-io::kani_proofs::progress_is_exact_or_rejected`                         | passed, 0.6s, peak n/a MiB, min n/a MiB, oom_kill 0              | passed, 0.7s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 0.6s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 0.7s, peak n/a MiB, min n/a MiB, oom_kill 0      |
+| `cuprum-streams::pump_machine::kani_proofs::closed_writer_drains_without_writing`      | passed, 2.6s, peak n/a MiB, min n/a MiB, oom_kill 0              | passed, 3.1s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 2.5s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 3.1s, peak n/a MiB, min n/a MiB, oom_kill 0      |
+| `cuprum-streams::pump_machine::kani_proofs::eof_never_writes`                          | passed, 0.5s, peak n/a MiB, min n/a MiB, oom_kill 0              | passed, 0.6s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 0.5s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 0.6s, peak n/a MiB, min n/a MiB, oom_kill 0      |
+| `cuprum-streams::pump_machine::kani_proofs::loop_stops_exactly_on_eof`                 | passed, 0.5s, peak n/a MiB, min n/a MiB, oom_kill 0              | passed, 0.6s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 0.5s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 0.6s, peak n/a MiB, min n/a MiB, oom_kill 0      |
+| `cuprum-streams::pump_machine::kani_proofs::total_is_monotonic_across_a_step`          | passed, 0.5s, peak n/a MiB, min n/a MiB, oom_kill 0              | passed, 0.7s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 0.6s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 0.6s, peak n/a MiB, min n/a MiB, oom_kill 0      |
+| `cuprum-streams::pump_machine::kani_proofs::total_stays_monotonic_over_three_steps`    | passed, 0.7s, peak n/a MiB, min n/a MiB, oom_kill 0              | passed, 0.9s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 2.2s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 0.9s, peak n/a MiB, min n/a MiB, oom_kill 0      |
+| `cuprum-streams::pump_machine::kani_proofs::write_counts_bytes_and_latches_by_variant` | passed, 0.7s, peak n/a MiB, min n/a MiB, oom_kill 0              | passed, 0.8s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 0.9s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 0.8s, peak n/a MiB, min n/a MiB, oom_kill 0      |
+| `cuprum-streams::utf8::kani_proofs::append_valid_prefix_matches_checked_decode`        | passed, 10.5s, peak 341 MiB, min 14525 MiB, oom_kill 0           | passed, 11.6s, peak 328 MiB, min 14585 MiB, oom_kill 0   | passed, 9.9s, peak 190 MiB, min 14719 MiB, oom_kill 0    | passed, 10.9s, peak 320 MiB, min 14456 MiB, oom_kill 0   |
+| `cuprum-streams::utf8::kani_proofs::pending_state_is_valid_incomplete_utf8`            | passed, 2.8s, peak n/a MiB, min n/a MiB, oom_kill 0              | passed, 3.6s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 3.4s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 3.3s, peak n/a MiB, min n/a MiB, oom_kill 0      |
+| `cuprum-streams::utf8::kani_proofs::pending_tail_stays_bounded_for_symbolic_input`     | passed, 521.8s, peak 11005 MiB, min 4023 MiB, oom_kill 0         | passed, 556.2s, peak 11183 MiB, min 3602 MiB, oom_kill 0 | passed, 521.6s, peak 11269 MiB, min 3736 MiB, oom_kill 0 | passed, 547.4s, peak 11443 MiB, min 3435 MiB, oom_kill 0 |
+| `cuprum-streams::utf8::kani_proofs::single_chunk_matches_from_utf8_lossy`              | memory-exhausted, 72.7s, peak 14961 MiB, min 210 MiB, oom_kill 0 | passed, 49.2s, peak 4844 MiB, min 10135 MiB, oom_kill 0  | passed, 45.4s, peak 4649 MiB, min 10236 MiB, oom_kill 0  | passed, 36.4s, peak 1556 MiB, min 13462 MiB, oom_kill 0  |
+| `cuprum-streams::utf8::kani_proofs::two_chunk_boundaries_match_from_utf8_lossy`        | passed, 7.5s, peak 26 MiB, min 14992 MiB, oom_kill 0             | passed, 4.7s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 3.8s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 4.5s, peak n/a MiB, min n/a MiB, oom_kill 0      |
+| `cuprum-streams::utf8::kani_proofs::utf8_error_step_stays_in_range_and_advances`       | passed, 3.7s, peak n/a MiB, min n/a MiB, oom_kill 0              | passed, 3.5s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 2.8s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 3.5s, peak n/a MiB, min n/a MiB, oom_kill 0      |
 
 Evidence lands under `rust/target/boundary-verification/` and is archived by
 the workflow:
