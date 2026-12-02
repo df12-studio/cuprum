@@ -233,6 +233,10 @@ PYTEST_GROUPED_DESELECT = $(foreach target,$(PYTEST_GROUPED_TARGETS),--deselect 
 # must carry its own platform skip rather than relying on the job's platform:
 # `test_pipeline_post_exit_deadline.py` is one such module.
 EXTENSION_TEST_TARGETS ?= cuprum/unittests/test_live_byte_streams.py \
+  cuprum/unittests/test_live_byte_stream_api.py \
+  cuprum/unittests/test_live_byte_stream_cancellation.py \
+  cuprum/unittests/test_live_byte_stream_capture.py \
+  cuprum/unittests/test_live_byte_stream_platform.py \
   cuprum/unittests/test_rust_streams.py \
   cuprum/unittests/test_rust_consume_stream.py \
   cuprum/unittests/test_rust_streams_boundary_property.py \

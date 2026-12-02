@@ -144,6 +144,16 @@ repository, so the budgets are conservative rather than historical.
   scenario re-cancels the owning context inside its grace window; D11 was
   re-derived at the head; and the stale capture docstring and the held-handle
   producer-failure assertions were corrected. Reassessment is pending.
+- [x] (2026-12-02) The first formal review raised 13 findings, all fixed:
+  cancelled consumers no longer confirm completion; the byte handle declares
+  concretely annotated `terminate()`/`kill()`; a stop releases the live queues
+  before signalling the child, with a supervised blocked-trailer scenario; a
+  failed group settlement still reconciles and releases transports; a failed
+  start releases its transports; capture, timeout, redirect, and platform
+  wording corrected; the split-UTF-8 scenario uses a handshake; the orphan
+  probe counts zombies; the Windows rescue kills the process tree. The
+  live-byte tests were then split by responsibility and the group-settlement
+  guard extracted to restore code health.
 - [ ] Reassessment, readiness, formal review, merge.
 
 ## Surprises & discoveries
@@ -249,11 +259,11 @@ repository, so the budgets are conservative rather than historical.
   to implement issue #706 in full and merge it. Re-derived with
   `git diff --numstat` from the merge base with `origin/main` (`5d2e4a91`) to
   the branch head, excluding `docs/execplans/**` (this file is outside the
-  measured set, so revising it does not change the totals): 67 files, 8,107
-  added and 793 deleted lines, for 7,314 net lines. By category:
+  measured set, so revising it does not change the totals): 72 files, 8,240
+  added and 793 deleted lines, for 7,447 net lines. By category:
 
-  - Python: 6,546 net lines over 54 files (2,582 net production over 35 files
-    and 3,951 net tests over 19 files).
+  - Python: 6,675 net lines over 59 files (2,593 net production over 35 files
+    and 4,082 net tests over 24 files).
   - Documentation: 727 net lines over nine files, including `CHANGELOG.md`.
     This exceeds the plan's 700-line documentation limit by 27 lines. The
     excess is the Windows early-close restriction and the stop-release
@@ -263,8 +273,9 @@ repository, so the budgets are conservative rather than historical.
   - Test fixtures: 39 net lines over two files
     (`tests/features/live_byte_streams.feature` and the Maturin wheel
     snapshot).
-  - Configuration: one net line in `pyproject.toml`, and one net line in the
-    `Makefile` adding the live-byte module to the extension-gated target list.
+  - Configuration: one net line in `pyproject.toml`, and five net lines in the
+    `Makefile` listing the live-byte modules in the extension-gated target
+    list.
 
   The plan's initial limits were 45 non-ExecPlan files and 3,500 net code
   lines; the configuration limit (50) holds. The code overage is driven by the
