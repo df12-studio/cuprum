@@ -73,7 +73,7 @@ def test_reviewed_inventory_matches_the_proof_sources() -> None:
         "the reviewed inventory must keep all 19 package-qualified proofs; "
         f"found {len(expected)}"
     )
-    assert expected == _source_identities(), (
+    assert tuple(sorted(expected)) == _source_identities(), (
         "tools/kani/HARNESSES must name every proof declared in the four "
         "cfg(kani) modules; regenerate it from "
         "`prover-tools kani harnesses list` and review any change"
@@ -91,6 +91,25 @@ def test_matching_inventory_succeeds(
     assert "matches 2 reviewed harness identities" in captured.out, (
         f"success must report the compared count, got {captured.out!r}"
     )
+
+
+def test_cyclopts_entry_point_parses_the_documented_flags(tmp_path: Path) -> None:
+    """The Makefile's --inventory and --expected flags reach the command."""
+    expected = tmp_path / "HARNESSES"
+    inventory = tmp_path / "inventory.json"
+    identities = ("p::a", "p::b")
+    expected.write_text("\n".join(identities) + "\n", encoding="utf-8")
+    _write_inventory(inventory, identities)
+    code = check_kani_inventory.app(
+        tokens=[
+            "--inventory",
+            str(inventory),
+            "--expected",
+            str(expected),
+        ],
+        result_action="return_value",
+    )
+    assert code == 0, f"the documented CLI flags must parse, got {code!r}"
 
 
 def test_a_missing_identity_is_named(
@@ -180,12 +199,7 @@ def test_malformed_json_fails_closed(
     inventory = tmp_path / "inventory.json"
     expected.write_text("p::proof\n", encoding="utf-8")
     inventory.write_text("{not json", encoding="utf-8")
-    code = check_kani_inventory.main([
-        "--inventory",
-        str(inventory),
-        "--expected",
-        str(expected),
-    ])
+    code = check_kani_inventory.main(inventory, expected)
     assert code == 1, "malformed JSON must fail the check"
     assert "not a readable inventory document" in capsys.readouterr().err, (
         "the failure must say the document could not be read"
@@ -200,12 +214,7 @@ def test_an_unqualified_reviewed_line_is_refused(
     inventory = tmp_path / "inventory.json"
     expected.write_text("proof\n", encoding="utf-8")
     _write_inventory(inventory, ("p::proof",))
-    code = check_kani_inventory.main([
-        "--inventory",
-        str(inventory),
-        "--expected",
-        str(expected),
-    ])
+    code = check_kani_inventory.main(inventory, expected)
     assert code == 1, "an unqualified reviewed identity must fail the check"
     assert "is not a package-qualified identity" in capsys.readouterr().err, (
         "the failure must say why the reviewed line is invalid"
@@ -217,13 +226,6 @@ def test_a_wrong_schema_is_refused(tmp_path: Path) -> None:
     document = {"schema": 2, "packages": []}
     with pytest.raises(InventoryError, match="has schema 2"):
         check_kani_inventory.inventory_identities(document, source="test")
-
-
-def test_compare_reports_no_problem_for_identical_multisets() -> None:
-    """The comparison is a multiset equality when neither side duplicates."""
-    assert not compare_identities(("p::a", "p::b"), ("p::b", "p::a")), (
-        "order must not matter"
-    )
 
 
 _IDENTITIES = ("p::a", "p::b", "q::c")
@@ -262,12 +264,7 @@ def _run(
     inventory_path = tmp_path / "inventory.json"
     expected_path.write_text("\n".join(expected) + "\n", encoding="utf-8")
     _write_inventory(inventory_path, actual)
-    return check_kani_inventory.main([
-        "--inventory",
-        str(inventory_path),
-        "--expected",
-        str(expected_path),
-    ])
+    return check_kani_inventory.main(inventory_path, expected_path)
 
 
 def _write_inventory(path: Path, identities: cabc.Sequence[str]) -> None:

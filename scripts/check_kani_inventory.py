@@ -12,12 +12,13 @@ inventory that names one proof twice cannot account for the second occurrence.
 
 from __future__ import annotations
 
-import argparse
 import json
 import sys
 import typing as typ
 from collections import Counter
 from pathlib import Path
+
+from cyclopts import App, Parameter
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -36,6 +37,9 @@ _REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 
 #: Default reviewed inventory.
 DEFAULT_EXPECTED = _REPOSITORY_ROOT / "tools/kani/HARNESSES"
+
+#: Command-line application for the inventory check.
+app = App()
 
 
 class InventoryError(ValueError):
@@ -251,13 +255,26 @@ def compare_identities(
     return tuple(problems)
 
 
-def main(argv: cabc.Sequence[str] | None = None) -> int:
+@app.default
+def main(
+    inventory: typ.Annotated[
+        Path,
+        Parameter(name="--inventory", help="version-1 JSON document to check"),
+    ],
+    expected: typ.Annotated[
+        Path,
+        Parameter(name="--expected", help="reviewed identity list"),
+    ] = DEFAULT_EXPECTED,
+) -> int:
     """Compare an inventory document with the reviewed identity list.
 
     Parameters
     ----------
-    argv : Sequence[str] | None
-        Command-line arguments, or ``None`` to read ``sys.argv``.
+    inventory : Path
+        Version-1 JSON document printed by ``prover-tools kani harnesses
+        list``.
+    expected : Path
+        File holding one package-qualified identity per line.
 
     Returns
     -------
@@ -265,33 +282,21 @@ def main(argv: cabc.Sequence[str] | None = None) -> int:
         Zero when the multisets match and neither side has a duplicate, one
         otherwise.
     """
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument(
-        "--inventory",
-        type=Path,
-        required=True,
-        help="version-1 JSON document to check",
-    )
-    parser.add_argument(
-        "--expected",
-        type=Path,
-        default=DEFAULT_EXPECTED,
-        help=f"reviewed identity list (default: {DEFAULT_EXPECTED})",
-    )
-    arguments = parser.parse_args(argv)
     try:
-        expected = read_expected_identities(arguments.expected)
-        actual = read_inventory_identities(arguments.inventory)
+        expected_identities = read_expected_identities(expected)
+        actual = read_inventory_identities(inventory)
     except InventoryError as error:
         print(f"kani inventory check failed: {error}", file=sys.stderr)
         return 1
-    problems = compare_identities(expected, actual)
+    problems = compare_identities(expected_identities, actual)
     if problems:
         print("kani inventory check failed:", file=sys.stderr)
         for problem in problems:
             print(f"  {problem}", file=sys.stderr)
         return 1
-    print(f"kani inventory matches {len(expected)} reviewed harness identities")
+    print(
+        f"kani inventory matches {len(expected_identities)} reviewed harness identities"
+    )
     return 0
 
 
@@ -319,4 +324,4 @@ def _text(value: object, subject: str) -> str:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(app(result_action="return_value") or 0)
