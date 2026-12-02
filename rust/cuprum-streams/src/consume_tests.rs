@@ -157,6 +157,11 @@ const STREAM_VECTORS: &[StreamCase] = &[
     },
     StreamCase {
         name: "truncated_two_byte",
+        payload: b"ok\xC2",
+        expected: "ok\u{FFFD}",
+    },
+    StreamCase {
+        name: "truncated_three_byte_lead",
         payload: b"ok\xE2",
         expected: "ok\u{FFFD}",
     },

@@ -124,6 +124,11 @@ const NAMED_INPUTS: &[NamedInput] = &[
     },
     NamedInput {
         name: "truncated_two_byte_eof",
+        bytes: b"ok\xC2",
+        expected: "ok\u{FFFD}",
+    },
+    NamedInput {
+        name: "truncated_three_byte_lead_eof",
         bytes: b"ok\xE2",
         expected: "ok\u{FFFD}",
     },
