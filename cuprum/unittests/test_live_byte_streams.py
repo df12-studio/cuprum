@@ -43,6 +43,8 @@ from cuprum import (
 )
 from cuprum._process_handle.base import _OwnedCommandHandle
 from cuprum.capture_policy import BoundedCapture, FileBackedCapture
+from tests.helpers import supervised_scenario as _supervised
+from tests.helpers.live_byte_support import _proc_state, has_ended, is_alive
 from tests.helpers.supervised_scenario import (
     ScenarioResult,
     _reclaim_owned_group,
@@ -72,6 +74,7 @@ _POSIX_SCENARIOS = (
     # Windows' asyncio named-pipe transport does not surface a pipe closed by
     # a live child as EOF; a plain asyncio probe shows the same. POSIX only.
     "independent_eof",
+    "terminate_releases_a_blocked_trailer",
     "descendant_own_group",
     "descendant_inherit",
     # This scenario observes the child's raw PID to prove it was reaped, and
@@ -292,6 +295,7 @@ def _mark_teardown_started(
         handle: _OwnedCommandHandle[BytesCommandResult],
         grace: float | None,
     ) -> _TerminationOutcome:
+        """Mark teardown as started, then run the real stop."""
         started.set()
         return await original(handle, grace)
 
@@ -645,6 +649,101 @@ def test_echo_coexists_with_live_delivery() -> None:
         )
 
     asyncio.run(scenario())
+
+
+@pytest.mark.timeout(10)
+def test_the_windows_rescue_kills_the_scenario_tree(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A rescued Windows scenario is terminated with its descendants."""
+    calls: list[typ.Any] = []
+
+    class _TreeProcess:
+        """A process double that records its own kill and wait."""
+
+        pid = 4242
+
+        def kill(self) -> None:
+            """Record a direct kill."""
+            calls.append("killed")
+
+        def wait(self, timeout: float | None = None) -> int:
+            """Record the reap and report success."""
+            calls.append(("waited", timeout))
+            return 0
+
+    def fake_run(
+        argv: list[str],
+        *,
+        check: bool,
+        capture_output: bool,
+    ) -> object:
+        """Record the taskkill invocation and report success."""
+        calls.append(("taskkill", argv, check, capture_output))
+        return object()
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    process = typ.cast("subprocess.Popen[str]", _TreeProcess())
+    _supervised._kill_session(process, platform="nt")
+    assert calls == [
+        ("taskkill", ["taskkill", "/T", "/F", "/PID", "4242"], False, True),
+        ("waited", 10),
+    ], f"the Windows rescue must terminate the tree, got {calls!r}"
+
+
+@pytest.mark.timeout(10)
+def test_the_windows_rescue_falls_back_to_the_direct_child(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A missing ``taskkill`` still kills and reaps the scenario process."""
+    calls: list[typ.Any] = []
+
+    class _TreeProcess:
+        """A process double that records its own kill and wait."""
+
+        pid = 4242
+
+        def kill(self) -> None:
+            """Record a direct kill."""
+            calls.append("killed")
+
+        def wait(self, timeout: float | None = None) -> int:
+            """Record the reap and report success."""
+            calls.append(("waited", timeout))
+            return 0
+
+    def missing_taskkill(*_args: object, **_kwargs: object) -> object:
+        """Report that the Windows taskkill tool is unavailable."""
+        message = "taskkill is unavailable"
+        raise FileNotFoundError(message)
+
+    monkeypatch.setattr(subprocess, "run", missing_taskkill)
+    process = typ.cast("subprocess.Popen[str]", _TreeProcess())
+    _supervised._kill_session(process, platform="nt")
+    assert calls == ["killed", ("waited", 10)], (
+        f"the fallback must kill and reap the direct child, got {calls!r}"
+    )
+
+
+@pytest.mark.skipif(
+    not Path("/proc/self/stat").is_file(),
+    reason="the zombie state probe requires procfs",
+)
+@pytest.mark.timeout(10)
+def test_a_zombie_descendant_counts_as_ended() -> None:
+    """A zombie has ended for the descendant probe but still answers signal 0."""
+    pid = os.fork()
+    if pid == 0:
+        os._exit(0)
+    try:
+        deadline = time.monotonic() + 5.0
+        while _proc_state(pid) != "Z":
+            assert time.monotonic() < deadline, "the child must become a zombie"
+            time.sleep(0.01)
+        assert has_ended(pid), "a zombie must count as ended"
+        assert is_alive(pid), "signal zero must still answer for a zombie"
+    finally:
+        os.waitpid(pid, 0)
 
 
 @pytest.mark.skipif(

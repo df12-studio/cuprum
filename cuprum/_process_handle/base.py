@@ -57,16 +57,24 @@ class _OwnedCommandHandle[ResultT: _AnyCommandResult]:
     interleave. A deadline is raised once, by the wait whose clock ran out.
     """
 
-    __slots__ = ("_run", "_settlement")
+    __slots__ = ("_before_stop", "_run", "_settlement")
 
     def __init__(
         self,
         run: _HandleRun,
         settlement: _Settlement[ResultT],
+        *,
+        before_stop: cabc.Callable[[], None] | None = None,
     ) -> None:
-        """Take ownership of a spawned child and of its one settlement."""
+        """Take ownership of a spawned child, its settlement, and its stop hook.
+
+        The optional *before_stop* runs immediately before either stop
+        operation signals the child. A live byte handle uses it to release
+        its queues, so a shutdown trailer is not blocked behind a full one.
+        """
         self._run = run
         self._settlement = settlement
+        self._before_stop = before_stop
 
     @property
     def pid(self) -> int | None:
@@ -207,6 +215,7 @@ class _OwnedCommandHandle[ResultT: _AnyCommandResult]:
         ResultT
             The ended command's outcome.
         """
+        self._release_before_stop()
         return await self._observed_stop(
             ControlOperation.KILL,
             _kill_shielded(
@@ -288,6 +297,11 @@ class _OwnedCommandHandle[ResultT: _AnyCommandResult]:
         """
         await _settle_teardown(self._stop(None), self._settlement.outcome, exc)
 
+    def _release_before_stop(self) -> None:
+        """Run the stop hook, when one was supplied at construction."""
+        if self._before_stop is not None:
+            self._before_stop()
+
     async def _stop(self, grace: float | None) -> _TerminationOutcome:
         """Escalate the child to a stop; idempotent, and never waits to settle.
 
@@ -311,6 +325,7 @@ class _OwnedCommandHandle[ResultT: _AnyCommandResult]:
             What the escalation did to the child, and how the wait for its exit
             ended.
         """
+        self._release_before_stop()
         async with self._run.stop_lock:
             return await _terminate_shielded(
                 self._run.process,

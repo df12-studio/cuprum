@@ -45,6 +45,7 @@ def _reject_redirected_handle_streams(
     output: RunOutputOptions,
     *,
     entry_point: str = "SafeCmd.start()",
+    because: str = "always captures output",
 ) -> None:
     """Reject streams a running handle cannot read from parent-side pipes.
 
@@ -60,7 +61,7 @@ def _reject_redirected_handle_streams(
     ]
     if redirected:
         msg = (
-            f"{entry_point} always captures output, so "
+            f"{entry_point} {because}, so "
             f"{', '.join(redirected)} cannot be redirected. "
             "Use run() or run_sync() to redirect streams."
         )

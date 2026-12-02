@@ -53,6 +53,7 @@ __all__ = [
     "cancel_waiter_while_stdin_blocked",
     "repeated_cancellation_during_teardown",
     "stalled_then_resumed",
+    "terminate_releases_a_blocked_trailer",
 ]
 
 _QUEUE_BOUND = 1024
@@ -182,6 +183,7 @@ async def repeated_cancellation_during_teardown() -> None:
         self: _OwnedCommandHandle[BytesCommandResult],
         grace: float | None,
     ) -> _TerminationOutcome:
+        """Mark teardown as started, then run the real stop."""
         started.set()
         return await original_stop(self, grace)
 
@@ -235,6 +237,38 @@ def _wait_for_marker(marker: Path, timeout: float = 10.0) -> None:
             message = f"the child did not create {marker} within {timeout}s"
             raise RuntimeError(message)
         time.sleep(0.01)
+
+
+async def terminate_releases_a_blocked_trailer() -> None:
+    """Stop a child whose SIGTERM trailer cannot fit the pipe behind the queue."""
+    trailer = b"trailer" * 20_000
+    code = (
+        "import signal, sys, time\n"
+        "def handler(signum, frame):\n"
+        "    sys.stdout.buffer.write(b'trailer' * 20000)\n"
+        "    sys.stdout.buffer.flush()\n"
+        "    sys.exit(0)\n"
+        "signal.signal(signal.SIGTERM, handler)\n"
+        "sys.stdout.buffer.write(b'x' * 8192)\n"
+        "sys.stdout.buffer.flush()\n"
+        "time.sleep(30)\n"
+    )
+    handle = await _PYTHON("-c", code).start_bytes(max_buffered_bytes=1024)
+    await _wait_until(
+        lambda: handle.stdout.capacity_waiting,
+        timeout=10.0,
+        description="the drain to park on the full live queue",
+    )
+    result = await handle.terminate(grace=10.0)
+    _require(
+        result.exit_code == 0,
+        f"a released queue must let the trailer finish, got {result.exit_code}",
+    )
+    captured = result.stdout or b""
+    _require(
+        trailer in captured,
+        f"the shutdown trailer must reach capture, got {len(captured)} bytes",
+    )
 
 
 async def stalled_then_resumed() -> None:

@@ -35,6 +35,7 @@ __all__ = [
     "PYTHON",
     "REAP_TIMEOUT_S",
     "SETTLEMENT_DEADLINE_S",
+    "has_ended",
     "is_alive",
     "kill_and_reap",
     "open_fd_count",
@@ -44,6 +45,7 @@ __all__ = [
     "require_clean_teardown",
     "require_posix_probe",
     "wait_dead",
+    "wait_ended",
     "wait_until",
 ]
 
@@ -101,6 +103,56 @@ def is_alive(pid: int) -> bool:
     except PermissionError:
         return True
     return True
+
+
+def _proc_state(pid: int) -> str | None:
+    """Return the process-state letter from procfs, or ``None`` off Linux.
+
+    Returns
+    -------
+    str | None
+        The single-letter state, such as ``R`` or ``Z``, or ``None`` when
+        procfs has no entry for *pid* or the platform has no procfs.
+    """
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    # The state follows the command name, which is parenthesized and may
+    # itself contain spaces or parentheses, so split on the last ')'.
+    end = stat.rfind(")")
+    if end == -1:
+        return None
+    fields = stat[end + 1 :].split()
+    return fields[0] if fields else None
+
+
+def has_ended(pid: int) -> bool:
+    """Return whether *pid* has ended, counting a zombie as ended.
+
+    A directly owned child must disappear: its owner reaps it, so a surviving
+    zombie is a reaping defect. An orphaned descendant is reaped by whichever
+    process inherits it, which may be slow or may not reap at all; a zombie
+    executes nothing, so it counts as ended for that probe.
+
+    Returns
+    -------
+    bool
+        ``True`` when the process has exited or is a zombie.
+    """
+    if _proc_state(pid) == "Z":
+        return True
+    return not is_alive(pid)
+
+
+def wait_ended(pid: int, timeout: float) -> bool:
+    """Wait up to *timeout* seconds for *pid* to end, zombies included."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if has_ended(pid):
+            return True
+        time.sleep(0.05)
+    return has_ended(pid)
 
 
 def wait_dead(pid: int, timeout: float) -> bool:

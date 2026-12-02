@@ -114,15 +114,45 @@ def run_scenario(
             )
 
 
-def _kill_session(process: subprocess.Popen[str]) -> None:
+def _windows_tree_kill_argv(pid: int) -> list[str]:
+    """Return the ``taskkill`` argv that terminates *pid* and its descendants."""
+    return ["taskkill", "/T", "/F", "/PID", str(pid)]
+
+
+def _kill_process_tree(process: subprocess.Popen[str]) -> None:
+    """Terminate a Windows scenario and its descendants, then reap the root.
+
+    Windows does not terminate a child when its parent exits, and the scenario
+    interpreter may have started a 30-second child of its own. ``taskkill /T``
+    reaches that child; the direct process is still reaped by the supervisor.
+    """
+    try:
+        subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv, no shell
+            _windows_tree_kill_argv(process.pid),
+            check=False,
+            capture_output=True,
+        )
+    except OSError:
+        process.kill()
+    try:
+        process.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        process.kill()
+
+
+def _kill_session(
+    process: subprocess.Popen[str],
+    *,
+    platform: str = os.name,
+) -> None:
     """Kill the scenario's whole session where the platform provides one."""
-    if os.name == "posix":
+    if platform == "posix":
         try:
             os.killpg(process.pid, signal.SIGKILL)
         except ProcessLookupError:
             return
         return
-    process.kill()
+    _kill_process_tree(process)
 
 
 def _reclaim_owned_group(marker_dir: Path) -> None:

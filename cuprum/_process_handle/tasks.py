@@ -182,12 +182,16 @@ async def _reclaim_failed_start(
 ) -> None:
     """Terminate and reap a child whose announcement or attachment failed.
 
-    The import is local so this module and the control module do not import
-    each other at module scope. Termination is transactional with attachment:
-    whatever it managed to start before failing has already reclaimed itself,
-    so the child is the only thing left to own here.
+    The imports are local so this module and the control and abandon modules
+    do not import each other at module scope. Termination is transactional with
+    attachment: whatever it managed to start before failing has already
+    reclaimed itself, so the child is the only thing left to own here. Its
+    output transports are released afterwards because a descendant that
+    inherited a pipe could otherwise keep the parent's read descriptor open
+    for the life of the process; no handle exists to settle that run.
     """
     from cuprum._process_handle.control import _terminate_shielded
+    from cuprum._subprocess_startup_abandon import _release_output_transports
 
     await _terminate_shielded(
         process,
@@ -195,6 +199,7 @@ async def _reclaim_failed_start(
         owns_group=execution.owns_process_group,
         observation=execution.observation,
     )
+    await _release_output_transports(process, execution)
 
 
 async def _start_handle_run(

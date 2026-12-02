@@ -5781,14 +5781,18 @@ from them. There is no total cross-stream order: the two pipes are drained by
 two tasks, and the event loop may interleave them arbitrarily.
 
 A reader reaches its own end independently of the other stream and of the
-process. `wait_eof()` waits for the producer-side terminal status and returns
-the `StreamClosure`; `at_eof` reports whether that status is `EOF`; `closure`
-reports the terminal status, or `None` while the reader is live.
-`capacity_waiting` reports a `put` parked with no space on this stream's queue,
-which is the only direct evidence of an outstanding backpressure wait; a full
-queue alone is not, because a read can end exactly at the bound. It clears when
-the consumer frees space, not when the notified `put` resumes. `aclose()` stops
-one reader without touching the other, the child, or the capture.
+process, except for one platform limit: Windows' asyncio named-pipe transport
+does not report a pipe closed by a still-running child as end-of-stream, so the
+early-close case is POSIX-only and a Windows reader sees `EOF` when the child
+or the last pipe holder exits. `wait_eof()` waits for the producer-side
+terminal status and returns the `StreamClosure`; `at_eof` reports whether that
+status is `EOF`; `closure` reports the terminal status, or `None` while the
+reader is live. `capacity_waiting` reports a `put` parked with no space on this
+stream's queue, which is the only direct evidence of an outstanding
+backpressure wait; a full queue alone is not, because a read can end exactly at
+the bound. It clears when the consumer frees space, not when the notified `put`
+resumes. `aclose()` stops one reader without touching the other, the child, or
+the capture.
 
 `StreamClosure` has four members. `EOF` means the drain observed the empty read
 and no byte was discarded. `READER_CLOSED` means the consumer closed the

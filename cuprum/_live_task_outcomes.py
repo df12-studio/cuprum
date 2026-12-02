@@ -36,6 +36,8 @@ def _publish_consumer_outcome(
     from following a reader-visible EOF. Cancellation is teardown's ordinary
     stop and publishes nothing.
     """
+    if task.cancelled():
+        return
     error = _stdin_writer_failure(task)
     if error is not None:
         if tap.on_failure is not None:

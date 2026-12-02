@@ -80,10 +80,11 @@ def test_live_annotations_resolve_at_runtime() -> None:
     assert reader_hints["return"] is c.ByteChunk, (
         "ByteStreamReader.__anext__ must return ByteChunk"
     )
-    wait_hints = typ.get_type_hints(c.RunningBytesCommand.wait)
-    assert wait_hints["return"] is c.BytesCommandResult, (
-        "RunningBytesCommand.wait must return BytesCommandResult"
-    )
+    for name in ("wait", "terminate", "kill"):
+        hints = typ.get_type_hints(getattr(c.RunningBytesCommand, name))
+        assert hints["return"] is c.BytesCommandResult, (
+            f"RunningBytesCommand.{name} must return BytesCommandResult"
+        )
     start_hints = typ.get_type_hints(sh.SafeCmd.start_bytes)
     assert start_hints["return"] is c.RunningBytesCommand, (
         "SafeCmd.start_bytes must return RunningBytesCommand"

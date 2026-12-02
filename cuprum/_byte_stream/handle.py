@@ -72,7 +72,11 @@ class RunningBytesCommand(_OwnedCommandHandle["BytesCommandResult"]):
 
     def __init__(self, run: _HandleRun, streams: _ByteStreams) -> None:
         """Take ownership of a spawned child and its live stream bundle."""
-        super().__init__(run, _Settlement(run, bytes_settlement_plan(streams)))
+        super().__init__(
+            run,
+            _Settlement(run, bytes_settlement_plan(streams)),
+            before_stop=streams.begin_settlement,
+        )
         self._streams = streams
 
     @property
@@ -96,6 +100,42 @@ class RunningBytesCommand(_OwnedCommandHandle["BytesCommandResult"]):
             The independent reader over the child's stderr bytes.
         """
         return self._streams.stderr
+
+    async def terminate(self, *, grace: float | None = None) -> BytesCommandResult:
+        """Stop the command gracefully, escalating if it does not comply.
+
+        The live queues are released before the graceful signal, so a child
+        that writes a shutdown trailer from its handler is not blocked behind
+        a full queue. Capture keeps every byte; live readers may report
+        truncation from this point on.
+
+        Parameters
+        ----------
+        grace : float | None, default=None
+            Seconds between the graceful signal and the forced one. Defaults
+            to the execution context's cancel grace.
+
+        Returns
+        -------
+        BytesCommandResult
+            The ended command's outcome, including the output it wrote while
+            shutting down.
+        """
+        return await super().terminate(grace=grace)
+
+    async def kill(self) -> BytesCommandResult:
+        """Stop the command immediately, without a grace period.
+
+        The live queues are released first, for the same reason as
+        :meth:`terminate`, although an immediate stop leaves the child no
+        opportunity to write after the signal.
+
+        Returns
+        -------
+        BytesCommandResult
+            The ended command's outcome.
+        """
+        return await super().kill()
 
     async def wait(
         self,

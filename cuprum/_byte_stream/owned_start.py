@@ -92,6 +92,7 @@ def _bytes_execution_state(
     _reject_redirected_handle_streams(
         options,
         entry_point="SafeCmd.start_bytes()",
+        because="reads live bytes from parent-side pipes",
     )
     return _ExecutionState(
         context=ctx,

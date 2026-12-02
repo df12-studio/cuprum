@@ -119,6 +119,32 @@ async def _close_handle_delivery(execution: _SubprocessExecution) -> None:
     )
 
 
+async def _reconcile_after_failed_group(
+    run: _HandleRun,
+    execution: _SubprocessExecution,
+    hooks: _ReconcileHooks,
+) -> None:
+    """Reconcile a run whose group settlement failed, then release transports.
+
+    The drain keeps its own grace, so descendants that are still alive cannot
+    hold the reconciliation open indefinitely. Output is discarded, because the
+    group error is what the caller reports.
+    """
+    try:
+        await _reconcile_run_tasks(
+            run.ownership,
+            _drain_context(
+                execution,
+                run.ownership,
+                run.process.pid,
+                preserve=False,
+            ),
+        )
+    finally:
+        if hooks.after is not None:
+            await hooks.after()
+
+
 @dc.dataclass(frozen=True, slots=True)
 class _ReconcileHooks:
     """Optional work a run wraps around its stream reconciliation.
@@ -193,7 +219,21 @@ async def _finalize_settled_run(
 
     async def settle_then_reconcile() -> _DrainPair:
         """Settle the owned group, then reconcile the run's tasks, as one unit."""
-        await _settle_owned_group_before_draining(run)
+        try:
+            await _settle_owned_group_before_draining(run)
+        except BaseException as error:
+            # A group that could not be settled must not skip reconciliation:
+            # the run's tasks and, for a byte run, its output transports still
+            # have to be released. The group error remains the outcome; a
+            # cleanup failure is attached rather than substituted.
+            try:
+                await _reconcile_after_failed_group(run, execution, hooks)
+            except BaseException as cleanup_error:  # ruff: ignore[blind-except] - a cleanup cancellation is recorded, not masked
+                error.add_note(
+                    "reconciliation after a group-settlement failure raised "
+                    f"{cleanup_error!r}"
+                )
+            raise
         if hooks.before is not None:
             hooks.before()
         try:

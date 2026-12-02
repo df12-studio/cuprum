@@ -62,12 +62,13 @@ def test_a_failed_consumer_publishes_its_exception() -> None:
 
 
 def test_cancelled_tasks_publish_nothing() -> None:
-    """Teardown cancellation publishes no failure and requests no stop."""
+    """Teardown cancellation publishes no failure, completion, or stop."""
 
     async def scenario() -> None:
         """Cancel a consumer and a writer, then let their callbacks run."""
         published: list[BaseException] = []
-        consumer_tap = _recording_tap(published)
+        completed: list[bool] = []
+        consumer_tap = _recording_tap(published, completed)
         stop = _StopRequest()
         consumer = asyncio.create_task(asyncio.sleep(30))
         consumer.add_done_callback(
@@ -82,6 +83,9 @@ def test_cancelled_tasks_publish_nothing() -> None:
                 await task
         await asyncio.sleep(0)
         assert not published, f"cancellation must publish nothing, got {published!r}"
+        assert not completed, (
+            f"cancellation must not confirm completion, got {completed!r}"
+        )
         assert not stop.requested, "cancellation must not request a stop"
 
     asyncio.run(scenario())

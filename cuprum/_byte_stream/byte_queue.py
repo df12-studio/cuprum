@@ -21,7 +21,8 @@ must see the failure rather than a silently shortened stream.
 Once settlement begins the queue stops accepting live chunks. A chunk that does
 not fit is discarded and counted, and the count is what lets the reader report
 ``TRUNCATED_BY_SETTLEMENT`` rather than claiming a clean end it never had.
-Capture is unaffected: the drain has already kept the child's bytes.
+Capture is unaffected where it is enabled: the drain has already kept the
+child's bytes, and a stream the caller chose not to capture keeps none.
 """
 
 from __future__ import annotations

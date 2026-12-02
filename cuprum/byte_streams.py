@@ -40,7 +40,8 @@ class StreamClosure(enum.StrEnum):
         live bytes are dropped from the reader while capture continues.
     TRUNCATED_BY_SETTLEMENT:
         Settlement began before the reader reached a clean end. Bytes that did
-        not fit the queue afterwards exist only in the run's capture.
+        not fit the queue afterwards exist only in the run's capture, and only
+        when capture is enabled for that stream.
     FAILED:
         The drain or the supervisor failed. Iteration and ``wait_eof()`` raise
         a chained ``LiveStreamError``.

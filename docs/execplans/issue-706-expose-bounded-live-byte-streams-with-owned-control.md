@@ -118,9 +118,9 @@ repository, so the budgets are conservative rather than historical.
 - [x] (2026-11-27) `EP-M3` reader, `start_bytes()`, `RunningBytesCommand`, the
   bytes settlement and eager supervisor, exports, and typing/API tests.
 - [x] (2026-11-27) `EP-M4` the scripted child, the external session watchdog,
-  ten portable scenarios, five POSIX scenarios (the early-close story, two
-  descendant stories, and two held-handle failure stories), a supervisor
-  reclaim test, and the BDD feature and steps.
+  ten portable scenarios, six POSIX scenarios (the early-close story, the
+  blocked-trailer stop story, two descendant stories, and two held-handle
+  failure stories), a supervisor reclaim test, and the BDD feature and steps.
 - [x] (2026-11-27) `EP-M5` users' guide section and gated example, changelog,
   roadmap, migration note, and contents index.
 - [x] (2026-11-28) Hosted CodeRabbit agent review: 14 findings fixed over two
@@ -249,16 +249,17 @@ repository, so the budgets are conservative rather than historical.
   to implement issue #706 in full and merge it. Re-derived with
   `git diff --numstat` from the merge base with `origin/main` (`5d2e4a91`) to
   the branch head, excluding `docs/execplans/**` (this file is outside the
-  measured set, so revising it does not change the totals): 65 files, 7,462
-  added and 792 deleted lines, for 6,670 net lines. By category:
+  measured set, so revising it does not change the totals): 67 files, 8,107
+  added and 793 deleted lines, for 7,314 net lines. By category:
 
-  - Python: 5,918 net lines over 52 files (2,476 net production over 35 files
-    and 3,442 net tests over 17 files).
-  - Documentation: 711 net lines over nine files, including `CHANGELOG.md`.
-    This exceeds the plan's 700-line documentation limit by 11 lines. The
-    excess is the Windows early-close restriction recorded in the users' guide
-    and ADR-0031; leaving a platform limitation undocumented would be worse
-    than the overage, and the owner's instruction covers the scope.
+  - Python: 6,546 net lines over 54 files (2,582 net production over 35 files
+    and 3,951 net tests over 19 files).
+  - Documentation: 727 net lines over nine files, including `CHANGELOG.md`.
+    This exceeds the plan's 700-line documentation limit by 27 lines. The
+    excess is the Windows early-close restriction and the stop-release
+    behaviour, both of which are user-visible contracts; leaving them
+    undocumented would be worse than the overage, and the owner's instruction
+    covers the scope.
   - Test fixtures: 39 net lines over two files
     (`tests/features/live_byte_streams.feature` and the Maturin wheel
     snapshot).
@@ -300,7 +301,7 @@ repository, so the budgets are conservative rather than historical.
 ## Outcomes & retrospective
 
 The feature is implemented and covered by deterministic unit tests, a
-fifteen-case supervised real-child suite (ten portable and five POSIX, with the
+sixteen-case supervised real-child suite (ten portable and six POSIX, with the
 POSIX cases run under both wait routes where applicable), a supervisor reclaim
 test, and three BDD scenarios. The text handle, `lines()`, `run_bytes()`, and
 every existing result shape are unchanged. The core drain and stream-spawn

@@ -155,12 +155,16 @@ EOF it observed before the failure.
 At settlement the byte owner releases both queues *before* it waits for the
 child: blocked `put`s wake and stop waiting, a chunk that still fits is
 enqueued, and only the remainder is discarded rather than blocking teardown,
-while capture continues. Releasing first is what keeps a stalled consumer from
-holding the child open and making the wait itself deadlock. A reader whose
-clean EOF arrives during the reconciliation window publishes `EOF` only if
-nothing was discarded; a reader that never reaches EOF publishes
-`TRUNCATED_BY_SETTLEMENT`. This keeps a normal child exit honest while ensuring
-a stalled consumer can never hold settlement open.
+while capture continues. A public stop — `terminate()`, `kill()`, or the
+context exit — performs the same release before it signals the child, so a
+shutdown trailer written from a signal handler is not blocked behind a full
+queue; the capture keeps it and the live reader may truncate. Releasing first
+is what keeps a stalled consumer from holding the child open and making the
+wait itself deadlock. A reader whose clean EOF arrives during the
+reconciliation window publishes `EOF` only if nothing was discarded; a reader
+that never reaches EOF publishes `TRUNCATED_BY_SETTLEMENT`. This keeps a normal
+child exit honest while ensuring a stalled consumer can never hold settlement
+open.
 
 The settlement task is the supervisor. It races the child's exit against the
 stdin writer and both stream consumers using the existing rendezvous precedence

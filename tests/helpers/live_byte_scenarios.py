@@ -32,6 +32,7 @@ from tests.helpers.live_byte_blocking_scenarios import (
     cancel_waiter_while_stdin_blocked,
     repeated_cancellation_during_teardown,
     stalled_then_resumed,
+    terminate_releases_a_blocked_trailer,
 )
 from tests.helpers.live_byte_descendant_scenarios import (
     descendant_inherit,
@@ -178,20 +179,32 @@ async def independent_eof() -> None:
 
 async def malformed_split_utf8() -> None:
     """Reconstruct invalid UTF-8 and a multibyte character split across reads."""
+    released = asyncio.Event()
+
+    async def produce() -> cabc.AsyncIterator[bytes]:
+        """Release the tail only after the live reader observed the prefix."""
+        await released.wait()
+        yield b"go\n"
+
     code = (
-        "import sys, time\n"
-        "sys.stdout.buffer.write(b'\\xff')\n"
+        "import sys\n"
+        "sys.stdout.buffer.write(b'\\xff\\xe2')\n"
         "sys.stdout.buffer.flush()\n"
-        "time.sleep(0.05)\n"
-        "sys.stdout.buffer.write(b'\\xe2')\n"
-        "sys.stdout.buffer.flush()\n"
-        "time.sleep(0.05)\n"
+        "sys.stdin.buffer.readline()\n"
         "sys.stdout.buffer.write(b'\\x82\\xac\\n')\n"
         "sys.stdout.buffer.flush()\n"
     )
     expected = b"\xff\xe2\x82\xac\n"
-    async with await _PYTHON("-c", code).start_bytes() as handle:
-        live = await _read_all(handle.stdout)
+    async with await _PYTHON("-c", code).start_bytes(
+        stdin=StdinStream(produce()),
+    ) as handle:
+        # The handshake is what makes the split deterministic: the child
+        # cannot write the euro sign's tail until the reader has consumed the
+        # byte that begins it.
+        head, _leftover = await _read_until(handle.stdout, b"\xff\xe2")
+        _require(head == b"\xff\xe2", f"the prefix was {head!r}")
+        released.set()
+        live = head + await _read_all(handle.stdout)
         result = await handle.wait()
     _require(live == expected, f"live bytes were {live!r}")
     _require(result.stdout == expected, f"captured bytes were {result.stdout!r}")
@@ -331,6 +344,7 @@ _SCENARIOS = {
     "cancel_waiter_while_stdin_blocked": cancel_waiter_while_stdin_blocked,
     "repeated_cancellation_during_teardown": repeated_cancellation_during_teardown,
     "stalled_then_resumed": stalled_then_resumed,
+    "terminate_releases_a_blocked_trailer": terminate_releases_a_blocked_trailer,
     "live_failure_stops_held_child": live_failure_stops_held_child,
     "stdin_failure_stops_held_child": stdin_failure_stops_held_child,
     "descendant_own_group": descendant_own_group,

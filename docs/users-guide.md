@@ -2018,23 +2018,28 @@ being written, transport buffers, and the operating system's pipe buffer.
 
 Once settlement begins, a queue that has not reached a clean end stops waiting
 for capacity: a chunk that still fits is enqueued, the remainder is discarded
-and counted, and a blocked producer is woken. The reader reports `EOF` only
-when the drain observed the stream's end, finalized its capture successfully,
-and discarded no byte. A reader that never reaches an end before reconciliation
-finishes, one whose drain fails finalization, or one whose discarded remainder
-was non-empty, reports `FAILED` or `TRUNCATED_BY_SETTLEMENT` as appropriate.
-Queue release does not change capture, so the settled `BytesCommandResult`
-reports whatever the active capture policy retained: `FullCapture` keeps every
-byte, while a bounded or file-backed policy may discard or spill and records
-that on its capture record. Consume to end-of-stream before awaiting the result
-when the live stream and the capture must agree; a `wait()` that starts first
-is already a settlement.
+and counted, and a blocked producer is woken. `terminate()`, `kill()`, and the
+`async with` teardown release both queues before the child is stopped, so a
+child that writes a shutdown trailer from its signal handler is not blocked
+behind a full queue; the trailer reaches the capture, and the live reader may
+report truncation. The reader reports `EOF` only when the drain observed the
+stream's end, finalized its capture successfully, and discarded no byte. A
+reader that never reaches an end before reconciliation finishes, one whose
+drain fails finalization, or one whose discarded remainder was non-empty,
+reports `FAILED` or `TRUNCATED_BY_SETTLEMENT` as appropriate. Queue release
+does not change capture, so the settled `BytesCommandResult` reports whatever
+the active capture policy retained: `FullCapture` keeps every byte, while a
+bounded or file-backed policy may discard or spill and records that on its
+capture record. Consume to end-of-stream before awaiting the result when the
+live stream and the capture must agree; a `wait()` that starts first is already
+a settlement.
 
 A cancellation request on one `wait()` caller cancels only that caller's await.
 The shielded settlement keeps running because the handle still owns the child;
-a later `wait()`, a control operation, or the `async with` teardown settles it.
-Cancelling the task that holds the handle _inside_ `async with` is what stops
-and settles it, and repeated cancellation is absorbed the same way.
+a later `wait()`, `terminate()`, `kill()`, or the `async with` teardown settles
+it. `signal()` deliberately does not. Cancelling the task that holds the handle
+_inside_ `async with` is what stops and settles it, and repeated cancellation
+is absorbed the same way.
 
 The boundary is the context, not the cancellation. A handle held outside
 `async with` is settled only by an explicit `wait()`, control operation, or
@@ -2058,8 +2063,10 @@ is waiting for.
 `wait(timeout=...)` bounds one caller's wait exactly as it does on
 `RunningCommand`, and a `timeout` passed to `start_bytes()` is the default
 deadline for every `wait()` on that handle. Expiry stops the child, reaps it,
-records the outcome, and raises `TimeoutExpired` with the bytes captured before
-the deadline.
+records the outcome, and raises `TimeoutExpired` with the bytes captured
+through teardown. That is the capture retained after the child was stopped, so
+a child that writes from its `SIGTERM` handler can add bytes written after the
+deadline.
 
 Capture defaults on and is byte-exact, but a byte handle honours an explicit
 `capture=False` or per-stream opt-out: the live readers are its primary

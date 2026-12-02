@@ -28,7 +28,7 @@ from tests.helpers.live_byte_support import (
     is_alive,
     kill_and_reap,
     require,
-    wait_dead,
+    wait_ended,
 )
 
 __all__ = ["descendant_inherit", "descendant_own_group"]
@@ -72,7 +72,7 @@ async def descendant_scenario(*, own_group: bool) -> None:
         descendant = int(marker.read_text(encoding="utf-8"))
         if own_group:
             require(
-                wait_dead(descendant, DESCENDANT_WAIT_S),
+                wait_ended(descendant, DESCENDANT_WAIT_S),
                 "an owned group must reap the descendant holding the pipe",
             )
             require(
