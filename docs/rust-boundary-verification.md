@@ -527,6 +527,80 @@ unshimmed `libc::splice`, unsupported syscall representations, and other
 excluded targets remain outside that Miri run. No UB check is disabled, and the
 Miri-only proptest case bound is a runtime limit only.
 
+### Supervised Kani execution
+
+The scheduled `extended (kani)` job has been killed with exit 143 (SIGTERM)
+mid-proof since 26 October 2026. Run
+[43870644304](https://github.com/leynos/cuprum/actions/runs/43870644304) on
+`main` (16 November) ran from 12:56:31Z to 13:09:29Z and ended with "The runner
+has received a shutdown signal" while Kani converted SSA. Branch dispatch
+[44031508836](https://github.com/leynos/cuprum/actions/runs/44031508836) (17
+November) ran from 06:28:52Z to 06:41:51Z and died at the same stage. The job's
+`timeout-minutes` is 45, so a job timeout does not explain either failure, and
+Kani installed and began proving, so an installer fault is not indicated. The
+cause remains unexplained. Memory exhaustion in a large proof harness and
+runner reclamation are provisional hypotheses, not findings.
+
+`make boundary-kani` therefore runs each reviewed harness as its own exact Kani
+invocation through the pinned `rust-prover-tools` supervisor:
+
+1. `prover-tools kani check-version` confirms Kani `0.67.0`.
+2. `prover-tools kani harnesses list` discovers the proofs in
+   `cuprum-native-io` and `cuprum-streams` and writes the version-1 inventory to
+   `rust/target/boundary-verification/kani-harnesses.json`.
+3. `scripts/check_kani_inventory.py` compares that document with
+   `tools/kani/HARNESSES` as a multiset and fails, naming each missing,
+   duplicate, or unexpected identity.
+4. `prover-tools kani harnesses run` executes the checked inventory with
+   `--installation "$HOME/.kani/kani-0.67.0"` and `--cwd rust`. Each harness
+   runs in its own process group with a 1,200-second budget, 5-second resource
+   sampling, a 15-second silent-prover heartbeat, and a 1,024 MiB host
+   available-memory watchdog. These are the supervisor defaults; the Makefile
+   exposes them as `KANI_HARNESS_TIMEOUT`, `KANI_SAMPLE_INTERVAL`,
+   `KANI_HEARTBEAT`, and `KANI_WATCHDOG_MIB`.
+
+The reviewed inventory contains 19 package-qualified identities: seven in
+`cuprum-native-io` and twelve in `cuprum-streams`. A missing identity, a
+renamed proof, or a new proof fails the check before any verification starts.
+The inventory is part of the verification surface: it lives under
+`tools/kani/`, which the extended job's cache key hashes, and the static
+contract test resolves the four `cfg(kani)` modules through their `#[path]`
+registrations so the checked list cannot drift from the proof sources.
+
+Evidence lands under `rust/target/boundary-verification/` and is archived by
+the workflow:
+
+- `kani-harnesses.json` is the discovered, checked inventory.
+- `kani-evidence.jsonl` is the versioned live evidence, including every
+  sample, heartbeat, harness start and finish, and the run summary.
+- `kani-report.json` is the final report with each harness's status, stop
+  reason, proof verdict, duration, sampled peak process-group RSS, minimum host
+  `MemAvailable`, cgroup values, and any `oom_kill` counter delta.
+- `kani.log`, written by the workflow's `tee`, carries the human evidence that
+  the supervisor streams to standard output.
+
+The measurements are bounded by their method, not just by the harness:
+
+- a peak is the largest periodic sample, so a spike between samples can be
+  missed;
+- summed process-group RSS counts a shared page once per process that maps it,
+  so it is an upper bound on unique resident memory;
+- sampling brackets the whole invocation and therefore includes compilation,
+  not only the solver;
+- cgroup values belong to the supervisor's cgroup, which is normally shared
+  with the rest of the job, so `memory.peak` is not an exclusive per-harness
+  peak and the `oom_kill` delta is the only kernel-OOM evidence the report can
+  attribute to a harness.
+
+A `memory-exhausted` status is a supervisor policy stop: the watchdog observed
+host available memory fall below its floor and stopped the harness. It is not
+proof that the kernel killed the process for memory. A kernel OOM is recorded
+only when the readable `oom_kill` counter delta exceeds zero during that
+harness. A harness lost with the runner produces no finish record; then only
+the flushed JSONL heartbeats survive, and a falling `MemAvailable` in the last
+heartbeat is evidence of memory pressure, while a high `MemAvailable` points to
+runner loss that memory does not explain.
+
 Round 28 unit and round 29 behavioural runs still report unexplained native
 payload mismatches. The isolated diagnostics pass, but no production fix is
 claimed while the baseline comparison runs; see the
