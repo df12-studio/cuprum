@@ -138,15 +138,25 @@ fn malformed_input_decodes_in_near_linear_time(#[case] workload: Workload) {
     );
 }
 
-/// Decode `payload` through the consume loop in single-byte reads.
-fn consume_once_in_single_bytes(payload: &[u8]) -> Duration {
-    let mut reader = ScriptedReader::with_buffer_size([Step::Bytes(payload.to_vec())], 1);
+/// Decode `payload` one byte per call into a pre-sized output.
+///
+/// The output is reserved before the clock starts so allocator growth is not
+/// attributed to the decoder.
+fn decode_in_single_bytes(payload: &[u8]) -> Duration {
+    let mut decoder = match Utf8ReplacementDecoder::new(ReservationCap::UNLIMITED) {
+        Ok(decoder) => decoder,
+        Err(error) => panic!("scaling scratch must allocate: {error}"),
+    };
+    let mut output = String::with_capacity(payload.len().saturating_mul(3));
     let start = Instant::now();
-    let output =
-        match consume_with_reader(|buffer| reader.read(buffer), BufferSize(1), "scaling-test") {
-            Ok(output) => output,
-            Err(error) => panic!("single-byte reads must decode: {error}"),
-        };
+    for byte in payload {
+        if let Err(error) = decoder.decode(std::slice::from_ref(byte), &mut output) {
+            panic!("single-byte input must decode: {error}");
+        }
+    }
+    if let Err(error) = decoder.finish(&mut output) {
+        panic!("single-byte input must finalize: {error}");
+    }
     let elapsed = start.elapsed();
 
     assert_eq!(
@@ -157,19 +167,19 @@ fn consume_once_in_single_bytes(payload: &[u8]) -> Duration {
     elapsed
 }
 
-/// Minimum of [`REPEATS`] single-byte consume timings for `input`.
-fn minimum_single_byte_elapsed(input: &[u8]) -> Duration {
-    (1..REPEATS).fold(consume_once_in_single_bytes(input), |minimum, _| {
-        minimum.min(consume_once_in_single_bytes(input))
+/// Minimum of [`REPEATS`] single-byte decode timings for `payload`.
+fn minimum_single_byte_elapsed(payload: &[u8]) -> Duration {
+    (1..REPEATS).fold(decode_in_single_bytes(payload), |minimum, _| {
+        minimum.min(decode_in_single_bytes(payload))
     })
 }
 
-/// Repeated one-byte reads must not make the decoder's page work quadratic.
+/// Repeated one-byte decoder calls must not make page work quadratic.
 ///
-/// `decode_to_string` would expose all spare `String` capacity to
-/// `encoding_rs`'s per-page initialisation, so geometric output growth under
-/// short reads would walk an ever-larger range on every call. The wrapper's
-/// bounded output scratch keeps each call's page work constant.
+/// `decode_to_string` exposes all spare `String` capacity to `encoding_rs`'s
+/// per-page initialization, so short reads would repeatedly prepare an
+/// ever-larger range. The wrapper's bounded output scratch keeps each call's
+/// page work constant.
 #[rstest]
 #[case::all_invalid(Workload::AllInvalid)]
 #[case::alternating_ascii(Workload::AlternatingAscii)]

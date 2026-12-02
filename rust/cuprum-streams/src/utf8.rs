@@ -37,7 +37,7 @@ const MIN_OUTPUT_SPACE: usize = 4;
 /// Size of the reusable output scratch slice.
 ///
 /// This is large enough to make normal reads one or two decoder calls and
-/// small enough that the per-call page initialisation stays bounded even when
+/// small enough that the per-call page initialization stays bounded even when
 /// the caller reads a gibibyte at once. Miri uses a smaller slice so the many
 /// short decodes in the split matrices do not spend the run allocating and
 /// interpreting large scratch buffers; it bounds runtime without weakening

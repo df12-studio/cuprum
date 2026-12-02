@@ -595,7 +595,7 @@ stalled retry emits a bounded `decoder_stalled` error event carrying
 `input_bytes`, `output_bytes`, and `last`; the tracing capture tests exercise
 it. Each decoder call exposes a bounded 64 KiB output scratch and appends only
 the produced text, rather than exposing the whole spare `String` capacity to
-`encoding_rs`'s per-page initialisation; a repeated one-byte-read scaling case
+`encoding_rs`'s per-page initialization; a repeated one-byte-read scaling case
 guards that path. Under Miri the scratch is 1 KiB so the split matrices do not
 spend the run on large allocations; this is a runtime bound and disables no UB
 check. The local host covers Linux runtime and the Windows configuration
