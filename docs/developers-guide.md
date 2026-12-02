@@ -4527,13 +4527,18 @@ Benchmarks (`benchmarks/`):
 
 - `benchmarks/_artefact_archive.py` — bounded extraction of downloaded
   artefact archives. `extract_artefact_archive` rejects member paths that
-  escape the output directory, enforces the configured member-count and
-  expanded-byte ceilings from the archive's declarations before decompressing
-  anything, then streams each member in 64 KiB chunks while charging observed
-  bytes against the same budgets. A failed extraction removes the files it
-  wrote, including a partially written member, so the caller never sees a
-  partial baseline. `ArchiveLimits` carries the per-member, whole-archive, and
-  member-count ceilings.
+  escape the output directory and accepts only STORED and DEFLATED members,
+  because Python 3.14's ZIP reader decompresses BZIP2 and LZMA without an
+  output bound. A preflight walks the central directory without allocating a
+  `ZipInfo` per entry and rejects an archive over the member-count ceiling
+  before `ZipFile` parses it. The function then enforces the configured
+  per-member and whole-archive expanded-byte ceilings from the archive's
+  declarations before decompressing anything, and streams each member in
+  64 KiB chunks while charging observed bytes against the same budgets.
+  Members are staged in a temporary directory inside the output directory and
+  published only after every member has been extracted and validated, so a
+  rejected archive leaves existing outputs untouched. `ArchiveLimits` carries
+  the per-member, whole-archive, and member-count ceilings.
 - `benchmarks/_github_http.py` — authenticated GitHub request construction,
   bounded response reads, retries, and cross-origin redirect policy for
   benchmark baseline discovery and downloads. `_load_bounded_response_bytes`

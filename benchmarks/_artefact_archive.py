@@ -1,22 +1,26 @@
 """Bounded extraction of GitHub Actions artefact archives.
 
 The HTTP layer caps the compressed download, so this module owns the matching
-expanded-size policy: a per-member byte ceiling, a whole-archive byte ceiling,
-and a member-count ceiling. Members are streamed to disk in fixed-size chunks so
-resident memory stays bounded even when a member expands far beyond its
-compressed size. Any output written before a ceiling is exceeded is removed.
+expanded-size policy: only STORED and DEFLATED members are accepted, a bounded
+preflight counts central-directory records before ``ZipFile`` allocates them,
+and per-member, whole-archive, and member-count ceilings bound the rest.
+Members are streamed into a staging directory in fixed-size chunks, and the
+staged files are published only after every member has been validated, so a
+rejected archive leaves existing outputs untouched.
 """
 
 from __future__ import annotations
 
 import dataclasses as dc
 import io
+import pathlib as pth
+import shutil
+import tempfile
 import typing as typ
 import zipfile
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    import pathlib as pth
 
 _EXTRACTION_CHUNK_BYTES = 64 * 1024
 # GitHub caps the compressed artefact download at 64 MiB. A benchmark baseline
@@ -26,6 +30,21 @@ _EXTRACTION_CHUNK_BYTES = 64 * 1024
 _MAX_EXPANDED_MEMBER_BYTES = 64 * 1024 * 1024
 _MAX_EXPANDED_ARCHIVE_BYTES = 4 * _MAX_EXPANDED_MEMBER_BYTES
 _MAX_ARCHIVE_MEMBERS = 1024
+# Only these methods have a bounded read path across supported CPython
+# versions. Python 3.14's ZIP reader decompresses BZIP2 and LZMA without an
+# output bound, so a member could allocate its whole expansion before the
+# chunk counter runs. GitHub Actions artefact archives use DEFLATED (or
+# STORED), so rejecting the rest costs no supported input.
+_SUPPORTED_COMPRESSION_METHODS = frozenset({
+    zipfile.ZIP_STORED,
+    zipfile.ZIP_DEFLATED,
+})
+_EOCD_SIGNATURE = b"PK\x05\x06"
+_CENTRAL_DIRECTORY_SIGNATURE = b"PK\x01\x02"
+_EOCD_MIN_BYTES = 22
+_EOCD_MAX_COMMENT_BYTES = 0xFFFF
+_CENTRAL_DIRECTORY_RECORD_BYTES = 46
+_ZIP64_SENTINEL_32 = 0xFFFFFFFF
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -93,11 +112,101 @@ def _require_archive_member_count(
         raise ValueError(msg)
 
 
+def _locate_eocd(archive_bytes: bytes) -> int:
+    """Return the offset of the archive's end-of-central-directory record."""
+    search_end = len(archive_bytes)
+    search_start = max(0, search_end - (_EOCD_MIN_BYTES + _EOCD_MAX_COMMENT_BYTES))
+    while (
+        offset := archive_bytes.rfind(_EOCD_SIGNATURE, search_start, search_end)
+    ) >= 0:
+        if offset + _EOCD_MIN_BYTES <= len(archive_bytes):
+            comment_length = int.from_bytes(
+                archive_bytes[offset + 20 : offset + 22],
+                "little",
+            )
+            if offset + _EOCD_MIN_BYTES + comment_length == len(archive_bytes):
+                return offset
+        search_end = offset
+    msg = "archive has no end-of-central-directory record"
+    raise ValueError(msg)
+
+
+def _directory_bounds(archive_bytes: bytes, eocd_offset: int) -> tuple[int, int]:
+    """Return the central directory's size and effective start offset."""
+    directory_size = int.from_bytes(
+        archive_bytes[eocd_offset + 12 : eocd_offset + 16],
+        "little",
+    )
+    directory_offset = int.from_bytes(
+        archive_bytes[eocd_offset + 16 : eocd_offset + 20],
+        "little",
+    )
+    if _ZIP64_SENTINEL_32 in {directory_size, directory_offset}:
+        msg = "ZIP64 archives are not supported"
+        raise ValueError(msg)
+    # ZipFile tolerates data prepended before an otherwise valid archive by
+    # shifting the recorded directory offset; mirror that layout adjustment.
+    concat = eocd_offset - directory_size - directory_offset
+    if concat < 0:
+        msg = "archive central directory extends past its end record"
+        raise ValueError(msg)
+    return directory_size, directory_offset + concat
+
+
+def _require_directory_record(archive_bytes: bytes, cursor: int, end: int) -> None:
+    """Reject a truncated or malformed central-directory record."""
+    if archive_bytes[cursor : cursor + 4] != _CENTRAL_DIRECTORY_SIGNATURE:
+        msg = "archive central directory is malformed"
+        raise ValueError(msg)
+    if cursor + _CENTRAL_DIRECTORY_RECORD_BYTES > end:
+        msg = "archive central directory is truncated"
+        raise ValueError(msg)
+
+
+def _directory_record_length(archive_bytes: bytes, cursor: int) -> int:
+    """Return the on-disk length of the directory record at *cursor*."""
+    name_length = int.from_bytes(archive_bytes[cursor + 28 : cursor + 30], "little")
+    extra_length = int.from_bytes(archive_bytes[cursor + 30 : cursor + 32], "little")
+    comment_length = int.from_bytes(archive_bytes[cursor + 32 : cursor + 34], "little")
+    return _CENTRAL_DIRECTORY_RECORD_BYTES + name_length + extra_length + comment_length
+
+
+def _require_directory_entry_count(archive_bytes: bytes, *, max_members: int) -> None:
+    """Reject an oversized central directory before ZipFile allocates it."""
+    eocd_offset = _locate_eocd(archive_bytes)
+    directory_size, cursor = _directory_bounds(archive_bytes, eocd_offset)
+    end = cursor + directory_size
+    count = 0
+    while cursor < end:
+        _require_directory_record(archive_bytes, cursor, end)
+        count += 1
+        if count > max_members:
+            msg = (
+                f"archive declares {count} members, exceeding "
+                f"the limit of {max_members}"
+            )
+            raise ValueError(msg)
+        cursor += _directory_record_length(archive_bytes, cursor)
+    if cursor != end:
+        msg = "archive central directory is malformed"
+        raise ValueError(msg)
+
+
 def _file_members(
     members: cabc.Sequence[zipfile.ZipInfo],
 ) -> list[zipfile.ZipInfo]:
     """Return the archive members that name files rather than directories."""
     return [member for member in members if not member.is_dir()]
+
+
+def _require_supported_compression(member: zipfile.ZipInfo) -> None:
+    """Reject a member whose compression method lacks a bounded read path."""
+    if member.compress_type not in _SUPPORTED_COMPRESSION_METHODS:
+        msg = (
+            f"archive member {member.filename!r} uses unsupported compression "
+            f"method {member.compress_type}"
+        )
+        raise ValueError(msg)
 
 
 def _require_declared_expanded_size(
@@ -112,6 +221,7 @@ def _require_declared_expanded_size(
     # streaming.
     declared_total = 0
     for member in members:
+        _require_supported_compression(member)
         if member.file_size > limits.max_member_bytes:
             msg = (
                 f"archive member {member.filename!r} declares "
@@ -148,28 +258,39 @@ def _stream_member_to_disk(
             sink.write(chunk)
 
 
-def _prune_empty_directories(directory: pth.Path, *, output_root: pth.Path) -> None:
-    """Remove *directory* and its empty ancestors up to *output_root*."""
-    while directory != output_root and output_root in directory.parents:
-        try:
-            directory.rmdir()
-        except OSError:
-            return
-        directory = directory.parent
-
-
-def _remove_partial_outputs(
-    extracted_paths: cabc.Sequence[pth.Path],
+def _stage_artefact_members(
+    archive_bytes: bytes,
     *,
+    staging_dir: pth.Path,
     output_root: pth.Path,
-) -> None:
-    """Remove files written by a failed extraction and their empty directories."""
-    # Callers register a path only after it opens for writing, so every entry
-    # names a file; a directory that blocked an open was never registered.
-    for path in reversed(extracted_paths):
-        path.unlink(missing_ok=True)
-    for directory in {path.parent for path in extracted_paths}:
-        _prune_empty_directories(directory, output_root=output_root)
+    limits: ArchiveLimits,
+) -> dict[pth.Path, pth.Path]:
+    """Extract every member into *staging_dir*, keyed by final destination."""
+    outputs: dict[pth.Path, pth.Path] = {}
+    with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
+        members = archive.infolist()
+        _require_archive_member_count(members, limits=limits)
+        file_members = _file_members(members)
+        _require_declared_expanded_size(file_members, limits=limits)
+        budget = _ExpansionBudget(limits=limits)
+        for member in file_members:
+            destination = _artefact_member_path(
+                output_dir=output_root,
+                archive_name=member.filename,
+            )
+            staged = staging_dir / destination.relative_to(output_root)
+            staged.parent.mkdir(parents=True, exist_ok=True)
+            with staged.open("wb") as sink:
+                _stream_member_to_disk(archive, member, sink, budget=budget)
+            outputs[destination] = staged
+    return outputs
+
+
+def _publish_staged_outputs(outputs: cabc.Mapping[pth.Path, pth.Path]) -> None:
+    """Replace each destination with its fully extracted staged file."""
+    for destination, staged in outputs.items():
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        staged.replace(destination)
 
 
 def extract_artefact_archive(
@@ -198,41 +319,24 @@ def extract_artefact_archive(
     ------
     ValueError
         If a member path escapes *output_dir*, or the archive exceeds a
-        member-count or expanded-byte ceiling. No partial outputs are left
-        behind.
+        member-count or expanded-byte ceiling. Nothing is published until
+        every member has been extracted and validated.
     zipfile.BadZipFile
-        If *archive_bytes* is not a valid ZIP archive. No partial outputs are
-        left behind.
+        If *archive_bytes* is not a valid ZIP archive. Nothing is published.
     """  # ruff: ignore[docstring-extraneous-exception] - helpers raise these for the public contract.
+    _require_directory_entry_count(archive_bytes, max_members=limits.max_members)
     output_dir.mkdir(parents=True, exist_ok=True)
     output_root = output_dir.resolve()
-    extracted_paths: list[pth.Path] = []
-    cleanup_required = True
+    staging_dir = pth.Path(tempfile.mkdtemp(dir=output_dir, prefix=".artefact-"))
+    outputs: dict[pth.Path, pth.Path] = {}
     try:
-        with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
-            members = archive.infolist()
-            _require_archive_member_count(members, limits=limits)
-            file_members = _file_members(members)
-            _require_declared_expanded_size(file_members, limits=limits)
-            budget = _ExpansionBudget(limits=limits)
-            for member in file_members:
-                destination = _artefact_member_path(
-                    output_dir=output_dir,
-                    archive_name=member.filename,
-                )
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                # Register only once the file is open for writing: a failed
-                # open must not delete a pre-existing file it never touched.
-                with destination.open("wb") as sink:
-                    extracted_paths.append(destination)
-                    _stream_member_to_disk(
-                        archive,
-                        member,
-                        sink,
-                        budget=budget,
-                    )
-        cleanup_required = False
+        outputs = _stage_artefact_members(
+            archive_bytes,
+            staging_dir=staging_dir,
+            output_root=output_root,
+            limits=limits,
+        )
+        _publish_staged_outputs(outputs)
     finally:
-        if cleanup_required:
-            _remove_partial_outputs(extracted_paths, output_root=output_root)
-    return tuple(extracted_paths)
+        shutil.rmtree(staging_dir, ignore_errors=True)
+    return tuple(outputs)
