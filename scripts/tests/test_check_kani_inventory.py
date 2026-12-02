@@ -325,7 +325,7 @@ def _proof_modules() -> dict[Path, tuple[str, tuple[str, ...]]]:
     return scan.found
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class _ModuleContext:
     """One module file and the package-qualified path that reaches it."""
 
@@ -334,7 +334,7 @@ class _ModuleContext:
     prefix: tuple[str, ...]
 
 
-@dc.dataclass
+@dc.dataclass(slots=True)
 class _ModuleScan:
     """Accumulate proof modules and visited files during the recursive scan."""
 
