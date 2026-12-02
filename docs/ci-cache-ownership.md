@@ -294,8 +294,8 @@ inventory are:
 - Cranelift is disabled; the dev-fast routes use LLVM and the `mold` linker.
 - MSRV is `1.87.0`, and Dependabot pull requests take the hosted arm.
 
-Since that baseline, issue #758 raises the MSRV to `1.88.0` for
-`encoding_rs`; the inventory above otherwise still describes
+Since that baseline, issue #758 raises the MSRV to `1.88.0` for `encoding_rs`;
+the inventory above otherwise still describes
 `87de64c2cad4e970984760096faf278bd70439f3`.
 
 ### Families and their routes

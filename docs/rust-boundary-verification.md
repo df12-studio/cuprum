@@ -599,9 +599,8 @@ the produced text, rather than exposing the whole spare `String` capacity to
 `encoding_rs`'s per-page initialisation; a repeated one-byte-read scaling case
 guards that path. Under Miri the scratch is 1 KiB so the split matrices do not
 spend the run on large allocations; this is a runtime bound and disables no UB
-check. The local host covers Linux runtime and the Windows
-configuration cross-lint; the Windows and macOS runtime gates remain
-CI-owned.
+check. The local host covers Linux runtime and the Windows configuration
+cross-lint; the Windows and macOS runtime gates remain CI-owned.
 
 ### Microbenchmark evidence
 
@@ -665,11 +664,11 @@ and intrinsic models: their logs abstracted allocation failure through
 `assume(false)` in `alloc::raw_vec::handle_error`/`reserve` and
 `intrinsics::ToISize`, while the successful bounded allocations were the
 exercised domain. Their symbolic three-byte harnesses allocated only a
-three-byte `Vec` and `String`, so they stayed inside that domain. Those harnesses bounded
-the former custom decoder, not `encoding_rs`; the current wrapper surfaces
-scratch-allocation failure through `try_reserve` and its tests, and Kani does
-not model the dependency's replacement state machine. Neither covers
-out-of-memory behaviour or process abort.
+three-byte `Vec` and `String`, so they stayed inside that domain. Those
+harnesses bounded the former custom decoder, not `encoding_rs`; the current
+wrapper surfaces scratch-allocation failure through `try_reserve` and its
+tests, and Kani does not model the dependency's replacement state machine.
+Neither covers out-of-memory behaviour or process abort.
 
 Existing verification provenance must be retained:
 
