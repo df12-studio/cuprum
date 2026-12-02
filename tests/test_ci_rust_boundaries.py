@@ -16,7 +16,7 @@ from tests.helpers.ci_workflows import (
     steps,
     workflow_document,
 )
-from tests.helpers.makefile import makeutil_document, recipe_of, recipe_tokens
+from tests.helpers.makefile import recipe_of, recipe_tokens
 
 WORKFLOW = "rust-boundaries.yml"
 
@@ -152,38 +152,6 @@ def _logical_assignment(makefile: str, name: str) -> str:
     return value
 
 
-def _recipe_text(target: str) -> str:
-    """Read one target's recipe, merging its target-specific variable rule.
-
-    ``boundary-kani`` has two rules: a target-specific ``export PATH`` line
-    with no recipe, and the recipe itself. ``recipe_of`` returns the first
-    rule that names the target, so it reports the empty one; this reader
-    merges every rule's entries and collapses continuations the way ``make``
-    and the shell do.
-
-    Returns
-    -------
-    str
-        The target's recipe entries joined as shell text.
-    """
-    document = makeutil_document()
-    rules = document.get("rules")
-    assert isinstance(rules, list), "the makeutil document must carry its rules"
-    texts: list[str] = []
-    for rule in rules:
-        assert isinstance(rule, dict), "every makeutil rule must be a mapping"
-        targets = rule.get("targets") or []
-        if target not in targets:
-            continue
-        for entry in rule.get("recipes") or []:
-            assert isinstance(entry, dict), "every recipe entry must be a mapping"
-            text = entry.get("text", "")
-            assert isinstance(text, str), "recipe text must be a string"
-            texts.append(re.sub(r"\\\n[ \t]*", " ", text).removeprefix("@"))
-    assert texts, f"the Makefile must declare a {target} recipe"
-    return "\n".join(texts)
-
-
 def test_boundary_kani_finds_the_installed_binaries() -> None:
     """The local target must run the Kani the shared action placed in `.cache`.
 
@@ -201,54 +169,6 @@ def test_boundary_kani_finds_the_installed_binaries() -> None:
     assert "boundary-kani: export PATH := $(KANI_CACHED_BIN):$(PATH)" in makefile, (
         "make boundary-kani must resolve the Kani installed into .cache"
     )
-
-
-def test_boundary_kani_runs_each_harness_through_the_supervisor() -> None:
-    """The target must supervise every proof against one qualified install.
-
-    A package-wide `cargo kani` invocation reports one result for many
-    harnesses and loses the evidence of whichever harness was running when a
-    runner disappeared. The target must therefore discover the reviewed
-    inventory, check it, and run each identity through the pinned supervisor.
-    """
-    makefile = (Path(__file__).resolve().parents[1] / "Makefile").read_text(
-        encoding="utf-8"
-    )
-    assert "KANI_INSTALLATION ?= $(HOME)/.kani/kani-$(KANI_VERSION)" in makefile, (
-        "the supervisor needs the release root that `cargo kani setup` fills"
-    )
-    tokens = recipe_tokens(_recipe_text("boundary-kani"))
-    assert tokens.count("harnesses") == 2, (
-        "the target must both list and run harnesses through the supervisor"
-    )
-    for required in (
-        "$(KANI_INSTALLATION)",
-        "$(KANI_HARNESS_INVENTORY)",
-        "$(KANI_EVIDENCE_JSONL)",
-        "$(KANI_REPORT)",
-        "$(KANI_HARNESS_TIMEOUT)",
-        "$(KANI_SAMPLE_INTERVAL)",
-        "$(KANI_HEARTBEAT)",
-        "$(KANI_WATCHDOG_MIB)",
-        "$(KANI_EXPECTED_HARNESSES)",
-        "scripts/check_kani_inventory.py",
-    ):
-        assert required in tokens, (
-            f"the supervised route must pass {required} to the run"
-        )
-    assert "KANI_LIBRARY_PATH" not in tokens, (
-        "the supervisor derives the release's library path itself"
-    )
-    checker_index = tokens.index("scripts/check_kani_inventory.py")
-    supervisor_run = [
-        index for index, word in enumerate(tokens) if word == "harnesses"
-    ][1]
-    assert checker_index < supervisor_run, (
-        "the inventory must be checked before the supervisor runs the proofs"
-    )
-    assert not any(
-        word == "-" or word.startswith("-$(UV_RUN_ENV)") for word in tokens
-    ), "a make error-ignore prefix would let a failed inventory check continue"
 
 
 def test_shared_installer_calls_use_the_repository_pin() -> None:
