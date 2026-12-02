@@ -538,8 +538,10 @@ has received a shutdown signal" while Kani converted SSA. Branch dispatch
 November) ran from 06:28:52Z to 06:41:51Z and died at the same stage. The job's
 `timeout-minutes` is 45, so a job timeout does not explain either failure, and
 Kani installed and began proving, so an installer fault is not indicated. The
-cause remains unexplained. Memory exhaustion in a large proof harness and
-runner reclamation are provisional hypotheses, not findings.
+original kill mechanism remains unproven. The first supervised run reproduced
+memory pressure in a named harness, and a bounded harness removed it; no kernel
+OOM was observed. Runner reclamation is not supported by the supervised
+heartbeats.
 
 `make boundary-kani` therefore runs each reviewed harness as its own exact Kani
 invocation through the pinned `rust-prover-tools` supervisor:
@@ -578,6 +580,18 @@ The fixed harness now uses the smallest sound bound, `#[kani::unwind(3)]`,
 which passed locally in 89.2 s with all unwinding assertions successful. The
 symbolic harness keeps its `#[kani::unwind(5)]` bound because it passed within
 the runner's budget.
+
+The second supervised hosted run, `46808381613` on 2 December 2026, passed all
+19 identities with empty accounting. The fixed harness completed in 49.2 s with
+a 4.84 GiB peak and 10.13 GiB minimum host availability; the symbolic harness
+completed in 556.2 s with an 11.18 GiB peak and 3.60 GiB minimum host
+availability. The Kani step ran from 04:20:01Z to 04:32:25Z (12m24s), well
+inside the 45-minute job timeout, and every harness reported a zero `oom_kill`
+delta. The classification is memory pressure in
+`single_chunk_matches_from_utf8_lossy`: host memory was available when it
+started, its own process-group RSS grew to 14.96 GiB, and the watchdog stopped
+it before the kernel OOM counter changed. The original exit 143 is consistent
+with that pressure but is not proved to be a kernel OOM.
 
 Evidence lands under `rust/target/boundary-verification/` and is archived by
 the workflow:
