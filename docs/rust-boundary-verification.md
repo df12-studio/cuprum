@@ -572,12 +572,15 @@ the workflow:
 
 - `kani-harnesses.json` is the discovered, checked inventory.
 - `kani-evidence.jsonl` is the versioned live evidence, including every
-  sample, heartbeat, harness start and finish, and the run summary.
+  sample, heartbeat, harness start and finish, and the run summary. It is
+  written locally and retained only when the archive step uploads it.
 - `kani-report.json` is the final report with each harness's status, stop
   reason, proof verdict, duration, sampled peak process-group RSS, minimum host
   `MemAvailable`, cgroup values, and any `oom_kill` counter delta.
 - `kani.log`, written by the workflow's `tee`, carries the human evidence that
-  the supervisor streams to standard output.
+  the supervisor streams to standard output. Because it is transmitted as it is
+  produced, it is the diagnostic source that survives a runner that disappears
+  before the archive step runs.
 
 The measurements are bounded by their method, not just by the harness:
 
@@ -589,17 +592,21 @@ The measurements are bounded by their method, not just by the harness:
   not only the solver;
 - cgroup values belong to the supervisor's cgroup, which is normally shared
   with the rest of the job, so `memory.peak` is not an exclusive per-harness
-  peak and the `oom_kill` delta is the only kernel-OOM evidence the report can
-  attribute to a harness.
+  peak, and an `oom_kill` delta is cgroup-level evidence for the interval
+  rather than a process-specific record.
 
 A `memory-exhausted` status is a supervisor policy stop: the watchdog observed
 host available memory fall below its floor and stopped the harness. It is not
-proof that the kernel killed the process for memory. A kernel OOM is recorded
-only when the readable `oom_kill` counter delta exceeds zero during that
-harness. A harness lost with the runner produces no finish record; then only
-the flushed JSONL heartbeats survive, and a falling `MemAvailable` in the last
-heartbeat is evidence of memory pressure, while a high `MemAvailable` points to
-runner loss that memory does not explain.
+proof that the kernel killed the process for memory. A readable `oom_kill`
+delta that exceeds zero during the harness interval is recorded as cgroup
+evidence for that interval. It does not identify which process the kernel
+killed; attributing a kill to the harness requires process-specific evidence. A
+harness lost with the runner produces no finish record and may leave no
+uploaded artefact. If the archive step did not run, the human job log already
+streamed through `tee` is the available diagnostic source, and JSONL evidence
+is retained only when the upload succeeds. In that streamed log, a falling
+`MemAvailable` in the last heartbeat is evidence of memory pressure, while a
+high `MemAvailable` points to runner loss that memory does not explain.
 
 Round 28 unit and round 29 behavioural runs still report unexplained native
 payload mismatches. The isolated diagnostics pass, but no production fix is
