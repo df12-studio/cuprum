@@ -109,6 +109,9 @@ async def independent_eof() -> None:
     # The child records each step in a file so a platform that never reports
     # the pipe's end still shows how far the child got.
     steps = Path(tempfile.mkdtemp(prefix="cuprum-eof-steps-")) / "steps.txt"
+    # On Windows the CRT keeps its own duplicate of each standard handle, so
+    # closing fd 1 closes only that duplicate; the inherited pipe handle in the
+    # Win32 standard-handle slot must be closed too, or the pipe never ends.
     code = (
         "import os, pathlib, sys\n"
         "steps = pathlib.Path(sys.argv[1])\n"
@@ -118,7 +121,16 @@ async def independent_eof() -> None:
         "sys.stdout.buffer.write(b'out')\n"
         "sys.stdout.buffer.flush()\n"
         "mark('flushed')\n"
-        "os.close(1)\n"
+        "if os.name == 'nt':\n"
+        "    import _winapi, msvcrt\n"
+        "    original = _winapi.GetStdHandle(_winapi.STD_OUTPUT_HANDLE)\n"
+        "    crt = msvcrt.get_osfhandle(1)\n"
+        "    os.close(1)\n"
+        "    if original not in (0, -1) and original != crt:\n"
+        "        _winapi.CloseHandle(original)\n"
+        "        mark('closed-original')\n"
+        "else:\n"
+        "    os.close(1)\n"
         "mark('closed-stdout')\n"
         "null = os.open(os.devnull, os.O_WRONLY)\n"
         "os.dup2(null, 1)\n"

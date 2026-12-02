@@ -249,11 +249,11 @@ repository, so the budgets are conservative rather than historical.
   #706 in full and merge it. Re-derived with `git diff --numstat` from the
   merge base with `origin/main` (`5d2e4a91`) to the branch head, excluding
   `docs/execplans/**` (this file is outside the measured set, so revising it
-  does not change the totals): 65 files, 7,436 added and 792 deleted lines, for
-  6,644 net lines. By category:
+  does not change the totals): 65 files, 7,448 added and 792 deleted lines, for
+  6,656 net lines. By category:
 
-  - Python: 5,904 net lines over 52 files (2,476 net production over 35 files
-    and 3,428 net tests over 17 files).
+  - Python: 5,916 net lines over 52 files (2,476 net production over 35 files
+    and 3,440 net tests over 17 files).
   - Documentation: 699 net lines over nine files, including `CHANGELOG.md`.
   - Test fixtures: 39 net lines over two files
     (`tests/features/live_byte_streams.feature` and the Maturin wheel
