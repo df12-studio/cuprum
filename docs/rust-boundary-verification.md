@@ -572,10 +572,10 @@ registrations so the checked list cannot drift from the proof sources.
 The first supervised hosted run, `46793561881` on 2 December 2026, checked all
 19 identities. Eighteen passed. The fixed
 `single_chunk_matches_from_utf8_lossy` harness was stopped by the memory
-watchdog after 72.7 s: its process group peaked at 14.96 GiB and host
+watchdog after 72.7 s: its process group peaked at 14.61 GiB and host
 `MemAvailable` fell to 209.5 MiB, below the 1,024 MiB floor, with a zero
 `oom_kill` delta. The symbolic `pending_tail_stays_bounded_for_symbolic_input`
-passed in 521.8 s with an 11.0 GiB peak and 4.0 GiB minimum host availability.
+passed in 521.8 s with a 10.75 GiB peak and 3.93 GiB minimum host availability.
 The fixed harness now uses the smallest sound bound, `#[kani::unwind(3)]`,
 which passed locally in 89.2 s with all unwinding assertions successful. The
 symbolic harness keeps its `#[kani::unwind(5)]` bound because it passed within
@@ -583,15 +583,23 @@ the runner's budget.
 
 The second supervised hosted run, `46808381613` on 2 December 2026, passed all
 19 identities with empty accounting. The fixed harness completed in 49.2 s with
-a 4.84 GiB peak and 10.13 GiB minimum host availability; the symbolic harness
-completed in 556.2 s with an 11.18 GiB peak and 3.60 GiB minimum host
+a 4.73 GiB peak and 9.90 GiB minimum host availability; the symbolic harness
+completed in 556.2 s with a 10.92 GiB peak and 3.52 GiB minimum host
 availability. The Kani step ran from 04:20:01Z to 04:32:25Z (12m24s), well
 inside the 45-minute job timeout, and every harness reported a zero `oom_kill`
 delta. The classification is memory pressure in
 `single_chunk_matches_from_utf8_lossy`: host memory was available when it
-started, its own process-group RSS grew to 14.96 GiB, and the watchdog stopped
+started, its own process-group RSS grew to 14.61 GiB, and the watchdog stopped
 it before the kernel OOM counter changed. The original exit 143 is consistent
 with that pressure but is not proved to be a kernel OOM.
+
+The assessed-head dispatch, `46823825118` on 2 December 2026, ran the final
+inventory checker and Makefile at commit `a283fca85`. Its `extended (kani)` job
+passed from 06:20:13Z to 06:31:52Z. The fixed harness completed in 45.35 s with
+a 4.54 GiB peak and 10.00 GiB minimum host availability; the symbolic harness
+completed in 521.60 s with an 11.01 GiB peak and 3.65 GiB minimum host
+availability. Every harness reported a zero `oom_kill` delta, and the report
+accounting was empty.
 
 Evidence lands under `rust/target/boundary-verification/` and is archived by
 the workflow:
