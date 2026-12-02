@@ -74,7 +74,7 @@ impl ReservationCap {
 }
 
 /// Test-only control over the next decoder call.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum ForcedDecode {
     /// Use the real `encoding_rs` result.
@@ -91,7 +91,7 @@ pub(crate) struct Utf8ReplacementDecoder {
     scratch: Vec<u8>,
     #[cfg(test)]
     retries: usize,
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     forced: ForcedDecode,
 }
 
@@ -111,7 +111,7 @@ impl Utf8ReplacementDecoder {
             scratch,
             #[cfg(test)]
             retries: 0,
-            #[cfg(test)]
+            #[cfg(all(test, unix))]
             forced: ForcedDecode::Normal,
         })
     }
@@ -127,7 +127,7 @@ impl Utf8ReplacementDecoder {
     pub(crate) const fn retries(&self) -> usize { self.retries }
 
     /// Make the next decode call report `OutputFull` without progress.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) const fn force_stall_once(&mut self) { self.forced = ForcedDecode::Stall; }
 
     /// Decode one non-final chunk, appending complete text to `output`.
@@ -158,7 +158,7 @@ impl Utf8ReplacementDecoder {
     ) -> Result<(), PumpError> {
         let mut remaining = input;
         loop {
-            #[cfg(test)]
+            #[cfg(all(test, unix))]
             let forced = std::mem::replace(&mut self.forced, ForcedDecode::Normal);
             let worst_case = self
                 .decoder
@@ -172,7 +172,7 @@ impl Utf8ReplacementDecoder {
                 .scratch
                 .get_mut(..scratch_len)
                 .ok_or(PumpError::BufferRangeExceeded)?;
-            #[cfg(test)]
+            #[cfg(all(test, unix))]
             let (result, read, written) = if forced == ForcedDecode::Stall {
                 (CoderResult::OutputFull, 0, 0)
             } else {
@@ -180,7 +180,7 @@ impl Utf8ReplacementDecoder {
                     self.decoder.decode_to_utf8(remaining, scratch, last);
                 (result, read, written)
             };
-            #[cfg(not(test))]
+            #[cfg(not(all(test, unix)))]
             let (result, read, written, _replaced) =
                 self.decoder.decode_to_utf8(remaining, scratch, last);
             let unconsumed = remaining
