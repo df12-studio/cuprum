@@ -93,6 +93,13 @@ def _require_archive_member_count(
         raise ValueError(msg)
 
 
+def _file_members(
+    members: cabc.Sequence[zipfile.ZipInfo],
+) -> list[zipfile.ZipInfo]:
+    """Return the archive members that name files rather than directories."""
+    return [member for member in members if not member.is_dir()]
+
+
 def _require_declared_expanded_size(
     members: cabc.Sequence[zipfile.ZipInfo],
     *,
@@ -105,8 +112,6 @@ def _require_declared_expanded_size(
     # streaming.
     declared_total = 0
     for member in members:
-        if member.is_dir():
-            continue
         if member.file_size > limits.max_member_bytes:
             msg = (
                 f"archive member {member.filename!r} declares "
@@ -115,12 +120,12 @@ def _require_declared_expanded_size(
             )
             raise ValueError(msg)
         declared_total += member.file_size
-        if declared_total > limits.max_total_bytes:
-            msg = (
-                f"archive declares {declared_total} expanded bytes, exceeding "
-                f"the limit of {limits.max_total_bytes}"
-            )
-            raise ValueError(msg)
+    if declared_total > limits.max_total_bytes:
+        msg = (
+            f"archive declares {declared_total} expanded bytes, exceeding "
+            f"the limit of {limits.max_total_bytes}"
+        )
+        raise ValueError(msg)
 
 
 def _stream_member_to_disk(
@@ -159,11 +164,9 @@ def _remove_partial_outputs(
     output_root: pth.Path,
 ) -> None:
     """Remove files written by a failed extraction and their empty directories."""
+    # Callers register a path only after it opens for writing, so every entry
+    # names a file; a directory that blocked an open was never registered.
     for path in reversed(extracted_paths):
-        # A crafted archive can name a file where an earlier member created a
-        # directory, so skip directories rather than masking the write failure.
-        if path.is_dir() and not path.is_symlink():
-            continue
         path.unlink(missing_ok=True)
     for directory in {path.parent for path in extracted_paths}:
         _prune_empty_directories(directory, output_root=output_root)
@@ -209,11 +212,10 @@ def extract_artefact_archive(
         with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
             members = archive.infolist()
             _require_archive_member_count(members, limits=limits)
-            _require_declared_expanded_size(members, limits=limits)
+            file_members = _file_members(members)
+            _require_declared_expanded_size(file_members, limits=limits)
             budget = _ExpansionBudget(limits=limits)
-            for member in members:
-                if member.is_dir():
-                    continue
+            for member in file_members:
                 destination = _artefact_member_path(
                     output_dir=output_dir,
                     archive_name=member.filename,
