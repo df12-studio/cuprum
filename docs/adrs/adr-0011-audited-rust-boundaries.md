@@ -98,11 +98,15 @@ Kani `0.67.0` with compiler `rustc 1.93.0-nightly (53732d5e0 2025-11-20)` and
 CBMC `6.8.0` passed 7 native harnesses with 0 failures in the final native run;
 see `/tmp/issue379-round27-kani-native.log`. The 11 safe-policy/decoder
 harnesses remain current and passed in the complete run recorded at
-`/tmp/issue379-round24-kani.log`. The native ownership bounds enumerate
-`Normal` and `Error` exits, and the repeated-borrow harness limits borrows to
-three with `#[kani::unwind(4)]`; the remaining symbolic and fixed domains are
-recorded in the verification matrix. These are bounded results, not an
-unbounded proof. Miri `nightly-2026-08-07` uses
+`/tmp/issue379-round24-kani.log`. The
+[2026-12-02 addendum](#addendum-2026-12-02-encoding_rs-owns-incremental-utf-8-replacement)
+records that the six decoder harnesses in that count were retired when
+`encoding_rs` replaced the custom decoder; the six pump-machine harnesses
+remain current. The historical count above is preserved as recorded. The native
+ownership bounds enumerate `Normal` and `Error` exits, and the repeated-borrow
+harness limits borrows to three with `#[kani::unwind(4)]`; the remaining
+symbolic and fixed domains are recorded in the verification matrix. These are
+bounded results, not an unbounded proof. Miri `nightly-2026-08-07` uses
 `rustc 1.99.0-nightly (84b36a78a 2026-08-06)` and passed all 13 isolated native
 tests with zero ignored in `/tmp/issue379-round27-miri.log`. PyO3, unshimmed
 `libc::splice`, and unsupported operating-system representations remain

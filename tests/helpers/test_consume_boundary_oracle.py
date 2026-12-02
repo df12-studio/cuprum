@@ -5,11 +5,14 @@ from __future__ import annotations
 import typing as typ
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from cuprum import _rust_backend, _streams_rs
 from tests.helpers.consume_boundary_incremental import (
     _INCREMENTAL_NAMED_CASES,
     IncrementalOracleError,
+    incremental_decode_chunks,
     incremental_expected,
 )
 from tests.helpers.consume_boundary_oracle import (
@@ -203,6 +206,35 @@ def test_incremental_oracle_reports_the_first_unequal_character() -> None:
     assert "expected=b actual=c" in str(error), (
         "the diagnostic must quote the differing characters"
     )
+
+
+@given(
+    payload=st.one_of(
+        st.binary(max_size=64),
+        st.sampled_from(tuple(payload for _label, payload in _INCREMENTAL_NAMED_CASES)),
+    ),
+    boundaries=st.lists(st.integers(min_value=0, max_value=64), max_size=8),
+)
+def test_incremental_decoder_matches_whole_payload_under_random_chunking(
+    payload: bytes, boundaries: list[int]
+) -> None:
+    """CPython's incremental decoder must agree for generated chunking."""
+    expected = payload.decode("utf-8", errors="replace")
+    actual = incremental_decode_chunks(payload, boundaries)
+    assert actual == expected, (
+        f"incremental chunking diverged for {payload!r} at {boundaries!r}"
+    )
+
+
+@pytest.mark.parametrize(("label", "payload"), _INCREMENTAL_NAMED_CASES)
+def test_named_cases_match_cpython_under_multichunk_partitions(
+    label: str, payload: bytes
+) -> None:
+    """Named replacement witnesses must agree across several chunk boundaries."""
+    boundaries = [0, 1, len(payload) // 2, len(payload) - 1, len(payload)]
+    actual = incremental_decode_chunks(payload, boundaries)
+    expected = payload.decode("utf-8", errors="replace")
+    assert actual == expected, f"{label}: multichunk decoding diverged"
 
 
 def test_named_cases_match_cpython_incremental_decoding_at_every_split() -> None:

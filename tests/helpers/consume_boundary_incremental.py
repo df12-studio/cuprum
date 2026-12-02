@@ -4,7 +4,8 @@ The native extension is judged against whole-payload ``errors="replace"``
 decoding. This module pins the premise that CPython's incremental decoder
 produces the same text for every one-split partition of the named replacement
 categories: valid scalars, lone continuations, overlongs, surrogates,
-above-maximum scalars, truncated leads, and BOMs.
+above-maximum scalars, truncated leads, and BOMs. :func:`incremental_decode_chunks`
+extends the same oracle to generated multi-chunk partitions.
 
 ``tests/helpers/consume_boundary_oracle.py`` calls :func:`expected_text`, so a
 named payload is judged against the partition-checked oracle rather than a
@@ -16,6 +17,7 @@ without reaching through the boundary-comparison machinery.
 from __future__ import annotations
 
 import codecs
+import collections.abc as cabc
 
 #: Named byte sequences whose every one-split partition is checked against
 #: CPython's incremental decoder.
@@ -85,6 +87,29 @@ def incremental_decode(payload: bytes, split: int) -> str:
         + decoder.decode(payload[split:], final=False)
         + decoder.decode(b"", final=True)
     )
+
+
+def incremental_decode_chunks(
+    payload: bytes,
+    boundaries: cabc.Iterable[int],
+) -> str:
+    """Decode ``payload`` through CPython's incremental decoder in chunks.
+
+    Boundaries are clamped to the payload and sorted, so generated or
+    out-of-order partitions exercise the same decoder state machine without
+    duplicating bytes.
+    """
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    pieces: list[str] = []
+    start = 0
+    for boundary in sorted(
+        min(max(boundary, 0), len(payload)) for boundary in boundaries
+    ):
+        pieces.append(decoder.decode(payload[start:boundary], final=False))
+        start = boundary
+    pieces.append(decoder.decode(payload[start:], final=False))
+    pieces.append(decoder.decode(b"", final=True))
+    return "".join(pieces)
 
 
 def incremental_expected(
