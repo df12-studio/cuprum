@@ -109,18 +109,19 @@ runner label.
 
 ### Refreshed baseline
 
-Two ordinary `coverage-main.yml` runs and one ordinary pull-request `ci.yml`
-coverage job were read from the existing workflows. No workflow, job, runner,
-matrix leg, or dispatch was added to obtain them, and no paid runner-second was
-spent on the experiment.
+Two ordinary `coverage-main.yml` runs, one ordinary pull-request `ci.yml`
+coverage job, and the pull-request coverage job on the rebased head were read
+from the existing workflows. No workflow, job, runner, matrix leg, or dispatch
+was added to obtain them, and no paid runner-second was spent on the experiment.
 
-_Table 2: nextest execution at the refreshed baseline._
+_Table 2: nextest execution at the refreshed baseline and at the rebased head._
 
-| Run                       | Checkout     | Tests                  | Nextest run | Slowest test |
-| ------------------------- | ------------ | ---------------------- | ----------: | -----------: |
-| coverage-main 45047782739 | `87de64c2c`  | 196 passed, 30 skipped | 2.726 s     | 1.892 s      |
-| coverage-main 45009685886 | `f3c5e327d`  | 196 passed, 30 skipped | 2.943 s     | 1.722 s      |
-| ci.yml 45043437758        | PR merge ref | 196 passed, 30 skipped | 3.003 s     | 1.914 s      |
+| Run                       | Checkout        | Tests                  | Nextest run | Slowest test |
+| ------------------------- | --------------- | ---------------------- | ----------: | -----------: |
+| coverage-main 45047782739 | `87de64c2c`     | 196 passed, 30 skipped | 2.726 s     | 1.892 s      |
+| coverage-main 45009685886 | `f3c5e327d`     | 196 passed, 30 skipped | 2.943 s     | 1.722 s      |
+| ci.yml 45043437758        | PR merge ref    | 196 passed, 30 skipped | 3.003 s     | 1.914 s      |
+| ci.yml 46772969322        | merge `b798dfd` | 291 passed, 30 skipped | 7.307 s     | 4.111 s      |
 
 Each run used cargo-nextest 0.9.120 with its `default` profile,
 `NEXTEST_TEST_THREADS=2`, and `CARGO_BUILD_JOBS=2`, and invoked nextest through
@@ -131,28 +132,47 @@ cargo llvm-cov nextest --manifest-path rust/Cargo.toml --workspace \
   --all-targets --all-features --cobertura --output-path coverage.rust.xml
 ```
 
-The four binaries that executed tests were `cuprum-native-io` (19),
-`cuprum-rust` (61), `cuprum-rust::consume_boundary_parity` (8), and
-`cuprum-streams` (108). Nextest reported a fifth binary that executed no test;
-the installed output does not name a binary whose tests all pass, so its
-identity is unrecorded.
+In the warm samples the four binaries that executed tests were
+`cuprum-native-io` (19), `cuprum-rust` (61),
+`cuprum-rust::consume_boundary_parity` (8), and `cuprum-streams` (108). The
+rebased head runs 291 tests because the target added 95 tests to
+`cuprum-streams` after the baseline; the other three binaries are unchanged.
+Nextest reported a fifth binary that executed no test; the installed output
+does not name a binary whose tests all pass, so its identity is unrecorded.
 
-The whole nextest run is now shorter than the slowest ordinary compile in the
-same job: the outer test build took 33.71 s, 35.31 s, and 34.79 s in the three
-samples, while every test together took under 3.1 s. Re-ordering tests cannot
-shorten a critical path that is dominated by compilation.
+The whole nextest run remains far shorter than the compilation either side of
+it: the outer test build took 33.71 s, 35.31 s, and 34.79 s in the warm
+samples, and 2 m 11 s on the cold rebased head, while every test together took
+under 3.1 s warm and 7.307 s cold. Reordering tests can change only the
+test-execution portion, so the whole nextest run is an upper bound on any
+possible saving: a few seconds against a two-to-three-minute compile. That
+bound is small and does not move the critical path, but it is not zero, and
+this record does not claim otherwise.
 
 ### Doctest successor
 
 ADR-027 maps the former UI cases to doctests, and `make test` and the coverage
-lane already run them. Each sampled coverage run collected 8 doctests, passed
-all 8, and ignored 3. Four `compile_fail` doctests execute on Linux; the three
-Windows-only cases are compiled only there. The mapping is documented intent,
-not a case-by-case verification, and the diagnostic guarantee is weaker than
-the removed `.stderr` snapshots: a `compile_fail` doctest pins an error code,
-only nightly rustdoc checks that code, and stable Windows rustdoc accepts any
-compile error. The positive control in the same doc comment limits, but does
-not remove, that risk.
+lane already run them. Each sampled coverage run collected 11 doctest cases: 8
+passed and 3 ignored. Four `compile_fail` doctests execute on Linux; the three
+Windows-only cases are compiled only there.
+
+_Table 3: Former UI cases and their documented successors._
+
+| Former case (at `24c39650e`)                                  | Kind         | Documented successor                                                               |
+| ------------------------------------------------------------- | ------------ | ---------------------------------------------------------------------------------- |
+| `cuprum-rust/tests/ui/pass/const_availability_export.rs`      | pass         | `is_available` doctest, `rust/cuprum-rust/src/lib.rs`                              |
+| `cuprum-rust/tests/ui/pass/pyo3_pymodule.rs`                  | pass         | `#[pymodule]` doctest, `rust/cuprum-rust/src/lib.rs`                               |
+| `cuprum-rust/tests/ui/pass/pyo3_signature.rs`                 | pass         | the same `#[pymodule]` doctest, which carries the defaulted explicit signature     |
+| `cuprum-rust/tests/ui/fail/invalid_pymodule_return.rs`        | compile-fail | `compile_fail,E0308` on `#[pymodule]`, `rust/cuprum-rust/src/lib.rs`               |
+| `cuprum-streams/tests/ui/fail/pump_transition_unreachable.rs` | compile-fail | `compile_fail,E0603` for `Transition`, `rust/cuprum-streams/src/lib.rs`            |
+| `cuprum-streams/tests/ui/fail/replace_scoped_writer.rs`       | compile-fail | `compile_fail,E0308` on `with_owned_writer`, `rust/cuprum-native-io/src/memory.rs` |
+
+The mapping is documented intent from ADR-027 and this reading of the doctests,
+not a case-by-case verification that each snippet still exercises the same
+property. The diagnostic guarantee is weaker than the removed `.stderr`
+snapshots: a `compile_fail` doctest pins an error code, only nightly rustdoc
+checks that code, and stable Windows rustdoc accepts any compile error. The
+positive control in the same doc comment limits, but does not remove, that risk.
 
 ### Evidence limits
 
@@ -160,11 +180,12 @@ The retired binary's nested compile time, scratch-tree state, lock-wait
 attribution, and child-process overlap are not applicable rather than zero:
 nothing takes a second Cargo lock. Central processing unit (CPU) utilization is
 unknown, because the resource sampler records peak memory and disk, not
-processor time. The three samples in Table 2 are warm-cache runs: the Cargo
-registry and tool caches hit, and sccache reported an 83.41 % hit rate. A
-naturally occurring cold run is recorded in the addendum below. These limits
-are recorded so that a future reader does not read a missing measurement as a
-zero cost.
+processor time. The three original samples in Table 2 are warm-cache runs: the
+Cargo registry and tool caches hit, and sccache reported an 83.41 % hit rate.
+The rebased-head run is cold: 890 compile requests, 1 hit and 560 misses, a
+0.18 % hit rate. Naturally occurring cold runs are recorded in the addendum
+below. These limits are recorded so that a future reader does not read a
+missing measurement as a zero cost.
 
 ## Consequences
 
@@ -207,20 +228,56 @@ The evidence limits above say the samples are warm-cache runs. The pull-request
 coverage job at head `3808d1413` supplies the missing cold observation, and it
 changes the comparison by an order of magnitude without changing the conclusion.
 
-That job was a genuine cold compile rather than a warm one: sccache served 1 of
-725 compile requests, a 0.23 % hit rate, against 83.41 % in the warm samples.
-Under that condition the outer test build took 2 m 31 s for the nextest phase
-and 2 m 29 s for the doctest phase, while the nextest run itself still took
-only 3.096 s across 196 tests and 30 skips. The coverage step ran from
-16:05:30Z to 16:28:50Z, 1 400 s, and the job from 16:02:38Z to 16:29:00Z, 1 582
-s, both inside the unchanged 3 300 s watchdog and 75-minute ceiling.
+That job was a genuine cold compile rather than a warm one: sccache reported
+725 compile requests, with 1 hit and 439 misses. The 0.23 % hit rate is hits
+over completed lookups (hits plus misses), not 1 in 725, and it compares with
+83.41 % in the warm samples. Under that condition the outer test build took 2 m
+31 s for the nextest phase and 2 m 29 s for the doctest phase, while the
+nextest run itself still took only 3.096 s across 196 tests and 30 skips. The
+coverage step ran from 16:05:30Z to 16:28:50Z, 1 400 s, and the job from
+16:02:38Z to 16:29:00Z, 1 582 s, both inside the unchanged 3 300 s watchdog and
+75-minute ceiling.
 
-The conclusion is unchanged and now better supported: a cold compile makes the
-compilation share of the critical path larger, not smaller, so no reordering of
-tests could have shortened it. The retired `trybuild` shape differed precisely
-because it paid a second cold compile inside one test's allowance; no
-scheduling control can recover that cost, which is why ADR-027 removed the
-shape rather than rescheduling it.
+The rebased head adds a second cold observation: `ci.yml` run 46772969322
+checked out `b798dfd` and reported 890 compile requests, 1 hit and 560 misses,
+a 0.18 % hit rate. Its outer test build took 2 m 11 s for the nextest phase and
+2 m 04 s for the doctest phase; the 291 tests ran in 7.307 s. The coverage step
+ran from 00:02:33Z to 00:29:58Z, 1 645 s, and the job from 00:01:52Z to
+00:30:07Z, 1 695 s.
+
+The conclusion is unchanged: a cold compile makes the compilation share of the
+critical path larger, not smaller. Reordering tests could still shorten the
+test-execution portion, and the whole nextest run is the upper bound on that
+saving: 3.096 s against 151 s and 149 s of compilation in the first cold
+sample, and 7.307 s against 131 s and 124 s in the second. The retired
+`trybuild` shape differed precisely because it paid a second cold compile
+inside one test's allowance; no scheduling control can recover that cost, which
+is why ADR-027 removed the shape rather than rescheduling it.
+
+## External-action boundary and post-merge confirmation
+
+The local failure-propagation qualification covers `make test-rust` only. The
+same propagation inside the shared `generate-coverage` action is
+**unverified**: no observation in this record shows that action surfacing a
+doctest failure, so that boundary is unknown, not a pass.
+
+Whether the sampled coverage runs loaded `rust/.config/nextest.toml` is also
+unknown from run evidence. `test_nextest_config_discovery.py` proves the
+installed tool resolves the repository file in a separate invocation, and that
+invocation can skip when nextest is unavailable; it is not evidence about the
+coverage action's own run.
+
+The post-merge confirmation procedure is:
+
+1. read the next ordinary `coverage-main.yml` run on `main` after this lands;
+2. record its run link, doctest execution summary, and resource-sampler peaks
+   in a follow-up commit to this record and in the pull-request evidence;
+3. if the run fails, or its result or skip counts differ from this record,
+   record that outcome and return the decision to review rather than treating
+   the decision as confirmed.
+
+The machine-readable summary and the historical configuration and target-file
+diffs are attached to the implementation pull request for issue [#606].
 
 ## Assumptions
 
