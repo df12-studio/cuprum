@@ -17,7 +17,10 @@ without reaching through the boundary-comparison machinery.
 from __future__ import annotations
 
 import codecs
-import collections.abc as cabc
+import typing as typ
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
 
 #: Named byte sequences whose every one-split partition is checked against
 #: CPython's incremental decoder.
@@ -98,6 +101,11 @@ def incremental_decode_chunks(
     Boundaries are clamped to the payload and sorted, so generated or
     out-of-order partitions exercise the same decoder state machine without
     duplicating bytes.
+
+    Returns
+    -------
+    str
+        The decoded text after the final flush.
     """
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
     pieces: list[str] = []
@@ -107,8 +115,10 @@ def incremental_decode_chunks(
     ):
         pieces.append(decoder.decode(payload[start:boundary], final=False))
         start = boundary
-    pieces.append(decoder.decode(payload[start:], final=False))
-    pieces.append(decoder.decode(b"", final=True))
+    pieces.extend((
+        decoder.decode(payload[start:], final=False),
+        decoder.decode(b"", final=True),
+    ))
     return "".join(pieces)
 
 
