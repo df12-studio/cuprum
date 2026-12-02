@@ -247,6 +247,7 @@ EXTENSION_TEST_TARGETS ?= cuprum/unittests/test_rust_streams.py \
   cuprum/unittests/test_extension_requirement_guard.py \
   cuprum/unittests/test_pipeline_post_exit_deadline.py \
   tests/helpers/test_consume_boundary_oracle.py \
+  tests/helpers/test_consume_boundary_pipe.py \
   tests/behaviour/test_rust_streams_behaviour.py \
   tests/behaviour/test_rust_streams_errors_behaviour.py \
   tests/behaviour/test_streams_rs_adapter_contract_behaviour.py \

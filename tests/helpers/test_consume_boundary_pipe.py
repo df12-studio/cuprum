@@ -3,22 +3,24 @@
 The file-backed oracle can only request a fixed read size, so its CPython
 schedule is an expected schedule rather than an observed read trace. These
 tests write one chunk at a time to a pipe and wait for the native consumer to
-drain it before writing the next. That forces the decoder to observe exactly
-the generated boundaries, and CPython's incremental decoder is evaluated on
-the same sequence for comparison.
+drain it before writing the next. The consumer's buffer is at least as large as
+the payload, so a POSIX read returns the whole drained chunk; only an
+interrupted read can split it, and the native loop retries those. That forces
+the decoder to observe exactly the generated boundaries, and CPython's
+incremental decoder is evaluated on the same sequence for comparison.
 """
 
 from __future__ import annotations
 
 import os
 import random
+import subprocess  # ruff: ignore[suspicious-subprocess-import] - fixed interpreter and script argv.
 import sys
-import threading
 import time
 
 import pytest
 
-from cuprum import _rust_backend, _streams_rs
+from cuprum import _rust_backend
 from tests.helpers.consume_boundary_incremental import (
     _INCREMENTAL_NAMED_CASES,
     incremental_decode_chunks,
@@ -36,6 +38,20 @@ pytestmark = pytest.mark.skipif(
 
 _DRAIN_TIMEOUT_SECONDS = 5.0
 _JOIN_TIMEOUT_SECONDS = 10.0
+
+# The consumer runs in its own process so a stalled decoder can be terminated
+# and reaped without closing a descriptor another thread may still be reading.
+_CHILD_SCRIPT = """
+import sys
+
+from cuprum import _streams_rs
+
+text = _streams_rs.rust_consume_stream(
+    int(sys.argv[1]),
+    buffer_size=int(sys.argv[2]),
+)
+sys.stdout.buffer.write(text.encode("utf-8"))
+"""
 
 
 @pytest.fixture(autouse=True)
@@ -89,40 +105,48 @@ def _write_chunks(
 def _consume_via_pipe(payload: bytes, boundaries: list[int]) -> str:
     """Consume ``payload`` so each chunk is one native read, then return the text."""
     read_fd, write_fd = os.pipe()
-    results: list[str] = []
-    errors: list[BaseException] = []
-    write_open = True
-
-    def consume() -> None:
-        try:
-            results.append(
-                _streams_rs.rust_consume_stream(
-                    read_fd,
-                    buffer_size=max(len(payload), 1),
-                )
-            )
-        except BaseException as error:  # ruff: ignore[blind-except] - re-raised below.
-            errors.append(error)
-
-    thread = threading.Thread(target=consume)
-    thread.start()
     try:
-        _write_chunks(write_fd, read_fd, payload, boundaries)
+        process = subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed interpreter and script argv.
+            [
+                sys.executable,
+                "-c",
+                _CHILD_SCRIPT,
+                str(read_fd),
+                str(max(len(payload), 1)),
+            ],
+            pass_fds=(read_fd,),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+    except BaseException:
+        os.close(read_fd)
         os.close(write_fd)
-        write_open = False
-        thread.join(timeout=_JOIN_TIMEOUT_SECONDS)
+        raise
+
+    try:
+        with process:
+            try:
+                _write_chunks(write_fd, read_fd, payload, boundaries)
+            except BaseException:
+                process.kill()
+                process.communicate()
+                raise
+            finally:
+                os.close(write_fd)
+            try:
+                stdout, stderr = process.communicate(timeout=_JOIN_TIMEOUT_SECONDS)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.communicate()
+                pytest.fail("native consumer did not finish")
     finally:
-        if write_open:
-            os.close(write_fd)
         os.close(read_fd)
 
-    if thread.is_alive():
-        pytest.fail("native consumer did not finish")
-    if errors:
-        raise errors[0]
-    if not results:
-        pytest.fail("native consumer returned no text")
-    return results[0]
+    if process.returncode != 0:
+        pytest.fail(
+            f"native consumer failed: {stderr.decode('utf-8', errors='replace')}"
+        )
+    return stdout.decode("utf-8")
 
 
 @pytest.mark.parametrize(("label", "payload"), _INCREMENTAL_NAMED_CASES)

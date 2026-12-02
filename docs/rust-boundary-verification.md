@@ -578,13 +578,13 @@ results elsewhere in this document describe earlier revisions.
 | ---------------------------- | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
 | Published MSRV               | `make msrv-check`                    | Passed on `rustc 1.88.0 (6b00bc388 2025-06-23)` and `cargo 1.88.0 (873a06493 2025-05-10)`.                                 |
 | Stream unit and differential | `cargo test -p cuprum-streams --lib` | 219 passed, 0 failed, 0 ignored.                                                                                           |
-| Extension suite              | `make test-extension`                | 368 passed, 11 skipped.                                                                                                    |
+| Extension suite              | `make test-extension`                | 404 passed, 11 skipped.                                                                                                    |
 | Boundary parity              | `make test-boundary-parity`          | 40 passed, 0 failed; the run reported exactly 40 selected ignored cases.                                                   |
 | Kani                         | `make boundary-kani`                 | Kani 0.67.0 / CBMC 6.8.0: 7 native and 6 pump harnesses verified, 0 failures; `encoding_rs` compiled.                      |
 | Miri                         | `make boundary-miri`                 | 13 native and 94 stream tests passed, 0 failed or ignored; scalar UTF-8 validation path; no UB checks disabled.            |
 | Verus                        | `make boundary-verus`                | Verus 0.2026.09.06.8dea4a2 / Z3 4.16.0: 2 functions verified, 0 errors.                                                    |
 | Windows cfg lint             | `make lint-windows`                  | Windows target cross-linted with `-D warnings`; passed.                                                                    |
-| Modern stable                | `make modern-stable`                 | Rust/Cargo 1.99.1: check, Clippy, 309 tests (40 skipped), docs, doctests, 368 extension tests, and 40 parity cases passed. |
+| Modern stable                | `make modern-stable`                 | Rust/Cargo 1.99.1: check, Clippy, 309 tests (40 skipped), docs, doctests, 404 extension tests, and 40 parity cases passed. |
 
 The stream tests pin CPython `errors="replace"` output for valid scalars, lone
 continuations, `C2 7F`, overlong encodings, surrogates, above-maximum scalars,
