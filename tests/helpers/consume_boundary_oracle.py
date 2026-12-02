@@ -48,7 +48,10 @@ from cuprum._stream_config import _StreamConfig
 from cuprum._streams import _consume_stream
 from cuprum.capture_policy import FullCapture
 from tests.helpers import consume_boundary_native
-from tests.helpers.consume_boundary_incremental import expected_text
+from tests.helpers.consume_boundary_incremental import (
+    expected_text,
+    incremental_decode_chunks,
+)
 from tests.helpers.consume_boundary_subprocess import (
     capture_from_producer,
     is_streamable_payload,
@@ -85,6 +88,7 @@ class _BoundaryFailure(enum.StrEnum):
     NATIVE_RESULT_NOT_TEXT = enum.auto()
     NATIVE_MODULE_OUTSIDE_ALLOWED_ROOT = enum.auto()
     PARITY_MISMATCH = enum.auto()
+    INCREMENTAL_ORACLE_DIVERGED = enum.auto()
 
 
 class BoundaryOracleError(RuntimeError):
@@ -124,6 +128,16 @@ class BoundaryOracleError(RuntimeError):
                     f"buffer_size={buffer_size} "
                     f"first_mismatch_char={index} "
                     f"expected={expected!r} actual={actual!r}"
+                )
+            case _BoundaryFailure.INCREMENTAL_ORACLE_DIVERGED:
+                payload_size, buffer_size = typ.cast(
+                    "tuple[int, int]",
+                    self.context,
+                )
+                return (
+                    "CPython incremental decode diverged from whole-payload "
+                    f"decode for {payload_size} bytes at buffer_size="
+                    f"{buffer_size}"
                 )
 
 
@@ -262,11 +276,27 @@ def check_payload(payload: bytes, buffer_size: int) -> _OracleMetadata:
     -------
     _OracleMetadata
         The active interpreter and extension paths reported to the Rust parent.
+
+    Raises
+    ------
+    BoundaryOracleError
+        If CPython's incremental schedule diverges from its whole-payload
+        decode, or a consumer's output differs from the oracle.
     """
+    expected = expected_text(payload)
+    chunked = incremental_decode_chunks(
+        payload,
+        range(buffer_size, len(payload), buffer_size),
+    )
+    if chunked != expected:
+        raise BoundaryOracleError(
+            _BoundaryFailure.INCREMENTAL_ORACLE_DIVERGED,
+            (len(payload), buffer_size),
+        )
     case = _PayloadCase(
         payload_size=len(payload),
         buffer_size=buffer_size,
-        expected=expected_text(payload),
+        expected=chunked,
     )
     _assert_equal("Python consumer", _capture_python(payload), case)
     modules = _load_native_modules()
