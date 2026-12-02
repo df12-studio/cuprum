@@ -4250,9 +4250,11 @@ def is_available() -> bool:
 
 `rust_consume_stream` performs incremental UTF-8 replacement decoding through
 `encoding_rs`. The decoder is created without BOM handling, so a leading BOM is
-preserved as U+FEFF to match Python's `utf-8` codec; an incomplete trailing
-sequence is retained between reads and replaced with U+FFFD only when the
-stream is finalized at EOF. Chunk boundaries therefore do not affect output.
+preserved as U+FEFF to match Python's `utf-8` codec. An incomplete trailing
+sequence is retained between reads: later bytes can complete that sequence or
+invalidate it, which emits U+FFFD before EOF. Only a tail that is still
+incomplete at finalization is replaced when the stream ends. Chunk boundaries
+therefore do not affect output.
 
 The Phase 1 tee hot-path profiling baseline
 ([2026-06-12](tee-hotpath-profiling-baseline-2026-06-12.md)) supports wiring a

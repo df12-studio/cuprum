@@ -306,7 +306,7 @@ leg's compiler traffic therefore comes from selected tests that invoke Cargo
 for real, principally `cuprum/unittests/test_doctest_warning_contract.py` and
 the cargo-warning fixture probes, which build scratch crates. The effective
 toolchain for that traffic is the dev-fast nightly `nightly-2026-08-23`, not the
-`1.87.0` toolchain the job installs for the repository contract.
+`1.88.0` toolchain the job installs for the repository contract.
 
 | Family                 | Job and leg             | Compile route                            | Producer (default branch) | Pull-request consumer |
 | ---------------------- | ----------------------- | ---------------------------------------- | ------------------------- | --------------------- |

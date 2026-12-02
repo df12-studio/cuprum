@@ -77,7 +77,7 @@ def troubleshooting_section(users_guide: str) -> str:
         "maturin",
         "cargo",
         "rustup",
-        "1.88",
+        "Rust 1.88 or later",
         "`maturin develop`",
         "is_rust_available()",
     ],

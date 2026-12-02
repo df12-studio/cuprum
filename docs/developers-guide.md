@@ -6213,10 +6213,14 @@ with `thiserror`:
   type ("impossible" on supported platforms, kept observable rather than
   silently truncating).
 - `BufferRangeExceeded` — a computed range exceeded the backing buffer.
-- `BufferAllocationFailed` — the scratch buffer could not be allocated. The
-  stream loops reserve fallibly because `vec![0_u8; len]` aborts the process on
-  allocation failure instead of unwinding, which would take an embedding
-  interpreter down with it.
+- `BufferAllocationFailed` — the scratch buffer or output append could not be
+  allocated. The stream loops reserve fallibly because `vec![0_u8; len]` aborts
+  the process on allocation failure instead of unwinding, which would take an
+  embedding interpreter down with it.
+- `DecoderStalled` — the incremental UTF-8 decoder returned full output without
+  consuming input or producing output. Its stable message is "incremental UTF-8
+  decoder made no progress", and it maps to a plain `OSError`; the wrapper
+  emits a bounded `decoder_stalled` error event before returning it.
 - `Io(io::Error)` — an operating-system I/O failure (transparent wrapper).
 
 Conversion to a Python exception happens in exactly one place,
@@ -7204,6 +7208,24 @@ meaningless. The all-invalid case in
 at 64 KiB, 256 KiB, and 1 MiB with `buffer_size` equal to the payload size; it
 is opt-in with `CUPRUM_RUN_BENCHMARKS=1` and runs through
 `make benchmark-micro`.
+
+The wrapper is `Utf8ReplacementDecoder` in `rust/cuprum-streams/src/utf8.rs`;
+`ReservationCap` selects how much output space a call may expose. Each call
+sizes a reusable output scratch from `max_utf8_buffer_length`, decodes into it
+with `decode_to_utf8`, and appends only the produced UTF-8 after
+`buffer::reserve_string` accepts the reservation. `buffer::reserve_bytes`
+allocates the scratch fallibly. An `OutputFull` result retries with the
+unconsumed input; `classify_decode` treats an `OutputFull` that read and wrote
+nothing as a stall, and `report_stall` emits the bounded diagnostic before
+`PumpError::DecoderStalled` is returned. `finish` consumes the decoder, so EOF
+finalization happens exactly once.
+
+The capped retry tests use the test-only `consume_with_reader_capped` entry
+point and `ScriptedReader::with_buffer_size`; production reaches the decoder
+through `consume_with_reader`, which uses `ReservationCap::UNLIMITED`. The
+tracing capture tests drive a forced zero-progress step through the real
+decoder loop, while the direct `report_stall` test pins the event's field
+formatting.
 
 When a property fails, proptest writes the shrunk case to a seed file under
 `rust/cuprum-rust/proptest-regressions/`. Commit that file: it re-runs the
