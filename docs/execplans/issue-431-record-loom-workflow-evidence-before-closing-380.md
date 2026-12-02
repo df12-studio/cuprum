@@ -103,8 +103,8 @@ evidence stays in this record and the issue comments as `AGENTS.md` directs.
       the remote task branch was absent.
 - [x] 2026-12-02 00:57Z: renamed the worktree branch to
       `issue-431-record-loom-workflow-evidence-before-closing-380`, pushed it,
-      and set its upstream to `origin/issue-431-record-loom-workflow-evidence-
-      before-closing-380`.
+      and set its upstream to
+      `origin/issue-431-record-loom-workflow-evidence-before-closing-380`.
 - [x] 2026-12-02 00:58Z: dispatched run
       [46783339860](https://github.com/leynos/cuprum/actions/runs/46783339860)
       on `main` at `ae3530b346fa45bfb3202d8322729754b44963b1`.
@@ -120,11 +120,11 @@ evidence stays in this record and the issue comments as `AGENTS.md` directs.
       `success`; every required summary field was verified against the run.
 - [x] 2026-12-02 01:04Z: manual-run evidence comment posted at
       [#issuecomment-7331276864](https://github.com/leynos/cuprum/issues/431#issuecomment-7331276864).
-- [x] 2026-12-02 01:05Z: scheduled-run evidence comment posted at
+- [x] 2026-12-02 01:04Z: scheduled-run evidence comment posted at
       [#issuecomment-7331279628](https://github.com/leynos/cuprum/issues/431#issuecomment-7331279628),
       and the cross-link posted at
       [#issuecomment-7331284851](https://github.com/leynos/cuprum/issues/380#issuecomment-7331284851).
-- [x] 2026-12-02 01:05Z: #431 closed as completed; #380 remains closed.
+- [x] 2026-12-02 01:04Z: #431 closed as completed; #380 remains closed.
 - [ ] Pull request merged.
 
 ## Surprises & discoveries
@@ -447,11 +447,11 @@ Manual run summary (`46783339860`, job `143126904874`):
 
 The follow-up acceptance evidence is complete. The manual full run succeeded on
 the current `main` head `ae3530b34` with the required `1.87.0` toolchain, six
-discovered and six executed models, the 3/2,000/4 bounds, and 15.662 seconds
-elapsed. The first scheduled run after the PR #405 merge, `35655135345`,
-succeeded on `4f5bb913`; it is the earliest of 71 retained scheduled runs. The
-supporting scheduled run `46600902065` succeeded on `43a1c47c` with the current
-toolchain.
+discovered and six executed Rust tests (not model invocations or explored
+interleavings), the 3/2,000/4 bounds, and 15.662 seconds elapsed. The first
+scheduled run after the PR #405 merge, `35655135345`, succeeded on `4f5bb913`;
+it is the earliest of 71 retained scheduled runs. The supporting scheduled run
+`46600902065` succeeded on `43a1c47c` with the current toolchain.
 
 The recorded evidence is on #431, and #380 carries a cross-link. No defect was
 found, so no repair or separate defect issue was needed. The lesson is that the
