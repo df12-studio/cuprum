@@ -567,6 +567,18 @@ The inventory is part of the verification surface: it lives under
 contract test resolves the four `cfg(kani)` modules through their `#[path]`
 registrations so the checked list cannot drift from the proof sources.
 
+The first supervised hosted run, `46793561881` on 2 December 2026, checked all
+19 identities. Eighteen passed. The fixed
+`single_chunk_matches_from_utf8_lossy` harness was stopped by the memory
+watchdog after 72.7 s: its process group peaked at 14.96 GiB and host
+`MemAvailable` fell to 209.5 MiB, below the 1,024 MiB floor, with a zero
+`oom_kill` delta. The symbolic `pending_tail_stays_bounded_for_symbolic_input`
+passed in 521.8 s with an 11.0 GiB peak and 4.0 GiB minimum host availability.
+The fixed harness now uses the smallest sound bound, `#[kani::unwind(3)]`,
+which passed locally in 89.2 s with all unwinding assertions successful. The
+symbolic harness keeps its `#[kani::unwind(5)]` bound because it passed within
+the runner's budget.
+
 Evidence lands under `rust/target/boundary-verification/` and is archived by
 the workflow:
 
