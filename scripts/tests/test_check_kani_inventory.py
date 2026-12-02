@@ -15,6 +15,7 @@ checked by ``scripts/check_kani_inventory.py`` at the start of
 
 from __future__ import annotations
 
+import dataclasses as dc
 import json
 import re
 import typing as typ
@@ -321,41 +322,51 @@ def _source_identities() -> tuple[str, ...]:
 
 def _proof_modules() -> dict[Path, tuple[str, tuple[str, ...]]]:
     """Resolve every module file declaring proofs and its qualified prefix."""
-    found: dict[Path, tuple[str, tuple[str, ...]]] = {}
+    scan = _ModuleScan()
     for package, root in CRATE_ROOTS:
-        _walk_modules(package, root.resolve(), (), found=found, seen=set())
-    return found
+        scan.walk(_ModuleContext(package, root.resolve(), ()))
+    return scan.found
 
 
-def _walk_modules(
-    package: str,
-    source: Path,
-    prefix: tuple[str, ...],
-    *,
-    found: dict[Path, tuple[str, tuple[str, ...]]],
-    seen: set[Path],
-) -> None:
-    """Record proof files and recurse through their module declarations."""
-    if source in seen:
-        return
-    seen.add(source)
-    text = _strip_comments(source.read_text(encoding="utf-8"))
-    if "#[kani::proof]" in text:
-        found[source] = (package, prefix)
-    for match in MODULE_DECLARATION.finditer(text):
-        path_attribute = PATH_ATTRIBUTE.search(match.group("attributes"))
-        child = _module_path(
-            source,
-            match.group("name"),
-            path_attribute.group(1) if path_attribute else None,
-        )
-        _walk_modules(
-            package,
-            child,
-            (*prefix, match.group("name")),
-            found=found,
-            seen=seen,
-        )
+@dc.dataclass(frozen=True)
+class _ModuleContext:
+    """One module file and the package-qualified path that reaches it."""
+
+    package: str
+    source: Path
+    prefix: tuple[str, ...]
+
+
+@dc.dataclass
+class _ModuleScan:
+    """Accumulate proof modules and visited files during the recursive scan."""
+
+    found: dict[Path, tuple[str, tuple[str, ...]]] = dc.field(default_factory=dict)
+    seen: set[Path] = dc.field(default_factory=set)
+
+    def walk(self, context: _ModuleContext) -> None:
+        """Record proof files and recurse through their module declarations."""
+        source = context.source
+        if source in self.seen:
+            return
+        self.seen.add(source)
+        text = _strip_comments(source.read_text(encoding="utf-8"))
+        if "#[kani::proof]" in text:
+            self.found[source] = (context.package, context.prefix)
+        for match in MODULE_DECLARATION.finditer(text):
+            path_attribute = PATH_ATTRIBUTE.search(match.group("attributes"))
+            child = _module_path(
+                source,
+                match.group("name"),
+                path_attribute.group(1) if path_attribute else None,
+            )
+            self.walk(
+                _ModuleContext(
+                    context.package,
+                    child,
+                    (*context.prefix, match.group("name")),
+                )
+            )
 
 
 def _module_path(declaring: Path, name: str, path_attribute: str | None) -> Path:

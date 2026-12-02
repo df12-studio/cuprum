@@ -61,25 +61,42 @@ def read_expected_identities(path: Path) -> tuple[str, ...]:
         The file cannot be read, records no identities, or carries a line that
         is not package-qualified.
     """
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError as error:
-        msg = f"{path} is not readable: {error}"
-        raise InventoryError(msg) from error
-    identities: list[str] = []
-    for number, line in enumerate(text.splitlines(), start=1):
-        identity = line.strip()
-        if not identity or identity.startswith("#"):
-            continue
-        parts = identity.split(IDENTITY_SEPARATOR)
-        if len(parts) < MINIMUM_IDENTITY_PARTS or not all(parts):
-            msg = f"{path}:{number} is not a package-qualified identity: {identity!r}"
-            raise InventoryError(msg)
-        identities.append(identity)
+    identities = _identities_from_text(_read_text(path), path)
     if not identities:
         msg = f"{path} records no harness identities"
         raise InventoryError(msg)
+    return identities
+
+
+def _read_text(path: Path) -> str:
+    """Read a reviewed list, retaining its path on failure."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError as error:
+        msg = f"{path} is not readable: {error}"
+        raise InventoryError(msg) from error
+
+
+def _identities_from_text(text: str, path: Path) -> tuple[str, ...]:
+    """Return every reviewed identity line, validating its shape."""
+    identities: list[str] = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        identity = _reviewed_identity(line, path, number)
+        if identity is not None:
+            identities.append(identity)
     return tuple(identities)
+
+
+def _reviewed_identity(line: str, path: Path, number: int) -> str | None:
+    """Return one reviewed identity, or None for a blank or comment line."""
+    identity = line.strip()
+    if not identity or identity.startswith("#"):
+        return None
+    parts = identity.split(IDENTITY_SEPARATOR)
+    if len(parts) < MINIMUM_IDENTITY_PARTS or not all(parts):
+        msg = f"{path}:{number} is not a package-qualified identity: {identity!r}"
+        raise InventoryError(msg)
+    return identity
 
 
 def read_inventory_identities(path: Path) -> tuple[str, ...]:
