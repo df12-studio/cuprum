@@ -22,7 +22,9 @@ or restores a per-binary priority, changes nothing today. Both are latent: the
 suite still passes, and the setting only matters once a test becomes slow. The
 scanner is therefore driven with synthetic configurations as well as the live
 one, so a scanner that reported nothing unconditionally would fail rather than
-pass.
+pass. A generated-input property covers the accumulation the examples cannot:
+several controls spread over several profiles and overrides must all be
+reported, not only the first match.
 
 The concurrency the run actually uses is separate and caller-owned: both
 coverage jobs bind `NEXTEST_TEST_THREADS` and `CARGO_BUILD_JOBS` to
@@ -39,8 +41,11 @@ import tomllib
 import typing as typ
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from cuprum.unittests import _timeout_lane_support as support
+from cuprum.unittests import strategies as cuprum_st
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -267,4 +272,109 @@ def test_the_scheduling_scanner_reports_each_control(
         f"the scanner reported {found} for a document declaring {expected}; "
         f"{DECISION_RECORD} relies on this scanner to distinguish a retained "
         "default schedule from a reintroduced one"
+    )
+
+
+def _draw_override(draw: st.DrawFn, name: str, index: int, found: list[str]) -> object:
+    """Draw one override, recording each control it declares.
+
+    Returns
+    -------
+    object
+        A filter-bearing override mapping carrying any drawn controls.
+    """
+    override: dict[str, object] = {"filter": "binary(fixture)"}
+    for key in OVERRIDE_SCHEDULING_KEYS:
+        if draw(st.booleans()):
+            override[key] = 100 if key == "priority" else "group"
+            found.append(f"profile.{name}.overrides[{index}].{key}")
+    return override
+
+
+def _draw_overrides(draw: st.DrawFn, name: str, found: list[str]) -> list[object]:
+    """Draw a profile's override list, including inert non-dict entries.
+
+    Returns
+    -------
+    list[object]
+        Override mappings and values the scanner must skip without reporting.
+    """
+    overrides: list[object] = []
+    for _ in range(draw(st.integers(min_value=0, max_value=3))):
+        if draw(st.booleans()):
+            overrides.append(_draw_override(draw, name, len(overrides), found))
+        else:
+            overrides.append(draw(st.sampled_from(("junk", 1, None))))
+    return overrides
+
+
+def _draw_profile(draw: st.DrawFn, name: str, found: list[str]) -> object:
+    """Draw one profile, recording each control it declares.
+
+    Returns
+    -------
+    object
+        A profile mapping carrying any drawn controls, or an inert value the
+        scanner must skip.
+    """
+    if draw(st.booleans()):
+        return draw(st.sampled_from(("junk", 1, None)))
+    profile: dict[str, object] = {}
+    for key in PROFILE_SCHEDULING_KEYS:
+        if draw(st.booleans()):
+            profile[key] = "num-test-threads" if key == "threads-required" else 1
+            found.append(f"profile.{name}.{key}")
+    overrides = _draw_overrides(draw, name, found)
+    if overrides:
+        profile["overrides"] = overrides
+    return profile
+
+
+@st.composite
+def _scheduling_documents(
+    draw: st.DrawFn,
+) -> tuple[dict[str, object], list[str]]:
+    """Generate a configuration and the controls it declares, in order.
+
+    Returns
+    -------
+    tuple[dict[str, object], list[str]]
+        The document and the complete ordered list of locations it declares.
+        The expectation is built while generating, not by scanning, so it is
+        independent of the implementation under test.
+    """
+    found: list[str] = []
+    config: dict[str, object] = {}
+    if draw(st.booleans()):
+        config["test-groups"] = {"group": {"max-threads": 1}}
+        found.append("test-groups")
+    names = draw(
+        st.lists(
+            st.sampled_from(("default", "ci", "slow", "release")),
+            unique=True,
+            max_size=4,
+        )
+    )
+    if names:
+        config["profile"] = {name: _draw_profile(draw, name, found) for name in names}
+    return config, found
+
+
+@cuprum_st.PROPERTY_SETTINGS
+@given(_scheduling_documents())
+def test_the_scanner_accumulates_every_declared_control(
+    document: tuple[dict[str, object], list[str]],
+) -> None:
+    """Every control is reported, not only the first match.
+
+    The examples above declare one control each, so a scanner that returned
+    its first match would pass them. The generated documents spread several
+    controls over several profiles and overrides, including empty and non-dict
+    entries, and assert the complete ordered list.
+    """
+    config, expected = document
+    found = _scheduling_controls(config)
+    assert found == expected, (
+        f"the scanner reported {found} for a document that declares "
+        f"{expected}; accumulation must report every control, not the first"
     )
