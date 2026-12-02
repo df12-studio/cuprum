@@ -5,9 +5,11 @@ schedule is an expected schedule rather than an observed read trace. These
 tests write one chunk at a time to a pipe and wait for the native consumer to
 drain it before writing the next. The consumer's buffer is at least as large as
 the payload, so a POSIX read returns the whole drained chunk; only an
-interrupted read can split it, and the native loop retries those. That forces
-the decoder to observe exactly the generated boundaries, and CPython's
-incremental decoder is evaluated on the same sequence for comparison.
+interrupted read can split it, and the native loop retries those. The test
+therefore requests the generated boundaries, and CPython's incremental decoder
+is evaluated on the same sequence for comparison. It does not record the native
+read lengths: a split read would only make the comparison finer, so the parity
+assertion remains valid.
 """
 
 from __future__ import annotations

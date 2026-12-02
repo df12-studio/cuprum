@@ -606,7 +606,12 @@ cross-lint; the Windows and macOS runtime gates remain CI-owned.
 `make benchmark-micro` ran against release builds of the baseline commit
 `ae3530b34` (Rust 1.87.0) and the candidate (Rust 1.88.0) on the same host.
 Both extensions were installed with `maturin develop --release`, and the
-baseline ran first. Medians from `dist/benchmarks/microbenchmarks.json`:
+baseline ran first. `ae3530b34` differs from the PR comparison base `8fde6bf9b`
+only by the exec-plan document added in #764, so the baseline extension sources
+are identical. The measured candidate extension was built from the production
+sources at `c22654f12`; later commits change tests, documentation, and test-only
+`cfg` gates, not the release decoding path. Medians from
+`dist/benchmarks/microbenchmarks.json`:
 
 | Scenario                       | Baseline | Candidate | Candidate / baseline |
 | ------------------------------ | -------- | --------- | -------------------- |
