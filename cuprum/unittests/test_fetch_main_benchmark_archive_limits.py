@@ -381,6 +381,13 @@ def _corrupt_stored_payload(archive_bytes: bytearray) -> None:
     archive_bytes[data_start] ^= 0xFF
 
 
+def _mismatch_local_name(archive_bytes: bytearray) -> None:
+    """Change the local filename without touching the central directory."""
+    central = _central_record(archive_bytes)
+    local = int.from_bytes(archive_bytes[central + 42 : central + 46], "little")
+    archive_bytes[local + 30] = ord("b")
+
+
 @dc.dataclass(frozen=True, slots=True)
 class _MalformedMember:
     """Describe one malformed-member fixture and its expected rejection."""
@@ -429,6 +436,15 @@ class _MalformedMember:
                 error=zipfile.BadZipFile,
             ),
             id="stored-corrupt-payload",
+        ),
+        pytest.param(
+            _MalformedMember(
+                compression=zipfile.ZIP_DEFLATED,
+                mutate=_mismatch_local_name,
+                match="mismatched local name",
+                error=zipfile.BadZipFile,
+            ),
+            id="local-name-mismatch",
         ),
         pytest.param(
             _MalformedMember(

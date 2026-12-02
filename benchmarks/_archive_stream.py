@@ -58,6 +58,7 @@ _SUPPORTED_COMPRESSION_METHODS = frozenset({
 _LOCAL_HEADER_SIGNATURE = b"PK\x03\x04"
 _LOCAL_HEADER_BYTES = 30
 _ENCRYPTED_FLAG = 0x1
+_UTF8_NAME_FLAG = 0x800
 _DEFLATE_WBITS = -zlib.MAX_WBITS
 
 
@@ -152,6 +153,30 @@ class _MemberWrite:
             raise zipfile.BadZipFile(msg)
 
 
+def _decode_local_name(data: bytes, flags: int) -> str:
+    """Decode a local-header name with the ZIP general-purpose rules."""
+    encoding = "utf-8" if flags & _UTF8_NAME_FLAG else "cp437"
+    try:
+        return data.decode(encoding)
+    except UnicodeDecodeError as exc:
+        msg = "archive member has an undecodable local name"
+        raise zipfile.BadZipFile(msg) from exc
+
+
+def _require_matching_local_name(
+    archive_bytes: bytes,
+    member: zipfile.ZipInfo,
+    *,
+    name_length: int,
+) -> None:
+    """Reject a local header whose name differs from the central directory."""
+    name_start = member.header_offset + _LOCAL_HEADER_BYTES
+    local_name = archive_bytes[name_start : name_start + name_length]
+    if _decode_local_name(local_name, member.flag_bits) != member.orig_filename:
+        msg = f"archive member {member.filename!r} has a mismatched local name"
+        raise zipfile.BadZipFile(msg)
+
+
 def _member_data(archive_bytes: bytes, member: zipfile.ZipInfo) -> memoryview:
     """Return a bounded view of *member*'s compressed data."""
     header = member.header_offset
@@ -160,6 +185,7 @@ def _member_data(archive_bytes: bytes, member: zipfile.ZipInfo) -> memoryview:
         raise zipfile.BadZipFile(msg)
     name_length = int.from_bytes(archive_bytes[header + 26 : header + 28], "little")
     extra_length = int.from_bytes(archive_bytes[header + 28 : header + 30], "little")
+    _require_matching_local_name(archive_bytes, member, name_length=name_length)
     start = header + _LOCAL_HEADER_BYTES + name_length + extra_length
     end = start + member.compress_size
     if end > len(archive_bytes):
