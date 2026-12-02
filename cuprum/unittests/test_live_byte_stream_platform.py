@@ -7,6 +7,7 @@ import subprocess  # ruff: ignore[suspicious-subprocess-import] - starts a real 
 import time
 import typing as typ
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -40,6 +41,26 @@ _POSIX_SCENARIOS = (
 )
 
 
+def _tree_process(calls: list[object]) -> subprocess.Popen[str]:
+    """Return a process double that records its own kill and wait."""
+
+    class _TreeProcess:
+        """A process double that records its own kill and wait."""
+
+        pid = 4242
+
+        def kill(self) -> None:
+            """Record a direct kill."""
+            calls.append("killed")
+
+        def wait(self, timeout: float | None = None) -> int:
+            """Record the reap and report success."""
+            calls.append(("waited", timeout))
+            return 0
+
+    return typ.cast("subprocess.Popen[str]", _TreeProcess())
+
+
 @pytest.mark.timeout(10)
 def test_the_windows_rescue_kills_the_scenario_tree(
     monkeypatch: pytest.MonkeyPatch,
@@ -47,71 +68,95 @@ def test_the_windows_rescue_kills_the_scenario_tree(
     """A rescued Windows scenario is terminated with its descendants."""
     calls: list[typ.Any] = []
 
-    class _TreeProcess:
-        """A process double that records its own kill and wait."""
+    def fake_run(
+        argv: list[str],
+        *,
+        check: bool,
+        capture_output: bool,
+        timeout: float,
+    ) -> object:
+        """Record the tree-kill invocation and report success."""
+        calls.append(("run", argv[0], check, capture_output, timeout))
+        return SimpleNamespace(returncode=0)
 
-        pid = 4242
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    _supervised._kill_session(_tree_process(calls), platform="nt")
+    assert calls == [
+        ("run", "taskkill", False, True, 15.0),
+        ("waited", 10),
+    ], f"the Windows rescue must terminate the tree, got {calls!r}"
 
-        def kill(self) -> None:
-            """Record a direct kill."""
-            calls.append("killed")
 
-        def wait(self, timeout: float | None = None) -> int:
-            """Record the reap and report success."""
-            calls.append(("waited", timeout))
-            return 0
+@pytest.mark.timeout(10)
+def test_the_windows_rescue_uses_powershell_when_taskkill_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A non-zero taskkill status falls through to the PowerShell walk."""
+    calls: list[typ.Any] = []
 
     def fake_run(
         argv: list[str],
         *,
         check: bool,
         capture_output: bool,
+        timeout: float,
     ) -> object:
-        """Record the taskkill invocation and report success."""
-        calls.append(("taskkill", argv, check, capture_output))
-        return object()
+        """Fail taskkill and succeed for PowerShell."""
+        calls.append(("run", argv[0], timeout))
+        return SimpleNamespace(returncode=0 if argv[0] == "powershell" else 1)
 
     monkeypatch.setattr(subprocess, "run", fake_run)
-    process = typ.cast("subprocess.Popen[str]", _TreeProcess())
-    _supervised._kill_session(process, platform="nt")
+    _supervised._kill_session(_tree_process(calls), platform="nt")
     assert calls == [
-        ("taskkill", ["taskkill", "/T", "/F", "/PID", "4242"], False, True),
+        ("run", "taskkill", 15.0),
+        ("run", "powershell", 15.0),
         ("waited", 10),
-    ], f"the Windows rescue must terminate the tree, got {calls!r}"
+    ], f"a refused taskkill must fall through to PowerShell, got {calls!r}"
+    assert "killed" not in calls, "the tree kill must not need a direct kill"
 
 
 @pytest.mark.timeout(10)
 def test_the_windows_rescue_falls_back_to_the_direct_child(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A missing ``taskkill`` still kills and reaps the scenario process."""
+    """Two failed tree kills still kill and reap the scenario process."""
     calls: list[typ.Any] = []
 
-    class _TreeProcess:
-        """A process double that records its own kill and wait."""
-
-        pid = 4242
-
-        def kill(self) -> None:
-            """Record a direct kill."""
-            calls.append("killed")
-
-        def wait(self, timeout: float | None = None) -> int:
-            """Record the reap and report success."""
-            calls.append(("waited", timeout))
-            return 0
-
-    def missing_taskkill(*_args: object, **_kwargs: object) -> object:
-        """Report that the Windows taskkill tool is unavailable."""
-        message = "taskkill is unavailable"
+    def missing_tree_kill(*_args: object, **_kwargs: object) -> object:
+        """Report that no tree-kill tool is available."""
+        message = "tree kill is unavailable"
         raise FileNotFoundError(message)
 
-    monkeypatch.setattr(subprocess, "run", missing_taskkill)
-    process = typ.cast("subprocess.Popen[str]", _TreeProcess())
-    _supervised._kill_session(process, platform="nt")
+    monkeypatch.setattr(subprocess, "run", missing_tree_kill)
+    _supervised._kill_session(_tree_process(calls), platform="nt")
     assert calls == ["killed", ("waited", 10)], (
         f"the fallback must kill and reap the direct child, got {calls!r}"
     )
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the ps fallback is POSIX-only")
+@pytest.mark.timeout(10)
+def test_the_ps_fallback_counts_a_zombie(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without procfs, the ps state letter still recognizes a zombie."""
+    from tests.helpers import process_exit
+
+    monkeypatch.setattr(
+        process_exit,
+        "process_state",
+        lambda _pid: SimpleNamespace(available=False),
+    )
+    pid = os.fork()
+    if pid == 0:
+        os._exit(0)
+    try:
+        deadline = time.monotonic() + 5.0
+        while not has_ended(pid):
+            assert time.monotonic() < deadline, "ps must report the zombie"
+            time.sleep(0.02)
+    finally:
+        os.waitpid(pid, 0)
 
 
 @pytest.mark.skipif(

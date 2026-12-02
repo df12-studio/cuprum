@@ -259,10 +259,10 @@ repository, so the budgets are conservative rather than historical.
   to implement issue #706 in full and merge it. Re-derived with
   `git diff --numstat` from the merge base with `origin/main` (`5d2e4a91`) to
   the branch head, excluding `docs/execplans/**` (this file is outside the
-  measured set, so revising it does not change the totals): 72 files, 8,240
-  added and 793 deleted lines, for 7,447 net lines. By category:
+  measured set, so revising it does not change the totals): 72 files, 8,455
+  added and 794 deleted lines, for 7,661 net lines. By category:
 
-  - Python: 6,675 net lines over 59 files (2,593 net production over 35 files
+  - Python: 6,889 net lines over 59 files (2,608 net production over 35 files
     and 4,082 net tests over 24 files).
   - Documentation: 727 net lines over nine files, including `CHANGELOG.md`.
     This exceeds the plan's 700-line documentation limit by 27 lines. The

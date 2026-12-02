@@ -119,20 +119,51 @@ def _windows_tree_kill_argv(pid: int) -> list[str]:
     return ["taskkill", "/T", "/F", "/PID", str(pid)]
 
 
+def _windows_powershell_kill_argv(pid: int) -> list[str]:
+    """Return a PowerShell argv that stops *pid*'s descendants recursively."""
+    script = (
+        "function Stop-Descendants($id) { "
+        'Get-CimInstance Win32_Process -Filter "ParentProcessId=$id" | '
+        "ForEach-Object { Stop-Descendants $_.ProcessId; "
+        "Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue "
+        "} }; "
+        f"Stop-Descendants {pid}"
+    )
+    return [
+        "powershell",
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        script,
+    ]
+
+
+def _run_tree_kill(argv: list[str], *, timeout: float = 15.0) -> bool:
+    """Run one tree-kill command and report whether it succeeded."""
+    try:
+        completed = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv, no shell
+            argv,
+            check=False,
+            capture_output=True,
+            timeout=timeout,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return completed.returncode == 0
+
+
 def _kill_process_tree(process: subprocess.Popen[str]) -> None:
     """Terminate a Windows scenario and its descendants, then reap the root.
 
     Windows does not terminate a child when its parent exits, and the scenario
     interpreter may have started a 30-second child of its own. ``taskkill /T``
-    reaches that child; the direct process is still reaped by the supervisor.
+    reaches that child; a PowerShell walk stops them by parent id when
+    ``taskkill`` refuses; the direct process is killed and reaped either way.
     """
-    try:
-        subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv, no shell
-            _windows_tree_kill_argv(process.pid),
-            check=False,
-            capture_output=True,
-        )
-    except OSError:
+    killed = _run_tree_kill(_windows_tree_kill_argv(process.pid)) or _run_tree_kill(
+        _windows_powershell_kill_argv(process.pid)
+    )
+    if not killed:
         process.kill()
     try:
         process.wait(timeout=10)

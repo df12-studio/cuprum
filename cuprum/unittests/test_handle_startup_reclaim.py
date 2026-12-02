@@ -11,13 +11,13 @@ import asyncio
 import typing as typ
 from types import SimpleNamespace
 
+import pytest
+
 from cuprum._process_handle import control, tasks
 from cuprum._subprocess_startup_abandon import _release_output_transports
 
 if typ.TYPE_CHECKING:
     import asyncio as asyncio_typing
-
-    import pytest
 
     from cuprum._subprocess_spawn import _SubprocessExecution
 
@@ -72,11 +72,118 @@ def test_a_failed_start_releases_the_output_transports(
             "cuprum._subprocess_startup_abandon._release_output_transports",
             fake_release,
         )
-        await tasks._reclaim_failed_start(_fake_process(), _fake_execution())
+        await tasks._reclaim_failed_start(
+            _fake_process(),
+            _fake_execution(),
+            RuntimeError("startup failed"),
+        )
         assert calls == [
             "terminated:owns_group=False",
             "released-transports",
         ], f"the reclaim must terminate, then release, got {calls!r}"
+
+    asyncio.run(scenario())
+
+
+def test_a_termination_failure_still_releases_the_transports(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed stop is noted on the startup error and the pipes still close."""
+
+    async def scenario() -> None:
+        """Fail termination and record the release that follows."""
+        calls: list[str] = []
+        startup_error = RuntimeError("startup failed")
+
+        async def failing_terminate(
+            _process: asyncio_typing.subprocess.Process,
+            _grace: float,
+            *,
+            owns_group: bool,
+            observation: object,
+        ) -> None:
+            """Fail the termination step under test."""
+            await asyncio.sleep(0)
+            message = "termination failed"
+            raise RuntimeError(message)
+
+        async def fake_release(
+            _process: asyncio_typing.subprocess.Process,
+            _execution: _SubprocessExecution,
+        ) -> None:
+            """Record the transport release."""
+            await asyncio.sleep(0)
+            calls.append("released-transports")
+
+        monkeypatch.setattr(control, "_terminate_shielded", failing_terminate)
+        monkeypatch.setattr(
+            "cuprum._subprocess_startup_abandon._release_output_transports",
+            fake_release,
+        )
+        await tasks._reclaim_failed_start(
+            _fake_process(),
+            _fake_execution(),
+            startup_error,
+        )
+        assert calls == ["released-transports"], (
+            f"a failed stop must still release the pipes, got {calls!r}"
+        )
+        notes = getattr(startup_error, "__notes__", [])
+        assert any("termination failed" in note for note in notes), (
+            f"the stop failure must be noted on the startup error, got {notes!r}"
+        )
+
+    asyncio.run(scenario())
+
+
+def test_cancellation_completes_the_reclaim_before_it_propagates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A cancelled reclaim still releases the pipes before the cancellation."""
+
+    async def scenario() -> None:
+        """Cancel the reclaim while its stop is running."""
+        calls: list[str] = []
+        started = asyncio.Event()
+
+        async def slow_terminate(
+            _process: asyncio_typing.subprocess.Process,
+            _grace: float,
+            *,
+            owns_group: bool,
+            observation: object,
+        ) -> None:
+            """Hold the stop briefly so the cancellation lands inside it."""
+            started.set()
+            await asyncio.sleep(0.2)
+
+        async def fake_release(
+            _process: asyncio_typing.subprocess.Process,
+            _execution: _SubprocessExecution,
+        ) -> None:
+            """Record the transport release."""
+            await asyncio.sleep(0)
+            calls.append("released-transports")
+
+        monkeypatch.setattr(control, "_terminate_shielded", slow_terminate)
+        monkeypatch.setattr(
+            "cuprum._subprocess_startup_abandon._release_output_transports",
+            fake_release,
+        )
+        reclaim = asyncio.create_task(
+            tasks._reclaim_failed_start(
+                _fake_process(),
+                _fake_execution(),
+                RuntimeError("startup failed"),
+            )
+        )
+        await asyncio.wait_for(started.wait(), timeout=5.0)
+        reclaim.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await reclaim
+        assert calls == ["released-transports"], (
+            f"a cancelled reclaim must still release the pipes, got {calls!r}"
+        )
 
     asyncio.run(scenario())
 
@@ -87,13 +194,23 @@ def test_the_transport_release_is_best_effort(monkeypatch: pytest.MonkeyPatch) -
     async def scenario() -> None:
         """Release a fake process whose transport close raises."""
         process = SimpleNamespace(
-            stdout=SimpleNamespace(close=_failing_close),
+            pid=1234,
+            stdout=SimpleNamespace(transport=SimpleNamespace(close=_failing_close)),
             stderr=None,
+        )
+        execution = typ.cast(
+            "_SubprocessExecution",
+            SimpleNamespace(
+                observation=SimpleNamespace(
+                    exec_id="test-exec",
+                    emit=lambda *_args, **_kwargs: None,
+                ),
+            ),
         )
 
         await _release_output_transports(
             typ.cast("asyncio.subprocess.Process", process),
-            _fake_execution(),
+            execution,
         )
 
     asyncio.run(scenario())

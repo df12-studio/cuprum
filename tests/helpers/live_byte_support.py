@@ -24,6 +24,7 @@ import typing as typ
 from pathlib import Path
 
 from cuprum import ByteStreamReader, Program, ProgramCatalogue, sh
+from tests.helpers.process_exit import ExitObservation, observe_exit
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -133,15 +134,20 @@ def has_ended(pid: int) -> bool:
     A directly owned child must disappear: its owner reaps it, so a surviving
     zombie is a reaping defect. An orphaned descendant is reaped by whichever
     process inherits it, which may be slow or may not reap at all; a zombie
-    executes nothing, so it counts as ended for that probe.
+    executes nothing, so it counts as ended for that probe. The probe reads
+    procfs where it exists and falls back to ``ps`` elsewhere, so macOS gets
+    the same answer as Linux.
 
     Returns
     -------
     bool
         ``True`` when the process has exited or is a zombie.
     """
-    if _proc_state(pid) == "Z":
+    observation = observe_exit(pid)
+    if observation is ExitObservation.EXITED:
         return True
+    if observation is ExitObservation.RUNNING:
+        return False
     return not is_alive(pid)
 
 

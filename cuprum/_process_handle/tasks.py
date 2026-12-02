@@ -179,6 +179,7 @@ async def _attach_handle_tasks(
 async def _reclaim_failed_start(
     process: asyncio.subprocess.Process,
     execution: _SubprocessExecution,
+    startup_error: BaseException,
 ) -> None:
     """Terminate and reap a child whose announcement or attachment failed.
 
@@ -186,20 +187,34 @@ async def _reclaim_failed_start(
     do not import each other at module scope. Termination is transactional with
     attachment: whatever it managed to start before failing has already
     reclaimed itself, so the child is the only thing left to own here. Its
-    output transports are released afterwards because a descendant that
+    output transports are released in a ``finally`` because a descendant that
     inherited a pipe could otherwise keep the parent's read descriptor open
     for the life of the process; no handle exists to settle that run.
+
+    The whole sequence is shielded, so a cancellation arrives only after the
+    child is stopped and the pipes are released. An ordinary reclaim failure is
+    attached to *startup_error* rather than replacing it; a cancellation still
+    propagates.
     """
     from cuprum._process_handle.control import _terminate_shielded
+    from cuprum._process_lifecycle import _shielded_cleanup
     from cuprum._subprocess_startup_abandon import _release_output_transports
 
-    await _terminate_shielded(
-        process,
-        execution.ctx.cancel_grace,
-        owns_group=execution.owns_process_group,
-        observation=execution.observation,
-    )
-    await _release_output_transports(process, execution)
+    async def reclaim() -> None:
+        try:
+            await _terminate_shielded(
+                process,
+                execution.ctx.cancel_grace,
+                owns_group=execution.owns_process_group,
+                observation=execution.observation,
+            )
+        finally:
+            await _release_output_transports(process, execution)
+
+    try:
+        await _shielded_cleanup(reclaim())
+    except Exception as reclaim_error:  # ruff: ignore[blind-except] - any cleanup failure is noted; the startup error is the outcome
+        startup_error.add_note(f"failed-start reclaim raised {reclaim_error!r}")
 
 
 async def _start_handle_run(
@@ -263,11 +278,11 @@ async def _start_handle_run(
             _EventDetails(pid=process.pid),
         )
         ownership = await _attach_handle_tasks(process, start.execution, live)
-    except BaseException:
+    except BaseException as startup_error:
         # Attaching is inside the guard for the same reason the emission is:
         # a child nobody is driving — no writer started, or consumers nobody
         # has been told about — is still a child nobody would reap.
-        await _reclaim_failed_start(process, start.execution)
+        await _reclaim_failed_start(process, start.execution, startup_error)
         raise
     return _HandleRun(
         process=process,
