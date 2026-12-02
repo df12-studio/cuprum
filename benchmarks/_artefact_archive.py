@@ -47,18 +47,24 @@ class _ExpansionBudget:
     limits: ArchiveLimits
     total_bytes: int = 0
 
-    def consume(self, *, member_name: str, member_bytes: int) -> None:
-        """Charge cumulative member growth, raising on a ceiling overrun."""
+    def consume(
+        self,
+        *,
+        member_name: str,
+        member_bytes: int,
+        chunk_bytes: int,
+    ) -> None:
+        """Charge one chunk, raising on a per-member or aggregate overrun."""
         if member_bytes > self.limits.max_member_bytes:
             msg = (
                 f"archive member {member_name!r} exceeds "
                 f"{self.limits.max_member_bytes} expanded bytes"
             )
             raise ValueError(msg)
-        if self.total_bytes + member_bytes > self.limits.max_total_bytes:
+        if self.total_bytes + chunk_bytes > self.limits.max_total_bytes:
             msg = f"archive expanded size exceeds {self.limits.max_total_bytes} bytes"
             raise ValueError(msg)
-        self.total_bytes += member_bytes
+        self.total_bytes += chunk_bytes
 
 
 def _artefact_member_path(*, output_dir: pth.Path, archive_name: str) -> pth.Path:
@@ -120,19 +126,20 @@ def _require_declared_expanded_size(
 def _stream_member_to_disk(
     archive: zipfile.ZipFile,
     member: zipfile.ZipInfo,
-    destination: pth.Path,
+    sink: typ.IO[bytes],
     *,
     budget: _ExpansionBudget,
 ) -> None:
-    """Stream *member* to *destination*, charging each chunk to *budget*."""
+    """Stream *member* into *sink*, charging each chunk to *budget*."""
     member_bytes = 0
-    with (
-        archive.open(member, mode="r") as source,
-        destination.open("wb") as sink,
-    ):
+    with archive.open(member, mode="r") as source:
         while chunk := source.read(_EXTRACTION_CHUNK_BYTES):
             member_bytes += len(chunk)
-            budget.consume(member_name=member.filename, member_bytes=member_bytes)
+            budget.consume(
+                member_name=member.filename,
+                member_bytes=member_bytes,
+                chunk_bytes=len(chunk),
+            )
             sink.write(chunk)
 
 
@@ -212,13 +219,16 @@ def extract_artefact_archive(
                     archive_name=member.filename,
                 )
                 destination.parent.mkdir(parents=True, exist_ok=True)
-                extracted_paths.append(destination)
-                _stream_member_to_disk(
-                    archive,
-                    member,
-                    destination,
-                    budget=budget,
-                )
+                # Register only once the file is open for writing: a failed
+                # open must not delete a pre-existing file it never touched.
+                with destination.open("wb") as sink:
+                    extracted_paths.append(destination)
+                    _stream_member_to_disk(
+                        archive,
+                        member,
+                        sink,
+                        budget=budget,
+                    )
         cleanup_required = False
     finally:
         if cleanup_required:

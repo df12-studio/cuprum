@@ -8,6 +8,7 @@ limit across members, a member-count limit, and cleanup of partial outputs.
 from __future__ import annotations
 
 import io
+import os
 import typing as typ
 import zipfile
 
@@ -290,6 +291,63 @@ def test_extract_removes_partial_outputs_after_a_write_failure(
 
     assert not list(output_dir.iterdir()), (
         "cleanup must remove the written child and the blocking directory"
+    )
+
+
+def test_extract_accepts_a_multi_chunk_member_within_both_budgets(
+    tmp_path: pth.Path,
+) -> None:
+    """A member read over many chunks is charged once per chunk."""
+    member_bytes = b"a" * (1024 * 1024)
+    archive_bytes = _zip_bytes({"large-baseline.json": member_bytes})
+    output_dir = tmp_path / "output"
+
+    extracted = extract_artefact_archive(
+        archive_bytes=archive_bytes,
+        output_dir=output_dir,
+        limits=ArchiveLimits(
+            max_member_bytes=2 * 1024 * 1024,
+            max_total_bytes=4 * 1024 * 1024,
+            max_members=10,
+        ),
+    )
+
+    assert [path.name for path in extracted] == ["large-baseline.json"], (
+        "the multi-chunk member should extract"
+    )
+    assert extracted[0].stat().st_size == len(member_bytes), (
+        "the whole member should reach disk"
+    )
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="POSIX non-root permissions are required",
+)
+def test_extract_leaves_an_unwritable_existing_file_untouched(
+    tmp_path: pth.Path,
+) -> None:
+    """A failed open must not remove a file the extraction never wrote."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    locked = output_dir / "locked.json"
+    locked.write_text('{"keep": true}', encoding="utf-8")
+    locked.chmod(0o444)
+    archive_bytes = _zip_bytes({"locked.json": b'{"replace": true}'})
+
+    with pytest.raises(PermissionError):
+        extract_artefact_archive(
+            archive_bytes=archive_bytes,
+            output_dir=output_dir,
+            limits=ArchiveLimits(
+                max_member_bytes=1024,
+                max_total_bytes=4096,
+                max_members=10,
+            ),
+        )
+
+    assert locked.read_text(encoding="utf-8") == '{"keep": true}', (
+        "a failed open must not remove the pre-existing file"
     )
 
 
