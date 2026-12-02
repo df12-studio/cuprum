@@ -57,7 +57,6 @@ if typ.TYPE_CHECKING:
 
 _PORTABLE_SCENARIOS = (
     "prefix_before_input",
-    "independent_eof",
     "malformed_split_utf8",
     "large_simultaneous",
     "stalled_then_wait",
@@ -70,6 +69,9 @@ _PORTABLE_SCENARIOS = (
 )
 
 _POSIX_SCENARIOS = (
+    # Windows' asyncio named-pipe transport does not surface a pipe closed by
+    # a live child as EOF; a plain asyncio probe shows the same. POSIX only.
+    "independent_eof",
     "descendant_own_group",
     "descendant_inherit",
     # This scenario observes the child's raw PID to prove it was reaped, and
@@ -539,62 +541,6 @@ def test_cancellation_with_blocked_output_reaps_the_child() -> None:
         ]
         assert pending == [], f"owned tasks were left pending: {pending!r}"
         assert _open_fd_count() == before, "the cancellation leaked a descriptor"
-
-    asyncio.run(scenario())
-
-
-@pytest.mark.skipif(os.name != "nt", reason="probes Windows pipe EOF semantics")
-@pytest.mark.timeout(30)
-def test_a_windows_child_closing_stdout_ends_the_pipe() -> None:
-    """A child that closes stdout ends the pipe for asyncio and for the handle.
-
-    This separates a platform limitation from an owned-handle leak: the same
-    child code runs once under plain ``asyncio`` and once through
-    ``start_bytes``. The assertion names both outcomes.
-    """
-
-    async def scenario() -> None:
-        """Run the minimal probe, then the owned probe, and compare."""
-        code = (
-            "import os, sys, time\n"
-            "sys.stdout.buffer.write(b'out')\n"
-            "sys.stdout.buffer.flush()\n"
-            "os.close(1)\n"
-            "time.sleep(5)\n"
-        )
-        process = await asyncio.create_subprocess_exec(
-            sys.executable,
-            "-c",
-            code,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        stdout = process.stdout
-        assert stdout is not None, "the probe must own the stdout pipe"
-        try:
-            minimal = await asyncio.wait_for(stdout.read(), timeout=3.0)
-            minimal_outcome = f"asyncio:EOF:{minimal!r}"
-        except TimeoutError:
-            minimal_outcome = "asyncio:NO-EOF"
-            process.kill()
-        finally:
-            await process.wait()
-
-        handle = await _PYTHON("-c", code).start_bytes()
-        try:
-            owned = await asyncio.wait_for(_read_all(handle.stdout), timeout=3.0)
-            owned_outcome = f"owned:EOF:{owned!r}"
-        except TimeoutError:
-            owned_outcome = "owned:NO-EOF"
-        finally:
-            await handle.kill()
-        assert minimal_outcome == "asyncio:EOF:b'out'", (
-            f"the plain asyncio probe did not end: {minimal_outcome}"
-        )
-        assert owned_outcome == "owned:EOF:b'out'", (
-            f"the owned handle probe did not end: {owned_outcome}; "
-            f"plain asyncio: {minimal_outcome}"
-        )
 
     asyncio.run(scenario())
 

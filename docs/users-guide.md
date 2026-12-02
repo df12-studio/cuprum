@@ -2001,6 +2001,12 @@ Normal terminal states drain queued chunks before iteration stops. `FAILED`
 outranks pending chunks, so a protocol consumer sees the failure rather than a
 silently shortened stream.
 
+One platform limit applies to early closure. On Windows, asyncio's named-pipe
+transport does not report a pipe closed by a still-running child as `EOF`, so
+stdout reaches `EOF` when the child, or the last process holding its pipe,
+exits. The POSIX early-close scenario is skipped there; stderr's independence
+and every other reader guarantee are unchanged.
+
 While a reader is live, delivery is lossless: a consumer that stops reading
 applies backpressure to the child rather than losing a byte. This is the
 opposite of `BoundedDelivery`, which governs _echo_ and must drop rather than

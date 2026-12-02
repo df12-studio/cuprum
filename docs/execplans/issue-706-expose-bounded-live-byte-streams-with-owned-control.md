@@ -118,9 +118,9 @@ repository, so the budgets are conservative rather than historical.
 - [x] (2026-11-27) `EP-M3` reader, `start_bytes()`, `RunningBytesCommand`, the
   bytes settlement and eager supervisor, exports, and typing/API tests.
 - [x] (2026-11-27) `EP-M4` the scripted child, the external session watchdog,
-  eleven portable scenarios, four POSIX scenarios (two descendant stories and
-  two held-handle failure stories), a supervisor reclaim test, and the BDD
-  feature and steps.
+  ten portable scenarios, five POSIX scenarios (the early-close story, two
+  descendant stories, and two held-handle failure stories), a supervisor
+  reclaim test, and the BDD feature and steps.
 - [x] (2026-11-27) `EP-M5` users' guide section and gated example, changelog,
   roadmap, migration note, and contents index.
 - [x] (2026-11-28) Hosted CodeRabbit agent review: 14 findings fixed over two
@@ -244,17 +244,21 @@ repository, so the budgets are conservative rather than historical.
   serializes escalations, and `kill` is the deliberate non-escalating stop. The
   unverified review note is therefore declined. Date/Author: 2026-11-28,
   implementation agent.
-- D11. Decision: the plan's file and code tolerances are exceeded and the
-  overage is accepted under the owner's standing instruction to implement issue
-  #706 in full and merge it. Re-derived with `git diff --numstat` from the
-  merge base with `origin/main` (`5d2e4a91`) to the branch head, excluding
-  `docs/execplans/**` (this file is outside the measured set, so revising it
-  does not change the totals): 65 files, 7,504 added and 792 deleted lines, for
-  6,712 net lines. By category:
+- D11. Decision: the plan's file, code, and documentation tolerances are
+  exceeded and the overage is accepted under the owner's standing instruction
+  to implement issue #706 in full and merge it. Re-derived with
+  `git diff --numstat` from the merge base with `origin/main` (`5d2e4a91`) to
+  the branch head, excluding `docs/execplans/**` (this file is outside the
+  measured set, so revising it does not change the totals): 65 files, 7,462
+  added and 792 deleted lines, for 6,670 net lines. By category:
 
-  - Python: 5,972 net lines over 52 files (2,476 net production over 35 files
-    and 3,496 net tests over 17 files).
-  - Documentation: 699 net lines over nine files, including `CHANGELOG.md`.
+  - Python: 5,918 net lines over 52 files (2,476 net production over 35 files
+    and 3,442 net tests over 17 files).
+  - Documentation: 711 net lines over nine files, including `CHANGELOG.md`.
+    This exceeds the plan's 700-line documentation limit by 11 lines. The
+    excess is the Windows early-close restriction recorded in the users' guide
+    and ADR-0031; leaving a platform limitation undocumented would be worse
+    than the overage, and the owner's instruction covers the scope.
   - Test fixtures: 39 net lines over two files
     (`tests/features/live_byte_streams.feature` and the Maturin wheel
     snapshot).
@@ -262,9 +266,7 @@ repository, so the budgets are conservative rather than historical.
     `Makefile` adding the live-byte module to the extension-gated target list.
 
   The plan's initial limits were 45 non-ExecPlan files and 3,500 net code
-  lines. The configuration limit (50) holds, and the documentation limit (700)
-  holds with one line to spare, so no further documentation may be added
-  without recording a separate escalation. The code overage is driven by the
+  lines; the configuration limit (50) holds. The code overage is driven by the
   acceptance criteria themselves: barrier-driven real-child coverage, both
   reaping routes, cancellation and cleanup assertions, public typing contracts,
   and the ADR/design/guide text. No dependency or public interface beyond the
@@ -298,15 +300,15 @@ repository, so the budgets are conservative rather than historical.
 ## Outcomes & retrospective
 
 The feature is implemented and covered by deterministic unit tests, a
-fifteen-case supervised real-child suite (eleven portable and four POSIX, with
-the POSIX cases run under both wait routes), a supervisor reclaim test, and
-three BDD scenarios. The text handle, `lines()`, `run_bytes()`, and every
-existing result shape are unchanged. The core drain and stream-spawn modules
-were split along seams the live tap exposed, and the handle lifecycle moved to
-a shared base so the two public handles cannot drift. The remaining work is the
-commit gates, CodeRabbit review, push, and merge. Lesson: the tap must be
-invoked by exactly one layer; composing it into both the drain and the line
-feeder duplicates every chunk, and the split-UTF-8 test is the cheapest
+fifteen-case supervised real-child suite (ten portable and five POSIX, with the
+POSIX cases run under both wait routes where applicable), a supervisor reclaim
+test, and three BDD scenarios. The text handle, `lines()`, `run_bytes()`, and
+every existing result shape are unchanged. The core drain and stream-spawn
+modules were split along seams the live tap exposed, and the handle lifecycle
+moved to a shared base so the two public handles cannot drift. The remaining
+work is the commit gates, CodeRabbit review, push, and merge. Lesson: the tap
+must be invoked by exactly one layer; composing it into both the drain and the
+line feeder duplicates every chunk, and the split-UTF-8 test is the cheapest
 detector. Lesson: "terminal state wins" needs one rule for the published
 closure, the retained bytes, and iteration; the queue, the reader, and the docs
 must state the same first-terminal-state contract.

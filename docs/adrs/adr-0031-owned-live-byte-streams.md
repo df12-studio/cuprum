@@ -129,6 +129,12 @@ a failure that arrives after another state was published is retained for the
 run's settlement without rewriting the reader's closure or releasing bytes it
 is still owed.
 
+Early closure is platform-limited. Windows' asyncio named-pipe transport does
+not report a pipe closed by a still-running child as end-of-stream, so the
+early-close scenario is POSIX-only; a child or descendant that releases the
+last handle still ends the stream. The restriction is documented in the users'
+guide rather than hidden.
+
 Delivery is a per-stream queue with a byte bound. The queue accounts for actual
 byte lengths, splits an oversized chunk into ordered pieces, and blocks a `put`
 until capacity is available. The drain feeds it from the existing single
