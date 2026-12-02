@@ -30,6 +30,11 @@ fn a_decoder_stall_reports_a_bounded_error_event() {
         ),
         "the stall must emit its stable category and bounded sizes"
     );
+    assert_eq!(
+        captured.event_count(Level::ERROR, "UTF-8 decoder made no progress"),
+        1,
+        "the stall must emit exactly one diagnostic per occurrence"
+    );
 }
 
 /// Emit one known event and return what the harness captured.
