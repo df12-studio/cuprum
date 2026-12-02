@@ -106,7 +106,9 @@ class RunningBytesCommand(_OwnedCommandHandle["BytesCommandResult"]):
 
         The live queues are released before the graceful signal, so a child
         that writes a shutdown trailer from its handler is not blocked behind
-        a full queue. Capture keeps every byte; live readers may report
+        a full queue. The configured capture policy continues during shutdown:
+        full capture keeps the trailer, ``capture=False`` retains nothing, and
+        a bounded policy keeps only its tail. Live readers may report
         truncation from this point on.
 
         Parameters

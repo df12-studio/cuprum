@@ -19,6 +19,7 @@ from cuprum._subprocess_startup_abandon import _release_output_transports
 if typ.TYPE_CHECKING:
     import asyncio as asyncio_typing
 
+    from cuprum._pipeline_types import _EventDetails
     from cuprum._subprocess_spawn import _SubprocessExecution
 
 
@@ -193,6 +194,7 @@ def test_the_transport_release_is_best_effort(monkeypatch: pytest.MonkeyPatch) -
 
     async def scenario() -> None:
         """Release a fake process whose transport close raises."""
+        reports: list[tuple[str, _EventDetails]] = []
         process = SimpleNamespace(
             pid=1234,
             stdout=SimpleNamespace(transport=SimpleNamespace(close=_failing_close)),
@@ -203,7 +205,7 @@ def test_the_transport_release_is_best_effort(monkeypatch: pytest.MonkeyPatch) -
             SimpleNamespace(
                 observation=SimpleNamespace(
                     exec_id="test-exec",
-                    emit=lambda *_args, **_kwargs: None,
+                    emit=lambda name, details: reports.append((name, details)),
                 ),
             ),
         )
@@ -211,6 +213,15 @@ def test_the_transport_release_is_best_effort(monkeypatch: pytest.MonkeyPatch) -
         await _release_output_transports(
             typ.cast("asyncio.subprocess.Process", process),
             execution,
+        )
+        assert len(reports) == 1, f"expected one reclaim report, got {reports!r}"
+        name, details = reports[0]
+        assert name == "teardown_error", f"the report must be teardown_error: {name}"
+        assert details.operation == "transport_close", (
+            f"the report must name transport_close, got {details.operation!r}"
+        )
+        assert details.error_type == "RuntimeError", (
+            f"the report must name the failure's type, got {details.error_type!r}"
         )
 
     asyncio.run(scenario())

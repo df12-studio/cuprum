@@ -110,9 +110,9 @@ def test_the_windows_rescue_uses_powershell_when_taskkill_fails(
     assert calls == [
         ("run", "taskkill", 15.0),
         ("run", "powershell", 15.0),
+        "killed",
         ("waited", 10),
-    ], f"a refused taskkill must fall through to PowerShell, got {calls!r}"
-    assert "killed" not in calls, "the tree kill must not need a direct kill"
+    ], f"a refused taskkill must stop descendants and the root, got {calls!r}"
 
 
 @pytest.mark.timeout(10)

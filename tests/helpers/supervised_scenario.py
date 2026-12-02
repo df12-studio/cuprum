@@ -160,10 +160,13 @@ def _kill_process_tree(process: subprocess.Popen[str]) -> None:
     reaches that child; a PowerShell walk stops them by parent id when
     ``taskkill`` refuses; the direct process is killed and reaped either way.
     """
-    killed = _run_tree_kill(_windows_tree_kill_argv(process.pid)) or _run_tree_kill(
-        _windows_powershell_kill_argv(process.pid)
-    )
-    if not killed:
+    if _run_tree_kill(_windows_tree_kill_argv(process.pid)):
+        # taskkill /T includes the scenario root.
+        pass
+    else:
+        # The PowerShell walk stops descendants only, so the root is stopped
+        # here rather than left to the outer watchdog.
+        _run_tree_kill(_windows_powershell_kill_argv(process.pid))
         process.kill()
     try:
         process.wait(timeout=10)
