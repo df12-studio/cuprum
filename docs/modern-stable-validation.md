@@ -18,7 +18,7 @@ vtable miscompilation fixed by the 1.98.1 patch release[^1]. At implementation,
 the official Rust release index[^2] identified Rust 1.99.1, released on
 15 October 2026, as current stable. The route therefore selects Rust/Cargo
 1.99.1. It is an explicit Makefile pin; `rust/rust-toolchain.toml` and the
-workspace's `rust-version = "1.88.0"` remain unchanged.
+workspace's `rust-version = "1.87.0"` remained unchanged at implementation.
 
 On 2 December 2026 the workspace floor moved from 1.87.0 to 1.88.0 because
 `encoding_rs` 0.8.44 declares Rust 1.88 (issue #758). The modern-stable pin is
