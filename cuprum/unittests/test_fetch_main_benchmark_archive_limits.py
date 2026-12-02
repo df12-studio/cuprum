@@ -18,6 +18,7 @@ from benchmarks._artefact_archive import ArchiveLimits, extract_artefact_archive
 from cuprum.unittests._artefact_archive_support import (
     archive_limits as _limits,
 )
+from cuprum.unittests._artefact_archive_support import deflate_boundary_archive
 from cuprum.unittests._artefact_archive_support import (
     zip_bytes as _zip_bytes,
 )
@@ -261,12 +262,15 @@ def test_extract_rejects_high_ratio_member_before_decompression(
     archive_bytes = _zip_bytes({"bomb.json": b"a" * (1024 * 1024)})
     assert len(archive_bytes) < 4096, "fixture should stay a small archive"
 
-    def fail_open(*_args: object, **_kwargs: object) -> typ.NoReturn:
-        """Fail if extraction starts decompressing before the size check."""
-        msg = "declared-size rejection must precede decompression"
+    def fail_stream(*_args: object, **_kwargs: object) -> typ.NoReturn:
+        """Fail if extraction starts streaming before the size check."""
+        msg = "declared-size rejection must precede streaming"
         raise AssertionError(msg)
 
-    monkeypatch.setattr(zipfile.ZipFile, "open", fail_open)
+    monkeypatch.setattr(
+        "benchmarks._artefact_archive._stream_member_to_disk",
+        fail_stream,
+    )
     output_dir = tmp_path / "output"
 
     with pytest.raises(ValueError, match="exceeding the limit of 4096"):
@@ -367,6 +371,16 @@ def _mark_encrypted(archive_bytes: bytearray) -> None:
     archive_bytes[local + 6 : local + 8] = (1).to_bytes(2, "little")
 
 
+def _corrupt_stored_payload(archive_bytes: bytearray) -> None:
+    """Flip a STORED payload byte without changing the declared sizes."""
+    central = _central_record(archive_bytes)
+    local = int.from_bytes(archive_bytes[central + 42 : central + 46], "little")
+    name_length = int.from_bytes(archive_bytes[local + 26 : local + 28], "little")
+    extra_length = int.from_bytes(archive_bytes[local + 28 : local + 30], "little")
+    data_start = local + 30 + name_length + extra_length
+    archive_bytes[data_start] ^= 0xFF
+
+
 @dc.dataclass(frozen=True, slots=True)
 class _MalformedMember:
     """Describe one malformed-member fixture and its expected rejection."""
@@ -409,6 +423,15 @@ class _MalformedMember:
         ),
         pytest.param(
             _MalformedMember(
+                compression=zipfile.ZIP_STORED,
+                mutate=_corrupt_stored_payload,
+                match="bad CRC",
+                error=zipfile.BadZipFile,
+            ),
+            id="stored-corrupt-payload",
+        ),
+        pytest.param(
+            _MalformedMember(
                 compression=zipfile.ZIP_DEFLATED,
                 mutate=_mark_encrypted,
                 match="encrypted",
@@ -434,6 +457,34 @@ def test_extract_rejects_malformed_members(
         limits=_limits(max_member_bytes=8192, max_total_bytes=8192),
         match=case.match,
         error=case.error,
+    )
+
+
+def test_extract_accepts_a_stream_ending_at_the_chunk_boundary(
+    tmp_path: pth.Path,
+) -> None:
+    """A DEFLATE stream ending exactly on the chunk boundary is accepted."""
+    extracted = extract_artefact_archive(
+        archive_bytes=deflate_boundary_archive(),
+        output_dir=tmp_path / "output",
+        limits=_limits(max_member_bytes=70_000, max_total_bytes=70_000),
+    )
+
+    assert [path.stat().st_size for path in extracted] == [65_531], (
+        "the boundary-sized member should publish its declared bytes"
+    )
+
+
+def test_extract_rejects_trailing_bytes_after_the_chunk_boundary(
+    tmp_path: pth.Path,
+) -> None:
+    """Unread compressed bytes after a boundary-ending stream are rejected."""
+    _assert_extraction_rejected(
+        tmp_path,
+        deflate_boundary_archive(trailing_bytes=b"\x00"),
+        limits=_limits(max_member_bytes=70_000, max_total_bytes=70_000),
+        match="trailing",
+        error=zipfile.BadZipFile,
     )
 
 
@@ -551,6 +602,34 @@ def test_publication_failure_preserves_existing_file(tmp_path: pth.Path) -> None
         "a.json",
         "nested",
     ], "staging must be removed and the existing entries preserved"
+
+
+def test_staging_payloads_do_not_collide_with_backups(
+    tmp_path: pth.Path,
+) -> None:
+    """An archive member named like a backup still publishes its payload."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    existing = output_dir / "a.json"
+    existing.write_text("old", encoding="utf-8")
+    archive_bytes = _zip_bytes({
+        "a.json": b'{"new": true}',
+        ".backup-0": b"archived",
+    })
+
+    extracted = extract_artefact_archive(
+        archive_bytes=archive_bytes,
+        output_dir=output_dir,
+        limits=_limits(),
+    )
+
+    assert existing.read_text(encoding="utf-8") == '{"new": true}', (
+        "the archive payload should replace the existing file"
+    )
+    assert (output_dir / ".backup-0").read_bytes() == b"archived", (
+        "the archived payload must not be replaced by the backup copy"
+    )
+    assert [path.name for path in extracted] == ["a.json", ".backup-0"]
 
 
 def test_extract_replaces_an_existing_destination_on_success(

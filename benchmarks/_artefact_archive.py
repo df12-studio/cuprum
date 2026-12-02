@@ -208,6 +208,8 @@ def _stage_artefact_members(
     limits: ArchiveLimits,
 ) -> dict[pth.Path, pth.Path]:
     """Extract every member into *staging_dir*, keyed by final destination."""
+    payload_dir = staging_dir / "payload"
+    payload_dir.mkdir()
     outputs: dict[pth.Path, pth.Path] = {}
     with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
         members = archive.infolist()
@@ -220,7 +222,7 @@ def _stage_artefact_members(
                 output_dir=output_root,
                 archive_name=member.filename,
             )
-            staged = staging_dir / destination.relative_to(output_root)
+            staged = payload_dir / destination.relative_to(output_root)
             staged.parent.mkdir(parents=True, exist_ok=True)
             with staged.open("wb") as sink:
                 _stream_member_to_disk(archive_bytes, member, sink, budget)
@@ -234,13 +236,15 @@ def _backup_existing_outputs(
     staging_dir: pth.Path,
 ) -> dict[pth.Path, pth.Path]:
     """Copy existing destinations into staging and reject directory targets."""
+    backup_dir = staging_dir / "backup"
+    backup_dir.mkdir()
     backups: dict[pth.Path, pth.Path] = {}
     for index, destination in enumerate(outputs):
         if destination.is_dir():
             msg = f"extraction destination is a directory: {destination}"
             raise ValueError(msg)
         if destination.exists():
-            backup = staging_dir / f".backup-{index}"
+            backup = backup_dir / f"backup-{index}"
             shutil.copy2(destination, backup)
             backups[destination] = backup
     return backups
@@ -254,7 +258,7 @@ def _rollback_outputs(
     for destination in reversed(published):
         destination.unlink(missing_ok=True)
     for destination, backup in backups.items():
-        backup.replace(destination)
+        shutil.copy2(backup, destination)
 
 
 def _publish_staged_outputs(

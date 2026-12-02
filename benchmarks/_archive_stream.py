@@ -192,9 +192,12 @@ def _drain_deflate(
 def _require_deflate_complete(
     decompressor: _Decompressor,
     member: zipfile.ZipInfo,
+    *,
+    unread_bytes: int,
 ) -> None:
-    """Reject a truncated stream or one with trailing compressed data."""
-    if not decompressor.eof or decompressor.unused_data:
+    """Reject a truncated stream or one with unread compressed data."""
+    has_trailing = bool(unread_bytes or decompressor.unused_data)
+    if has_trailing or not decompressor.eof:
         msg = (
             f"archive member {member.filename!r} has a truncated or trailing "
             "DEFLATE stream"
@@ -205,13 +208,16 @@ def _require_deflate_complete(
 def _stream_deflate_member(compressed: memoryview, write: _MemberWrite) -> None:
     """Decompress a DEFLATE member with bounded input and output chunks."""
     decompressor = zlib.decompressobj(_DEFLATE_WBITS)
-    for offset in range(0, len(compressed), _STREAM_CHUNK_BYTES):
-        if decompressor.eof:
-            break
-        chunk = compressed[offset : offset + _STREAM_CHUNK_BYTES]
+    cursor = 0
+    while cursor < len(compressed) and not decompressor.eof:
+        chunk = compressed[cursor : cursor + _STREAM_CHUNK_BYTES]
+        cursor += len(chunk)
         _drain_deflate(decompressor, chunk, write)
-    _require_deflate_complete(decompressor, write.member)
-    write.finish()
+    _require_deflate_complete(
+        decompressor,
+        write.member,
+        unread_bytes=len(compressed) - cursor,
+    )
 
 
 def _stream_member_to_disk(
@@ -227,3 +233,4 @@ def _stream_member_to_disk(
         _stream_stored_member(compressed, write)
     else:
         _stream_deflate_member(compressed, write)
+    write.finish()
