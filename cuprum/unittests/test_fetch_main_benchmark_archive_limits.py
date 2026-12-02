@@ -136,49 +136,57 @@ class _FakeArchive:
         return self._streams[member.filename]
 
 
+def _assert_extraction_rejected(
+    tmp_path: pth.Path,
+    archive_bytes: bytes,
+    *,
+    limits: ArchiveLimits,
+    match: str,
+) -> None:
+    """Assert extraction rejects the archive and publishes nothing."""
+    output_dir = tmp_path / "output"
+    with pytest.raises(ValueError, match=match):
+        extract_artefact_archive(
+            archive_bytes=archive_bytes,
+            output_dir=output_dir,
+            limits=limits,
+        )
+    assert not list(output_dir.iterdir()), "no output should be written"
+
+
 def test_extract_rejects_member_declaring_more_than_member_budget(
     tmp_path: pth.Path,
 ) -> None:
     """A member whose declared expansion exceeds its ceiling is rejected."""
-    archive_bytes = _zip_bytes({"baseline.json": b"a" * 4096})
-    output_dir = tmp_path / "output"
-
-    with pytest.raises(ValueError, match="exceeding the limit of 1024"):
-        extract_artefact_archive(
-            archive_bytes=archive_bytes,
-            output_dir=output_dir,
-            limits=ArchiveLimits(
-                max_member_bytes=1024,
-                max_total_bytes=1 << 20,
-                max_members=10,
-            ),
-        )
-
-    assert not list(output_dir.iterdir()), "no output should be written"
+    _assert_extraction_rejected(
+        tmp_path,
+        _zip_bytes({"baseline.json": b"a" * 4096}),
+        limits=ArchiveLimits(
+            max_member_bytes=1024,
+            max_total_bytes=1 << 20,
+            max_members=10,
+        ),
+        match="exceeding the limit of 1024",
+    )
 
 
 def test_extract_rejects_declared_total_above_archive_budget(
     tmp_path: pth.Path,
 ) -> None:
     """Members individually under budget are rejected once they sum over it."""
-    archive_bytes = _zip_bytes({
-        "first.json": b"a" * 800,
-        "second.json": b"b" * 800,
-    })
-    output_dir = tmp_path / "output"
-
-    with pytest.raises(ValueError, match="exceeding the limit of 1200"):
-        extract_artefact_archive(
-            archive_bytes=archive_bytes,
-            output_dir=output_dir,
-            limits=ArchiveLimits(
-                max_member_bytes=1024,
-                max_total_bytes=1200,
-                max_members=10,
-            ),
-        )
-
-    assert not list(output_dir.iterdir()), "no output should be written"
+    _assert_extraction_rejected(
+        tmp_path,
+        _zip_bytes({
+            "first.json": b"a" * 800,
+            "second.json": b"b" * 800,
+        }),
+        limits=ArchiveLimits(
+            max_member_bytes=1024,
+            max_total_bytes=1200,
+            max_members=10,
+        ),
+        match="exceeding the limit of 1200",
+    )
 
 
 def test_extract_rejects_archive_with_too_many_members(
@@ -294,24 +302,19 @@ def test_extract_rejects_compression_without_a_bounded_read(
     compression: int,
 ) -> None:
     """Methods that can decompress unbounded output are rejected up front."""
-    archive_bytes = _zip_bytes(
-        {"compressed.json": b"a" * 4096},
-        compression=compression,
+    _assert_extraction_rejected(
+        tmp_path,
+        _zip_bytes(
+            {"compressed.json": b"a" * 4096},
+            compression=compression,
+        ),
+        limits=ArchiveLimits(
+            max_member_bytes=1024 * 1024,
+            max_total_bytes=1024 * 1024,
+            max_members=10,
+        ),
+        match="unsupported compression method",
     )
-    output_dir = tmp_path / "output"
-
-    with pytest.raises(ValueError, match="unsupported compression method"):
-        extract_artefact_archive(
-            archive_bytes=archive_bytes,
-            output_dir=output_dir,
-            limits=ArchiveLimits(
-                max_member_bytes=1024 * 1024,
-                max_total_bytes=1024 * 1024,
-                max_members=10,
-            ),
-        )
-
-    assert not list(output_dir.iterdir()), "no output should be written"
 
 
 def test_extract_bounds_an_understated_real_member(
