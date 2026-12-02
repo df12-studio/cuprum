@@ -61,6 +61,9 @@ impl ScriptedReader {
         self.take_pending(buffer)
     }
 
+    /// Return how many times the consume loop called the reader.
+    pub(crate) const fn calls(&self) -> usize { self.calls }
+
     /// Copy the next bounded slice of the pending payload into `buffer`.
     fn take_pending(&mut self, buffer: &mut [u8]) -> Result<usize, PumpError> {
         let take = self.pending.len().min(buffer.len()).min(self.buffer_size);

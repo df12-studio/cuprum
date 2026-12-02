@@ -73,6 +73,17 @@ impl ReservationCap {
     }
 }
 
+/// Test-only control over the next decoder call.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ForcedDecode {
+    /// Use the real `encoding_rs` result.
+    #[default]
+    Normal,
+    /// Return `OutputFull` with no input read and no output written.
+    Stall,
+}
+
 /// Stateful UTF-8 replacement decoder for one stream.
 pub(crate) struct Utf8ReplacementDecoder {
     decoder: encoding_rs::Decoder,
@@ -80,6 +91,8 @@ pub(crate) struct Utf8ReplacementDecoder {
     scratch: Vec<u8>,
     #[cfg(test)]
     retries: usize,
+    #[cfg(test)]
+    forced: ForcedDecode,
 }
 
 impl Utf8ReplacementDecoder {
@@ -98,6 +111,8 @@ impl Utf8ReplacementDecoder {
             scratch,
             #[cfg(test)]
             retries: 0,
+            #[cfg(test)]
+            forced: ForcedDecode::Normal,
         })
     }
 
@@ -110,6 +125,10 @@ impl Utf8ReplacementDecoder {
     /// Return how many `OutputFull` retries this decoder has performed.
     #[cfg(test)]
     pub(crate) const fn retries(&self) -> usize { self.retries }
+
+    /// Make the next decode call report `OutputFull` without progress.
+    #[cfg(test)]
+    pub(crate) const fn force_stall_once(&mut self) { self.forced = ForcedDecode::Stall; }
 
     /// Decode one non-final chunk, appending complete text to `output`.
     ///
@@ -139,6 +158,8 @@ impl Utf8ReplacementDecoder {
     ) -> Result<(), PumpError> {
         let mut remaining = input;
         loop {
+            #[cfg(test)]
+            let forced = std::mem::replace(&mut self.forced, ForcedDecode::Normal);
             let worst_case = self
                 .decoder
                 .max_utf8_buffer_length(remaining.len())
@@ -151,6 +172,15 @@ impl Utf8ReplacementDecoder {
                 .scratch
                 .get_mut(..scratch_len)
                 .ok_or(PumpError::BufferRangeExceeded)?;
+            #[cfg(test)]
+            let (result, read, written) = if forced == ForcedDecode::Stall {
+                (CoderResult::OutputFull, 0, 0)
+            } else {
+                let (result, read, written, _replaced) =
+                    self.decoder.decode_to_utf8(remaining, scratch, last);
+                (result, read, written)
+            };
+            #[cfg(not(test))]
             let (result, read, written, _replaced) =
                 self.decoder.decode_to_utf8(remaining, scratch, last);
             let unconsumed = remaining

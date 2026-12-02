@@ -103,7 +103,7 @@ impl BufferBucket {
 mod tests {
     //! Allocation coverage: usable buffers and, crucially, a failure that
     //! returns instead of aborting the test process.
-    use super::allocate_buffer;
+    use super::{allocate_buffer, reserve_string};
     use crate::PumpError;
 
     #[test]
@@ -125,6 +125,19 @@ mod tests {
         assert!(
             matches!(result, Err(PumpError::BufferAllocationFailed)),
             "an unallocatable buffer must report, not abort",
+        );
+    }
+
+    #[test]
+    fn an_impossible_output_reservation_reports_rather_than_aborting() {
+        // The capacity overflow exercises the same `try_reserve` refusal the
+        // decoder's fallible append must propagate; a regression to
+        // `push_str` without reservation would abort instead.
+        let mut output = String::new();
+        let result = reserve_string(&mut output, usize::MAX);
+        assert!(
+            matches!(result, Err(PumpError::BufferAllocationFailed)),
+            "an unallocatable output append must report, not abort",
         );
     }
 }

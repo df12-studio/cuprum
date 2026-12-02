@@ -201,7 +201,8 @@ fn repeated_single_byte_reads_decode_in_near_linear_time(#[case] workload: Workl
 fn consume_with_reader_decodes_one_large_malformed_read() {
     let payload = Workload::AllInvalid.build(LARGE_INPUT);
     let expected = String::from_utf8_lossy(&payload).into_owned();
-    let mut reader = ScriptedReader::new([Step::Bytes(payload.clone())]);
+    let mut reader =
+        ScriptedReader::with_buffer_size([Step::Bytes(payload.clone())], payload.len());
 
     let output = consume_with_reader(
         |buffer| reader.read(buffer),
@@ -211,4 +212,9 @@ fn consume_with_reader_decodes_one_large_malformed_read() {
     .expect("one buffered read of invalid UTF-8 must decode");
 
     assert_eq!(output, expected);
+    assert_eq!(
+        reader.calls(),
+        2,
+        "the loop must issue one payload read and one EOF read"
+    );
 }
