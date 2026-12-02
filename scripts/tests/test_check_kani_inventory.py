@@ -18,9 +18,12 @@ from __future__ import annotations
 import json
 import re
 import typing as typ
+from collections import Counter
 from pathlib import Path
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from scripts import check_kani_inventory
 from scripts.check_kani_inventory import (
@@ -220,6 +223,31 @@ def test_compare_reports_no_problem_for_identical_multisets() -> None:
     assert not compare_identities(("p::a", "p::b"), ("p::b", "p::a")), (
         "order must not matter"
     )
+
+
+_IDENTITIES = ("p::a", "p::b", "q::c")
+
+
+@given(
+    st.lists(st.sampled_from(_IDENTITIES), max_size=4),
+    st.lists(st.sampled_from(_IDENTITIES), max_size=4),
+)
+def test_compare_identities_matches_multiset_semantics(
+    expected: list[str], actual: list[str]
+) -> None:
+    """Succeed exactly for equal multisets that repeat no identity."""
+    problems = compare_identities(expected, actual)
+    expected_counts = Counter(expected)
+    should_pass = expected_counts == Counter(actual) and all(
+        count == 1 for count in expected_counts.values()
+    )
+    assert (not problems) == should_pass, (
+        f"comparison disagreed with multiset semantics for {expected!r} "
+        f"and {actual!r}: {problems!r}"
+    )
+    assert problems == compare_identities(
+        list(reversed(expected)), list(reversed(actual))
+    ), "the problem list must not depend on input order"
 
 
 def _run(

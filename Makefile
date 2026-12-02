@@ -964,29 +964,29 @@ PROVER_TOOLS_CACHED_FIRST = PATH="$(KANI_CACHED_BIN):$(LOCAL_TOOL_PATH)" \
 	$(UV_ENV) $(PROVER_TOOLS_RUN)
 boundary-kani: export PATH := $(KANI_CACHED_BIN):$(PATH)
 boundary-kani: ## Check bounded native ownership and existing policy proofs
-	@mkdir -p $(KANI_EVIDENCE_DIR)
+	@mkdir -p "$(KANI_EVIDENCE_DIR)"
 	$(PROVER_TOOLS_CACHED_FIRST) kani check-version
 	$(PROVER_TOOLS_CACHED_FIRST) kani harnesses list \
-	  --repo-root $(CURDIR)/rust \
+	  --repo-root "$(CURDIR)/rust" \
 	  --package cuprum-native-io \
 	  --package cuprum-streams \
-	  --output $(KANI_HARNESS_INVENTORY)
-	$(UV_RUN_ENV) uv run python scripts/check_kani_inventory.py \
-	  --inventory $(KANI_HARNESS_INVENTORY) \
-	  --expected $(KANI_EXPECTED_HARNESSES)
+	  --output "$(KANI_HARNESS_INVENTORY)"
+	$(UV_RUN_ENV) uv run python "scripts/check_kani_inventory.py" \
+	  --inventory "$(KANI_HARNESS_INVENTORY)" \
+	  --expected "$(KANI_EXPECTED_HARNESSES)"
 	$(PROVER_TOOLS_CACHED_FIRST) kani harnesses run \
-	  --repo-root $(CURDIR)/rust \
-	  --cwd $(CURDIR)/rust \
+	  --repo-root "$(CURDIR)/rust" \
+	  --cwd "$(CURDIR)/rust" \
 	  --package cuprum-native-io \
 	  --package cuprum-streams \
-	  --inventory $(KANI_HARNESS_INVENTORY) \
-	  --installation $(KANI_INSTALLATION) \
+	  --inventory "$(KANI_HARNESS_INVENTORY)" \
+	  --installation "$(KANI_INSTALLATION)" \
 	  --timeout-seconds $(KANI_HARNESS_TIMEOUT) \
 	  --sample-interval-seconds $(KANI_SAMPLE_INTERVAL) \
 	  --heartbeat-seconds $(KANI_HEARTBEAT) \
 	  --watchdog-mib $(KANI_WATCHDOG_MIB) \
-	  --jsonl $(KANI_EVIDENCE_JSONL) \
-	  --report $(KANI_REPORT)
+	  --jsonl "$(KANI_EVIDENCE_JSONL)" \
+	  --report "$(KANI_REPORT)"
 
 boundary-miri: ## Interpret native resource and Miri-compatible stream paths
 	cd $(RUST_DIR) && $(CARGO) +$(MIRI_TOOLCHAIN) miri test --package cuprum-native-io --lib
