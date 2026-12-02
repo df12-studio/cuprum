@@ -576,10 +576,11 @@ watchdog after 72.7 s: its process group peaked at 14.61 GiB and host
 `MemAvailable` fell to 209.5 MiB, below the 1,024 MiB floor, with a zero
 `oom_kill` delta. The symbolic `pending_tail_stays_bounded_for_symbolic_input`
 passed in 521.8 s with a 10.75 GiB peak and 3.93 GiB minimum host availability.
-The fixed harness now uses the smallest sound bound, `#[kani::unwind(3)]`,
-which passed locally in 89.2 s with all unwinding assertions successful. The
-symbolic harness keeps its `#[kani::unwind(5)]` bound because it passed within
-the runner's budget.
+The fixed harness now uses the smallest sound bound, `#[kani::unwind(2)]`:
+`#[kani::unwind(1)]` fails the `run_utf8_validation` unwinding assertion at
+`validations.rs:241`, while bound 2 passes locally in 61.2 s with all 849
+checks and the cover satisfied. The symbolic harness keeps its
+`#[kani::unwind(5)]` bound because it passed within the runner's budget.
 
 The second supervised hosted run, `46808381613` on 2 December 2026, passed all
 19 identities with empty accounting. The fixed harness completed in 49.2 s with
@@ -592,13 +593,17 @@ host memory was available when it started, its own process-group RSS grew to
 The original exit 143 is consistent with that pressure but is not proved to be
 a kernel OOM.
 
-The assessed-head dispatch, `46823825118` on 2 December 2026, ran the final
-inventory checker and Makefile at commit `a283fca85`. Its `extended (kani)` job
-passed from 06:20:13Z to 06:31:52Z. The fixed harness completed in 45.35 s with
-a 4.54 GiB peak and 10.00 GiB minimum host availability; the symbolic harness
+The `a283fca85` dispatch, `46823825118` on 2 December 2026, ran the
+then-current inventory checker and Makefile. Its `extended (kani)` job passed
+from 06:20:13Z to 06:31:52Z. The fixed harness completed in 45.35 s with a 4.54
+GiB peak and 10.00 GiB minimum host availability; the symbolic harness
 completed in 521.60 s with an 11.01 GiB peak and 3.65 GiB minimum host
 availability. Every harness reported a zero `oom_kill` delta, and the report
-accounting was empty.
+accounting was empty. The later head changes `Makefile`,
+`docs/rust-boundary-verification.md`,
+`scripts/tests/kani_inventory_support.py`, the inventory tests, and the
+boundary recipe tests; the proof source changes only in the fixed harness's
+unwind bound. A dispatch at the final head is recorded below once it runs.
 
 The verification step itself ran 02:24:07Z–02:34:53Z (10m46s) for the first
 dispatch, 04:20:25Z–04:31:22Z (10m57s) for the second, and 06:20:37Z–06:30:52Z
@@ -620,7 +625,7 @@ harness finished. The shared cgroup `memory.peak` reached 15,207 MiB in the
 first dispatch, 14,808 MiB in the second, and 14,938 MiB in the assessed-head
 dispatch; it is shared with the rest of the job and is not a per-harness peak.
 
-| Harness                                                                                | Run 46793561881 (first)                                          | Run 46808381613 (second)                                 | Run 46823825118 (assessed head)                          |
+| Harness                                                                                | Run 46793561881 (first)                                          | Run 46808381613 (second)                                 | Run 46823825118 (a283fca85)                              |
 | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | -------------------------------------------------------- | -------------------------------------------------------- |
 | `cuprum-native-io::fd_ownership_kani_proofs::an_unsuppressed_owning_handle_closes`     | passed, 2.3s, peak n/a MiB, min n/a MiB, oom_kill 0              | passed, 2.0s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 2.6s, peak n/a MiB, min n/a MiB, oom_kill 0      |
 | `cuprum-native-io::fd_ownership_kani_proofs::consume_borrows_its_only_reader`          | passed, 0.4s, peak n/a MiB, min n/a MiB, oom_kill 0              | passed, 0.5s, peak n/a MiB, min n/a MiB, oom_kill 0      | passed, 0.4s, peak n/a MiB, min n/a MiB, oom_kill 0      |
