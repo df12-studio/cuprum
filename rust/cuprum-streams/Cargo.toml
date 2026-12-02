@@ -10,9 +10,9 @@ publish = false
 [dependencies]
 cuprum-native-io = { path = "../cuprum-native-io", version = "0.1.0" }
 # The encoding engine owns incremental UTF-8 replacement, incomplete-tail
-# retention, and EOF finalization. The default `alloc` feature supplies
-# `decode_to_string`; `simd-accel` and `serde` stay off so the dependency graph
-# and the audited build shape remain unchanged.
+# retention, and EOF finalization. The default `alloc` feature supplies the
+# `Decoder` output-buffer APIs; `simd-accel` and `serde` stay off so the
+# dependency graph and the audited build shape remain unchanged.
 encoding_rs = "0.8.44"
 thiserror = "2.0.18"
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }

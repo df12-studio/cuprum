@@ -607,38 +607,35 @@ CI-owned.
 
 `make benchmark-micro` ran against release builds of the baseline commit
 `ae3530b34` (Rust 1.87.0) and the candidate (Rust 1.88.0) on the same host.
-Medians from `dist/benchmarks/microbenchmarks.json`:
+Both extensions were installed with `maturin develop --release`, and the
+baseline ran first. Medians from `dist/benchmarks/microbenchmarks.json`:
 
 | Scenario                       | Baseline | Candidate | Candidate / baseline |
 | ------------------------------ | -------- | --------- | -------------------- |
-| `consume-invalid-utf8[64KiB]`  | 0.91 ms  | 3.17 ms   | 3.47x                |
-| `consume-invalid-utf8[256KiB]` | 2.69 ms  | 10.32 ms  | 3.83x                |
-| `consume-invalid-utf8[1MiB]`   | 11.05 ms | 39.07 ms  | 3.54x                |
-| `consume-throughput`           | 21.36 ms | 30.18 ms  | 1.41x                |
-| `pump-latency`                 | 15.89 ms | 19.48 ms  | 1.23x                |
-| `observe-dispatch[sync]`       | 0.16 ms  | 0.21 ms   | 1.30x                |
-| `observe-dispatch[async]`      | 4.88 ms  | 5.95 ms   | 1.22x                |
+| `consume-invalid-utf8[64KiB]`  | 0.77 ms  | 2.74 ms   | 3.56x                |
+| `consume-invalid-utf8[256KiB]` | 2.27 ms  | 11.06 ms  | 4.87x                |
+| `consume-invalid-utf8[1MiB]`   | 9.16 ms  | 41.61 ms  | 4.54x                |
+| `consume-throughput`           | 19.86 ms | 23.62 ms  | 1.19x                |
+| `pump-latency`                 | 15.98 ms | 23.31 ms  | 1.46x                |
+| `observe-dispatch[sync]`       | 0.15 ms  | 0.16 ms   | 1.06x                |
+| `observe-dispatch[async]`      | 4.54 ms  | 4.62 ms   | 1.02x                |
 
 The all-invalid path is slower because `encoding_rs` performs its replacement
 decoding through a per-malformed-sequence loop, whereas the removed decoder
 handled the same bytes in one custom scan. The cost remains linear: the 64 KiB,
-256 KiB, and 1 MiB rows scale by 3.26x and 3.79x for four times the input. The
-host was shared with unrelated builds, so a second candidate run and the
-`pump-latency` control (which does not touch the decoder) both moved; the
-all-invalid ratio stayed near 3.5x, while the valid-path rows varied by more
-than their difference. The ratchet's gating measurement is the 64 MiB pipeline
-throughput ratio on a controlled CI runner, recorded below; the microbenchmark
-rows document the trade-off rather than acting as a pass/fail threshold.
+256 KiB, and 1 MiB rows scale by 4.04x and 3.76x for four times the input. The
+host was shared with unrelated builds, and the `pump-latency` control, which
+does not touch the decoder, moved by 1.46x; the all-invalid ratio nevertheless
+stayed between 3.56x and 4.87x. The ratchet's gating measurement is the 64 MiB
+pipeline throughput ratio on a controlled CI runner; the microbenchmark rows
+document the trade-off rather than acting as a pass/fail threshold.
 
-A local single-sample ratchet comparison, using the base worktree as the
-baseline and the candidate as the comparison, measured 64 MiB pipeline
-Rust/Python ratios of 0.723 (no callbacks) and 1.010 (callbacks) on the
-baseline, and 1.199 and 1.215 on the candidate. With only one local baseline
-sample the history file is unavailable and the noise tolerance is zero, so the
-gate reported a 65.7% shift for the no-callback scenario and 20.3% for the
-callback scenario. The CI ratchet instead uses a seven-run history window and a
-three-sigma noise band; that job records the definitive comparison. The local
-numbers are recorded as evidence of the shared-host variance, not as a verdict.
+A local single-sample end-to-end ratchet comparison was not usable as a
+verdict. The candidate run followed the release build on a host shared with
+unrelated jobs, and the pure-Python control scenarios moved by 1.1x to 2.2x
+between the baseline and candidate runs even though their code is unchanged.
+The CI ratchet instead uses a seven-run history window and a three-sigma noise
+band; that job records the definitive comparison.
 
 ## Trusted assumptions and fault sensitivity
 
@@ -663,13 +660,16 @@ for the scheduled Kani job. Real-descriptor tests remain authoritative for
 descriptor state, close effects, EOF delivery, and actual panic unwind; models
 and proof seams must identify exactly which production kernel they exercise.
 
-Kani's decoder `Vec`/`String` harnesses also rely on its allocator and
-intrinsic models: the logs abstract allocation failure through `assume(false)`
-in `alloc::raw_vec::handle_error`/`reserve` and `intrinsics::ToISize`, while
-the successful bounded allocations are the exercised domain. The symbolic
-three-byte harnesses allocate only a three-byte `Vec` and `String`, so they
-stay inside that domain. They do not cover out-of-memory behaviour or process
-abort.
+The deleted decoder `Vec`/`String` harnesses also relied on Kani's allocator
+and intrinsic models: their logs abstracted allocation failure through
+`assume(false)` in `alloc::raw_vec::handle_error`/`reserve` and
+`intrinsics::ToISize`, while the successful bounded allocations were the
+exercised domain. Their symbolic three-byte harnesses allocated only a
+three-byte `Vec` and `String`, so they stayed inside that domain. Those harnesses bounded
+the former custom decoder, not `encoding_rs`; the current wrapper surfaces
+scratch-allocation failure through `try_reserve` and its tests, and Kani does
+not model the dependency's replacement state machine. Neither covers
+out-of-memory behaviour or process abort.
 
 Existing verification provenance must be retained:
 
