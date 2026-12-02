@@ -17,7 +17,9 @@ from __future__ import annotations
 import asyncio
 import os
 import sys
+import tempfile
 import typing as typ
+from pathlib import Path
 
 from cuprum import (
     ExecutionContext,
@@ -104,24 +106,49 @@ async def independent_eof() -> None:
     # Closing fd 1 explicitly, then pointing it at devnull, is what makes the
     # pipe's write end close while the child remains alive. Closing only the
     # Python stream is not enough: stdio streams are opened with closefd off.
+    # The child records each step in a file so a platform that never reports
+    # the pipe's end still shows how far the child got.
+    steps = Path(tempfile.mkdtemp(prefix="cuprum-eof-steps-")) / "steps.txt"
     code = (
-        "import os, sys\n"
+        "import os, pathlib, sys\n"
+        "steps = pathlib.Path(sys.argv[1])\n"
+        "def mark(text):\n"
+        "    with steps.open('a', encoding='utf-8') as fh:\n"
+        "        fh.write(text + '\\n')\n"
         "sys.stdout.buffer.write(b'out')\n"
         "sys.stdout.buffer.flush()\n"
+        "mark('flushed')\n"
         "os.close(1)\n"
+        "mark('closed-stdout')\n"
         "null = os.open(os.devnull, os.O_WRONLY)\n"
         "os.dup2(null, 1)\n"
+        "mark('redirected')\n"
         "sys.stdin.buffer.readline()\n"
+        "mark('read-stdin')\n"
         "sys.stderr.buffer.write(b'err')\n"
         "sys.stderr.buffer.flush()\n"
+        "mark('wrote-stderr')\n"
     )
-    async with await _PYTHON("-c", code).start_bytes(
+    async with await _PYTHON("-c", code, str(steps)).start_bytes(
         stdin=StdinStream(produce()),
     ) as handle:
         # Bound each observation below the supervisor's watchdog so a stall on
         # one platform reports which step it was, not just a killed process.
         _mark("reading-stdout")
-        out = await asyncio.wait_for(_read_all(handle.stdout), timeout=10.0)
+        try:
+            out = await asyncio.wait_for(_read_all(handle.stdout), timeout=10.0)
+        except TimeoutError:
+            child_steps = (
+                steps.read_text(encoding="utf-8") if steps.exists() else "<none>"
+            )
+            message = (
+                "stdout EOF did not arrive: "
+                f"closure={handle.stdout.closure!r}, "
+                f"at_eof={handle.stdout.at_eof}, "
+                f"buffered={handle.stdout.buffered_bytes}, "
+                f"result={handle.result!r}, child-steps={child_steps!r}"
+            )
+            raise RuntimeError(message) from None
         _mark("stdout-eof")
         _require(out == b"out", f"stdout was {out!r}")
         _require(handle.stdout.closure is StreamClosure.EOF, "stdout must reach EOF")
