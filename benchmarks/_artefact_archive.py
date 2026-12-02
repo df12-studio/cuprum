@@ -123,10 +123,10 @@ def _locate_eocd(archive_bytes: bytes) -> int:
     offset = archive_bytes.rfind(_EOCD_SIGNATURE, search_start)
     if offset < 0:
         msg = "archive has no end-of-central-directory record"
-        raise ValueError(msg)
+        raise zipfile.BadZipFile(msg)
     if offset + _EOCD_MIN_BYTES > len(archive_bytes):
         msg = "archive end-of-central-directory record is truncated"
-        raise ValueError(msg)
+        raise zipfile.BadZipFile(msg)
     comment_length = int.from_bytes(
         archive_bytes[offset + 20 : offset + 22],
         "little",
@@ -135,7 +135,7 @@ def _locate_eocd(archive_bytes: bytes) -> int:
         # ZipFile follows the final signature, so falling back to an earlier
         # record would count a directory the reader never uses.
         msg = "archive end-of-central-directory records are ambiguous"
-        raise ValueError(msg)
+        raise zipfile.BadZipFile(msg)
     return offset
 
 
@@ -169,7 +169,7 @@ def _directory_bounds(archive_bytes: bytes, eocd_offset: int) -> tuple[int, int]
     concat = eocd_offset - directory_size - directory_offset
     if concat < 0:
         msg = "archive central directory extends past its end record"
-        raise ValueError(msg)
+        raise zipfile.BadZipFile(msg)
     return directory_size, directory_offset + concat
 
 
@@ -177,10 +177,10 @@ def _require_directory_record(archive_bytes: bytes, cursor: int, end: int) -> No
     """Reject a truncated or malformed central-directory record."""
     if archive_bytes[cursor : cursor + 4] != _CENTRAL_DIRECTORY_SIGNATURE:
         msg = "archive central directory is malformed"
-        raise ValueError(msg)
+        raise zipfile.BadZipFile(msg)
     if cursor + _CENTRAL_DIRECTORY_RECORD_BYTES > end:
         msg = "archive central directory is truncated"
-        raise ValueError(msg)
+        raise zipfile.BadZipFile(msg)
 
 
 def _directory_record_length(archive_bytes: bytes, cursor: int) -> int:
@@ -209,7 +209,7 @@ def _require_directory_entry_count(archive_bytes: bytes, *, max_members: int) ->
         cursor += _directory_record_length(archive_bytes, cursor)
     if cursor != end:
         msg = "archive central directory is malformed"
-        raise ValueError(msg)
+        raise zipfile.BadZipFile(msg)
 
 
 def _file_members(

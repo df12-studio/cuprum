@@ -7,7 +7,7 @@ limit across members, a member-count limit, and cleanup of partial outputs.
 
 from __future__ import annotations
 
-import io
+import dataclasses as dc
 import typing as typ
 import zipfile
 import zlib
@@ -19,27 +19,16 @@ from benchmarks._artefact_archive import (
     ArchiveLimits,
     extract_artefact_archive,
 )
+from cuprum.unittests._artefact_archive_support import (
+    archive_limits as _limits,
+)
+from cuprum.unittests._artefact_archive_support import (
+    zip_bytes as _zip_bytes,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import pathlib as pth
-
-
-def _zip_bytes(
-    members: cabc.Mapping[str, bytes],
-    *,
-    compression: int = zipfile.ZIP_DEFLATED,
-) -> bytes:
-    """Build a compressed in-memory ZIP archive from member contents."""
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(
-        buffer,
-        mode="w",
-        compression=compression,
-    ) as archive:
-        for name, content in members.items():
-            archive.writestr(name, content)
-    return buffer.getvalue()
 
 
 def _patch_declared_size(
@@ -207,41 +196,36 @@ def test_extract_rejects_archive_with_too_many_members(
         )
 
 
+@dc.dataclass(frozen=True, slots=True)
+class _PreflightRejection:
+    """Describe an archive the preflight must reject before ZipFile."""
+
+    archive_bytes: bytes
+    limits: ArchiveLimits
+    match: str
+    error: type[Exception] = ValueError
+
+
 def _assert_rejected_before_zip(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: pth.Path,
-    archive_bytes: bytes,
     *,
-    limits: ArchiveLimits,
-    match: str,
+    case: _PreflightRejection,
 ) -> None:
     """Assert the preflight rejects the archive before ZipFile is built."""
 
     def fail_zip(*_args: object, **_kwargs: object) -> typ.NoReturn:
+        """Fail if ZipFile is constructed before the preflight rejects."""
         msg = "the preflight rejection must precede ZipFile construction"
         raise AssertionError(msg)
 
     monkeypatch.setattr("benchmarks._artefact_archive.zipfile.ZipFile", fail_zip)
-    with pytest.raises(ValueError, match=match):
+    with pytest.raises(case.error, match=case.match):
         extract_artefact_archive(
-            archive_bytes=archive_bytes,
+            archive_bytes=case.archive_bytes,
             output_dir=tmp_path / "output",
-            limits=limits,
+            limits=case.limits,
         )
-
-
-def _limits(
-    *,
-    max_member_bytes: int = 1024,
-    max_total_bytes: int = 4096,
-    max_members: int = 10,
-) -> ArchiveLimits:
-    """Build extraction limits for a test case."""
-    return ArchiveLimits(
-        max_member_bytes=max_member_bytes,
-        max_total_bytes=max_total_bytes,
-        max_members=max_members,
-    )
 
 
 def test_extract_rejects_excess_members_before_constructing_the_zip(
@@ -252,48 +236,55 @@ def test_extract_rejects_excess_members_before_constructing_the_zip(
     _assert_rejected_before_zip(
         monkeypatch,
         tmp_path,
-        _zip_bytes({f"part-{index}.json": b"{}" for index in range(3)}),
-        limits=_limits(max_total_bytes=1024, max_members=2),
-        match="exceeding the limit of 2",
+        case=_PreflightRejection(
+            archive_bytes=_zip_bytes({
+                f"part-{index}.json": b"{}" for index in range(3)
+            }),
+            limits=_limits(max_total_bytes=1024, max_members=2),
+            match="exceeding the limit of 2",
+        ),
     )
 
 
-def test_extract_rejects_zip64_archives_before_construction(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: pth.Path,
-) -> None:
-    """A ZIP64 end record is rejected before the reader parses it."""
-    archive_bytes = bytearray(_zip_bytes({"baseline.json": b"{}"}))
+def _set_zip64_sentinels(archive_bytes: bytearray) -> None:
+    """Set the conventional end-record directory fields to their sentinels."""
     eocd_offset = archive_bytes.rfind(b"PK\x05\x06")
     assert eocd_offset >= 0, "fixture should contain an end record"
     archive_bytes[eocd_offset + 16 : eocd_offset + 20] = b"\xff\xff\xff\xff"
 
-    _assert_rejected_before_zip(
-        monkeypatch,
-        tmp_path,
-        bytes(archive_bytes),
-        limits=_limits(),
-        match="ZIP64 archives are not supported",
-    )
 
-
-def test_extract_rejects_zip64_locator_with_zero_conventional_fields(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: pth.Path,
-) -> None:
-    """A ZIP64 locator is rejected even when the EOCD fields are zero."""
-    archive_bytes = bytearray(_zip_bytes({"baseline.json": b"{}"}))
+def _set_zip64_locator(archive_bytes: bytearray) -> None:
+    """Zero the conventional fields and place a ZIP64 locator before them."""
     eocd_offset = archive_bytes.rfind(b"PK\x05\x06")
     assert eocd_offset >= 20, "fixture should carry a trailing end record"
     archive_bytes[eocd_offset + 12 : eocd_offset + 20] = b"\x00" * 8
     archive_bytes[eocd_offset - 20 : eocd_offset - 16] = b"PK\x06\x07"
 
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        pytest.param(_set_zip64_sentinels, id="sentinel-fields"),
+        pytest.param(_set_zip64_locator, id="locator-with-zero-fields"),
+    ],
+)
+def test_extract_rejects_zip64_layouts_before_construction(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+    mutate: cabc.Callable[[bytearray], None],
+) -> None:
+    """A ZIP64 layout is rejected before the reader parses it."""
+    archive_bytes = bytearray(_zip_bytes({"baseline.json": b"{}"}))
+    mutate(archive_bytes)
+
     _assert_rejected_before_zip(
         monkeypatch,
         tmp_path,
-        bytes(archive_bytes),
-        limits=_limits(),
-        match="ZIP64 archives are not supported",
+        case=_PreflightRejection(
+            archive_bytes=bytes(archive_bytes),
+            limits=_limits(),
+            match="ZIP64 archives are not supported",
+        ),
     )
 
 
@@ -309,9 +300,29 @@ def test_extract_rejects_ambiguous_end_records_before_construction(
     _assert_rejected_before_zip(
         monkeypatch,
         tmp_path,
-        archive_bytes,
-        limits=_limits(),
-        match="ambiguous",
+        case=_PreflightRejection(
+            archive_bytes=archive_bytes,
+            limits=_limits(),
+            match="ambiguous",
+            error=zipfile.BadZipFile,
+        ),
+    )
+
+
+def test_extract_rejects_structurally_invalid_zip(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """A structurally invalid archive raises the documented BadZipFile."""
+    _assert_rejected_before_zip(
+        monkeypatch,
+        tmp_path,
+        case=_PreflightRejection(
+            archive_bytes=b"not a zip archive",
+            limits=_limits(),
+            match="end-of-central-directory",
+            error=zipfile.BadZipFile,
+        ),
     )
 
 
