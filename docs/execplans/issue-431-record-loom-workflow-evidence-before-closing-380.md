@@ -80,9 +80,9 @@ evidence stays in this record and the issue comments as `AGENTS.md` directs.
 ## Risks
 
 - **Delayed starts.** GitHub can delay scheduled and manual starts. The first
-  scheduled run was created at 21:05:51 UTC, four hours after the nominal
-  17:15 UTC cron. Its `schedule` event and the single cron in the workflow
-  identify it as the configured schedule; the delay is not a cron defect.
+  scheduled run was created at 21:05:51 UTC, four hours after the nominal 17:15
+  UTC cron. Its `schedule` event and the single cron in the workflow identify
+  it as the configured schedule; the delay is not a cron defect.
 - **Log retention.** Workflow logs expire after a retention period. The first
   scheduled run's log was retrieved on 2026-12-02. If it later expires, the
   summary quoted here remains the durable evidence.
@@ -146,18 +146,15 @@ evidence stays in this record and the issue comments as `AGENTS.md` directs.
   the delivery instruction requires a pull request, which requires at least one
   commit. `AGENTS.md` keeps transient validation results in the pull request or
   execution record. This file is that record; no durable design document,
-  developer guide, or user guide is changed.
-  Date/Author: 2026-12-02, leynos.
+  developer guide, or user guide is changed. Date/Author: 2026-12-02, leynos.
 - D2. Treat run `35655135345` as the first scheduled run.
-  Rationale: an authenticated query returns it as the earliest `schedule` run
-  on `main` after PR #405 merged at 2026-09-21T00:33:25Z. Its creation time is
-  21:05:51 UTC.
-  Date/Author: 2026-12-02, leynos.
+  Rationale: an authenticated query returns it as the earliest `schedule` run on
+  `main` after PR #405 merged at 2026-09-21T00:33:25Z. Its creation time is
+  21:05:51 UTC. Date/Author: 2026-12-02, leynos.
 - D3. Record the latest scheduled run even when its head SHA differs from the
-  manual run's head SHA.
-  Rationale: it shows that the scheduled lane continues to succeed, and the
-  record states the SHA difference so it does not imply same-commit coverage.
-  Date/Author: 2026-12-02, leynos.
+  manual run's head SHA. Rationale: it shows that the scheduled lane continues
+  to succeed, and the record states the SHA difference so it does not imply
+  same-commit coverage. Date/Author: 2026-12-02, leynos.
 - D4. Use an authenticated `gh` client with a clean environment.
   Rationale: the issue's plan records that anonymous access returns HTTP 403
   for logs. The clean environment removes the Lody Git credential routing and
@@ -234,10 +231,10 @@ The evidence model has one record per GitHub Actions run:
 - summary fields: commit, mode, discovered count, executed count, bounds,
   Cargo version, rustc version, elapsed seconds.
 
-The expected result for the manual run is a successful job whose summary
-commit equals the run head SHA, whose mode is `full`, whose counts are equal
-and non-zero, whose bounds are `3/2000/4`, whose tool versions are `1.87.0`,
-and whose elapsed value is a positive number of seconds. Malformed or missing
+The expected result for the manual run is a successful job whose summary commit
+equals the run head SHA, whose mode is `full`, whose counts are equal and
+non-zero, whose bounds are `3/2000/4`, whose tool versions are `1.87.0`, and
+whose elapsed value is a positive number of seconds. Malformed or missing
 fields reject the evidence; they are not inferred.
 
 ### Invariants and lemmas
@@ -270,15 +267,14 @@ rustc, or Loom.
 ### Methods per obligation
 
 - `INV-manual-commit`, `INV-manual-mode`, `INV-counts`, `INV-bounds`,
-  `INV-toolchain`, `INV-elapsed`.
-  Method: authenticated run metadata query plus verbatim extraction of the
-  summary from the job log. Evidence: `gh run view 46783339860` and
+  `INV-toolchain`, `INV-elapsed`. Method: authenticated run metadata query plus
+  verbatim extraction of the summary from the job log. Evidence:
+  `gh run view 46783339860` and
   `gh run view 46783339860 --log --job 143126904874`. Discharge: every field is
-  present and matches the stated value.
-  Non-vacuity: the scheduled runs report different commits, elapsed times, and
-  (for the first scheduled run) a different toolchain, so the fields are read
-  per run rather than copied from a template. A mismatched commit or a missing
-  field fails acceptance.
+  present and matches the stated value. Non-vacuity: the scheduled runs report
+  different commits, elapsed times, and (for the first scheduled run) a
+  different toolchain, so the fields are read per run rather than copied from a
+  template. A mismatched commit or a missing field fails acceptance.
 - `INV-scheduled-event`, `INV-scheduled-outcome`.
   Method: authenticated run metadata query for run `35655135345`, plus an
   earliest-run query after the merge time. Evidence: `gh run view 35655135345`
@@ -328,15 +324,14 @@ stating any SHA difference from the manual run.
 Post the scheduled-run evidence on #431. Post a short cross-reference comment
 on #380 linking both #431 evidence comments and stating that the post-merge
 acceptance evidence is recorded. Close #431. Commit this ExecPlan, push the
-branch, and open a draft pull request with `Closes #431`, the session reference,
-and the evidence links.
+branch, and open a draft pull request with `Closes #431`, the session
+reference, and the evidence links.
 
 ## Milestones and plateaus
 
 - `EP-M1` outcome: a successful manual full run with a verified summary.
-  Requirements: `REQ-manual-dispatch`, `REQ-manual-summary`.
-  Acceptance evidence: run `46783339860` and its job log.
-  Conformance check:
+  Requirements: `REQ-manual-dispatch`, `REQ-manual-summary`. Acceptance
+  evidence: run `46783339860` and its job log. Conformance check:
   - requirements satisfied: dispatch and summary verification;
   - design still followed: no repository code or configuration changed;
   - upstream assumptions still valid: the workflow accepts `workflow_dispatch`;
@@ -344,13 +339,10 @@ and the evidence links.
   - no unapproved trust boundary or persisted-format change;
   - trace links current.
   Recovery: rerun only after a confirmed workflow defect; a queued run is not a
-  defect.
-  Remaining gaps: scheduled evidence.
-  Compatibility decision: none.
+  defect. Remaining gaps: scheduled evidence. Compatibility decision: none.
 - `EP-M2` outcome: verified scheduled evidence.
-  Requirements: `REQ-scheduled-first`.
-  Acceptance evidence: runs `35655135345` and `46600902065`.
-  Conformance check:
+  Requirements: `REQ-scheduled-first`. Acceptance evidence: runs `35655135345`
+  and `46600902065`. Conformance check:
   - requirements satisfied: earliest-run query and both summaries;
   - design still followed: no repository change;
   - upstream assumptions still valid: the cron and dispatch triggers are
@@ -359,14 +351,12 @@ and the evidence links.
   - no unapproved trust boundary or persisted-format change;
   - trace links current.
   Recovery: if logs have expired, record metadata and outcome and state the
-  expiry.
-  Remaining gaps: issue comments and closure.
-  Compatibility decision: none.
+  expiry. Remaining gaps: issue comments and closure. Compatibility decision:
+  none.
 - `EP-M3` outcome: #431 closed with all evidence, #380 cross-linked, and a
-  draft pull request open.
-  Requirements: `REQ-issue-record`, `GAP-first-run-evidence`.
-  Acceptance evidence: the issue comment URLs and the pull request.
-  Conformance check:
+  draft pull request open. Requirements: `REQ-issue-record`,
+  `GAP-first-run-evidence`. Acceptance evidence: the issue comment URLs and the
+  pull request. Conformance check:
   - requirements satisfied: all four requirements;
   - design still followed: only this ExecPlan is committed;
   - upstream assumptions still valid: #380 remains closed;
@@ -374,8 +364,7 @@ and the evidence links.
   - no unapproved trust boundary or persisted-format change;
   - trace links current.
   Recovery: if a comment fails to post, retry from the saved body file; no run
-  needs repeating.
-  Remaining gaps: none after the pull request merges.
+  needs repeating. Remaining gaps: none after the pull request merges.
   Compatibility decision: none.
 
 ## Concrete steps
@@ -403,11 +392,11 @@ gh run view 46600902065 --json event,headBranch,headSha,conclusion,createdAt
 
 Run metadata:
 
-| Run | Event | Branch | Head SHA | Created (UTC) | Conclusion |
-| --- | --- | --- | --- | --- | --- |
-| [46783339860](https://github.com/leynos/cuprum/actions/runs/46783339860) | `workflow_dispatch` | `main` | `ae3530b346fa45bfb3202d8322729754b44963b1` | 2026-12-02T00:58:06Z | success |
-| [35655135345](https://github.com/leynos/cuprum/actions/runs/35655135345) | `schedule` | `main` | `4f5bb9136f83f962ef14a47e08de3e9adcf211ac` | 2026-09-21T21:05:51Z | success |
-| [46600902065](https://github.com/leynos/cuprum/actions/runs/46600902065) | `schedule` | `main` | `43a1c47cbbe66e40f6448f1679c6138353f18a64` | 2026-12-01T07:44:53Z | success |
+| Run                                                                      | Event               | Branch | Head SHA                                   | Created (UTC)        | Conclusion |
+| ------------------------------------------------------------------------ | ------------------- | ------ | ------------------------------------------ | -------------------- | ---------- |
+| [46783339860](https://github.com/leynos/cuprum/actions/runs/46783339860) | `workflow_dispatch` | `main` | `ae3530b346fa45bfb3202d8322729754b44963b1` | 2026-12-02T00:58:06Z | success    |
+| [35655135345](https://github.com/leynos/cuprum/actions/runs/35655135345) | `schedule`          | `main` | `4f5bb9136f83f962ef14a47e08de3e9adcf211ac` | 2026-09-21T21:05:51Z | success    |
+| [46600902065](https://github.com/leynos/cuprum/actions/runs/46600902065) | `schedule`          | `main` | `43a1c47cbbe66e40f6448f1679c6138353f18a64` | 2026-12-01T07:44:53Z | success    |
 
 First scheduled run summary (`35655135345`, job `106516695261`):
 
@@ -456,13 +445,13 @@ Manual run summary (`46783339860`, job `143126904874`):
 
 ## Outcomes & retrospective
 
-The follow-up acceptance evidence is complete. The manual full run succeeded
-on the current `main` head `ae3530b34` with the required `1.87.0` toolchain,
-six discovered and six executed models, the 3/2,000/4 bounds, and 15.662
-seconds elapsed. The first scheduled run after the PR #405 merge,
-`35655135345`, succeeded on `4f5bb913`; it is the earliest of 71 retained
-scheduled runs. The supporting scheduled run `46600902065` succeeded on
-`43a1c47c` with the current toolchain.
+The follow-up acceptance evidence is complete. The manual full run succeeded on
+the current `main` head `ae3530b34` with the required `1.87.0` toolchain, six
+discovered and six executed models, the 3/2,000/4 bounds, and 15.662 seconds
+elapsed. The first scheduled run after the PR #405 merge, `35655135345`,
+succeeded on `4f5bb913`; it is the earliest of 71 retained scheduled runs. The
+supporting scheduled run `46600902065` succeeded on `43a1c47c` with the current
+toolchain.
 
 The recorded evidence is on #431, and #380 carries a cross-link. No defect was
 found, so no repair or separate defect issue was needed. The lesson is that the
@@ -476,5 +465,5 @@ rather than the current workflow's expectations.
   runs, the evidence model, and the delivery steps. The manual summary is
   pending.
 - Completion: records the successful manual run `46783339860` and its
-  verbatim summary, marks the evidence comments and issue closure complete,
-  and updates the status to `COMPLETE` for delivery through the pull request.
+  verbatim summary, marks the evidence comments and issue closure complete, and
+  updates the status to `COMPLETE` for delivery through the pull request.
