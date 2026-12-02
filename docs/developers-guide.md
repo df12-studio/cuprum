@@ -4533,12 +4533,12 @@ Benchmarks (`benchmarks/`):
   `ZipInfo` per entry and rejects an archive over the member-count ceiling
   before `ZipFile` parses it. The function then enforces the configured
   per-member and whole-archive expanded-byte ceilings from the archive's
-  declarations before decompressing anything, and streams each member in
-  64 KiB chunks while charging observed bytes against the same budgets.
-  Members are staged in a temporary directory inside the output directory and
-  published only after every member has been extracted and validated, so a
-  rejected archive leaves existing outputs untouched. `ArchiveLimits` carries
-  the per-member, whole-archive, and member-count ceilings.
+  declarations before decompressing anything, and streams each member in 64 KiB
+  chunks while charging observed bytes against the same budgets. Members are
+  staged in a temporary directory inside the output directory and published
+  only after every member has been extracted and validated, so a rejected
+  archive leaves existing outputs untouched. `ArchiveLimits` carries the
+  per-member, whole-archive, and member-count ceilings.
 - `benchmarks/_github_http.py` — authenticated GitHub request construction,
   bounded response reads, retries, and cross-origin redirect policy for
   benchmark baseline discovery and downloads. `_load_bounded_response_bytes`
