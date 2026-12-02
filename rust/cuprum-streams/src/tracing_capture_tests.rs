@@ -11,6 +11,27 @@ use tracing::{Level, callsite::Callsite};
 
 use super::{Captured, capture};
 
+#[test]
+fn a_decoder_stall_reports_a_bounded_error_event() {
+    let captured = capture(Level::ERROR, || {
+        crate::utf8::report_stall(7, 11, true);
+    });
+
+    assert!(
+        captured.event_matches(
+            Level::ERROR,
+            "UTF-8 decoder made no progress",
+            &[
+                ("error_category", "decoder_stalled"),
+                ("input_bytes", "7"),
+                ("output_bytes", "11"),
+                ("last", "true"),
+            ],
+        ),
+        "the stall must emit its stable category and bounded sizes"
+    );
+}
+
 /// Emit one known event and return what the harness captured.
 fn captured_probe() -> Captured {
     capture(Level::DEBUG, || {

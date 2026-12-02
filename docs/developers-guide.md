@@ -6532,7 +6532,7 @@ linear-time contract. Its timing excludes the input copy the old decoder
 required: the input slice is passed directly and the output `String` is created
 outside the timed region. The pinned `make boundary-miri` target runs separate
 Miri invocations for `cuprum-native-io` and `cuprum-streams`. The observed
-results were 13 native tests passed with zero ignored and 93 stream tests
+results were 13 native tests passed with zero ignored and 94 stream tests
 passed with zero ignored on the current tree. Miri interprets the stream
 crate's pure fallback read/write progress and short-I/O policy, deterministic
 retry/error classification, the `encoding_rs` decoder-wrapper chunk handling,

@@ -88,6 +88,12 @@ The rest is additive:
 
 ### Building the native extension now requires Rust 1.87
 
+> **Later change:** the workspace floor moved to Rust 1.88.0 when
+> `encoding_rs` was adopted for incremental UTF-8 decoding. The 1.87
+> requirement below records the beta2 migration; current build prerequisites
+> are in the
+> [users' guide](users-guide.md#build-prerequisites-for-native-extensions).
+
 The optional Rust extension now creates its anonymous pipes with
 `std::io::pipe`, which stabilized in Rust 1.87. The crates therefore declare
 `rust-version = "1.87.0"`, and a source build of the extension needs that

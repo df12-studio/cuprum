@@ -392,7 +392,7 @@ dispatch to SIMD UTF-8 validation. The stream invocation therefore compiles for
 with a different validation routine; no undefined-behaviour check is disabled,
 and no `-Zmiri-*` flag is passed.
 
-The observed result was 13 native tests passed with 0 ignored and 93 stream
+The observed result was 13 native tests passed with 0 ignored and 94 stream
 tests passed with 0 ignored. No Miri UB check is disabled, and the command uses
 no `-Zmiri-*` flags. The stream tests use 16 generated cases under Miri and
 disable proptest failure persistence only because Miri isolation has no usable
@@ -522,7 +522,7 @@ prebuilt Z3 `4.16.0`; the production progress proof passed 2 functions with 0
 errors in `/tmp/issue379-round24-verus.log`. Miri is pinned to
 `nightly-2026-08-07` with `rustc 1.99.0-nightly (84b36a78a 2026-08-06)` and
 `miri 0.1.0 (84b36a78a2 2026-08-06)`; the latest `make boundary-miri` run
-passed 13 `cuprum-native-io` tests and 93 `cuprum-streams` tests, all with 0
+passed 13 `cuprum-native-io` tests and 94 `cuprum-streams` tests, all with 0
 ignored. Its two commands are kept separate in the workflow log. PyO3/CPython,
 unshimmed `libc::splice`, unsupported syscall representations, and other
 excluded targets remain outside that Miri run. No UB check is disabled, and the
@@ -578,22 +578,24 @@ results elsewhere in this document describe earlier revisions.
 | Check                        | Command                              | Result                                                                                                                     |
 | ---------------------------- | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
 | Published MSRV               | `make msrv-check`                    | Passed on `rustc 1.88.0 (6b00bc388 2025-06-23)` and `cargo 1.88.0 (873a06493 2025-05-10)`.                                 |
-| Stream unit and differential | `cargo test -p cuprum-streams --lib` | 216 passed, 0 failed, 0 ignored.                                                                                           |
+| Stream unit and differential | `cargo test -p cuprum-streams --lib` | 217 passed, 0 failed, 0 ignored.                                                                                           |
 | Extension suite              | `make test-extension`                | 367 passed, 11 skipped.                                                                                                    |
 | Boundary parity              | `make test-boundary-parity`          | 40 passed, 0 failed; the run reported exactly 40 selected ignored cases.                                                   |
 | Kani                         | `make boundary-kani`                 | Kani 0.67.0 / CBMC 6.8.0: 7 native and 6 pump harnesses verified, 0 failures; `encoding_rs` compiled.                      |
-| Miri                         | `make boundary-miri`                 | 13 native and 93 stream tests passed, 0 failed or ignored; scalar UTF-8 validation path; no UB checks disabled.            |
+| Miri                         | `make boundary-miri`                 | 13 native and 94 stream tests passed, 0 failed or ignored; scalar UTF-8 validation path; no UB checks disabled.            |
 | Verus                        | `make boundary-verus`                | Verus 0.2026.09.06.8dea4a2 / Z3 4.16.0: 2 functions verified, 0 errors.                                                    |
 | Windows cfg lint             | `make lint-windows`                  | Windows target cross-linted with `-D warnings`; passed.                                                                    |
-| Modern stable                | `make modern-stable`                 | Rust/Cargo 1.99.1: check, Clippy, 306 tests (40 skipped), docs, doctests, 367 extension tests, and 40 parity cases passed. |
+| Modern stable                | `make modern-stable`                 | Rust/Cargo 1.99.1: check, Clippy, 307 tests (40 skipped), docs, doctests, 367 extension tests, and 40 parity cases passed. |
 
 The stream tests pin CPython `errors="replace"` output for valid scalars, lone
 continuations, `C2 7F`, overlong encodings, surrogates, above-maximum scalars,
 truncated leads, and leading, mid-stream and split BOMs. They also exercise
 every one-split and two-split partition, single-byte chunks, and capped
-`OutputFull` retries through both the decoder and the shared consume loop. The
-local host covers Linux runtime and the Windows configuration cross-lint; the
-Windows and macOS runtime gates remain CI-owned.
+`OutputFull` retries through both the decoder and the shared consume loop. A
+stalled retry emits a bounded `decoder_stalled` error event carrying
+`input_bytes`, `output_bytes`, and `last`; the tracing capture tests exercise
+it. The local host covers Linux runtime and the Windows configuration
+cross-lint; the Windows and macOS runtime gates remain CI-owned.
 
 ### Microbenchmark evidence
 

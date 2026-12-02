@@ -124,11 +124,15 @@ impl Utf8ReplacementDecoder {
             let wrote = output.len().saturating_sub(before);
             remaining = unconsumed;
 
-            match classify_decode(&result, read, wrote)? {
-                DecodeStep::Finished => return Ok(()),
-                DecodeStep::Retried => {
+            match classify_decode(&result, read, wrote) {
+                Ok(DecodeStep::Finished) => return Ok(()),
+                Ok(DecodeStep::Retried) => {
                     #[cfg(test)]
                     self.record_retry();
+                }
+                Err(error) => {
+                    report_stall(remaining.len(), output.len(), last);
+                    return Err(error);
                 }
             }
         }
@@ -164,6 +168,17 @@ const fn classify_decode(
         CoderResult::OutputFull if read == 0 && wrote == 0 => Err(PumpError::DecoderStalled),
         CoderResult::OutputFull => Ok(DecodeStep::Retried),
     }
+}
+
+/// Report a decoder stall with bounded sizes and no payload bytes.
+pub(crate) fn report_stall(input_bytes: usize, output_bytes: usize, last: bool) {
+    tracing::error!(
+        error_category = "decoder_stalled",
+        input_bytes,
+        output_bytes,
+        last,
+        "UTF-8 decoder made no progress"
+    );
 }
 
 /// Decode `chunks` through one incremental decoder.

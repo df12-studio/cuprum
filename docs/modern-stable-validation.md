@@ -273,7 +273,7 @@ re-ran on the same tree with the existing 1.99.1 pin:
 | Toolchain guard                  | `rustc 1.99.1 (58cf8f9c3 2026-10-13)`, `cargo 1.99.1 (5f94df478 2026-08-27)` |
 | `make modern-stable-cargo-check` | Passed with `CARGO_BUILD_WARNINGS=deny`                                      |
 | `make modern-stable-clippy`      | Passed with Cargo warning denial                                             |
-| `make modern-stable-test`        | 306 passed, 40 skipped (the ignored parity cases)                            |
+| `make modern-stable-test`        | 307 passed, 40 skipped (the ignored parity cases)                            |
 | `make modern-stable-doc`         | Passed                                                                       |
 | `make modern-stable-doctest`     | Passed                                                                       |
 | `make modern-stable-extension`   | 367 passed, 11 skipped; 40 boundary parity cases passed                      |
