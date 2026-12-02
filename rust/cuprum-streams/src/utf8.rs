@@ -4,7 +4,7 @@
 //! sequence is retained between calls, malformed input is replaced with
 //! U+FFFD according to the Encoding Standard, and an explicit final call
 //! flushes any incomplete tail. This module supplies only Cuprum's stream
-//! policies: which constructor to use, how much output capacity to reserve,
+//! policies: which constructor to use, how large an output slice to expose,
 //! how allocation failure and non-progress surface, and when the stream ends.
 //!
 //! The decoder is created with `new_decoder_without_bom_handling`, so a
@@ -13,41 +13,59 @@
 //! BOM sniffing can morph the decoder into UTF-16, and
 //! `new_decoder_with_bom_removal` would silently drop the BOM.
 //!
-//! Each call decodes straight from the caller's slice into the output
-//! `String`, without copying the input into a temporary buffer. The worst-case
-//! output size for the remaining input is reserved fallibly before every call,
-//! so a refusal returns [`PumpError::BufferAllocationFailed`] instead of
-//! aborting the embedding interpreter. A test-only reservation cap can force
-//! `OutputFull` returns; the loop retries with the unconsumed input and fails
-//! with [`PumpError::DecoderStalled`] if a retry makes no progress.
+//! Each call decodes from the caller's slice into a bounded, reusable output
+//! scratch slice, then appends only the produced UTF-8 to the output `String`
+//! after a fallible reservation. `decode_to_string` would instead expose all
+//! spare `String` capacity, and `encoding_rs` walks every page of that spare
+//! capacity on each call; geometric growth plus short reads would make that
+//! walk quadratic. Sizing the scratch from `max_utf8_buffer_length` bounds the
+//! page work while keeping the output append fallible. A test-only
+//! reservation cap can force `OutputFull` returns; the loop retries with the
+//! unconsumed input and fails with [`PumpError::DecoderStalled`] if a retry
+//! makes no progress.
 
 use encoding_rs::{CoderResult, UTF_8};
 
 use crate::{PumpError, buffer};
 
-/// Minimum spare output capacity required by `encoding_rs` for UTF-8 output.
+/// Minimum output space required by `encoding_rs` for UTF-8 output.
 ///
 /// Reserving less can leave the decoder unable to emit one scalar, which is
 /// the documented infinite-loop condition rather than an `OutputFull` result.
 const MIN_OUTPUT_SPACE: usize = 4;
 
-/// Ceiling on output capacity reserved for one decoder call.
+/// Size of the reusable output scratch slice.
 ///
-/// Production passes [`ReservationCap::UNLIMITED`] and always reserves the
-/// full worst case. Tests pass a small cap to force `OutputFull` returns and
+/// This is large enough to make normal reads one or two decoder calls and
+/// small enough that the per-call page initialisation stays bounded even when
+/// the caller reads a gibibyte at once. Miri uses a smaller slice so the many
+/// short decodes in the split matrices do not spend the run allocating and
+/// interpreting large scratch buffers; it bounds runtime without weakening
+/// interpretation.
+#[cfg(not(miri))]
+const OUTPUT_SCRATCH_BYTES: usize = 64 * 1024;
+
+/// Size of the reusable output scratch slice under Miri.
+#[cfg(miri)]
+const OUTPUT_SCRATCH_BYTES: usize = 1024;
+
+/// Ceiling on the output scratch slice for one decoder call.
+///
+/// Production passes [`ReservationCap::UNLIMITED`] and exposes the full
+/// bounded scratch. Tests pass a small cap to force `OutputFull` returns and
 /// observe the retry path.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ReservationCap(Option<usize>);
 
 impl ReservationCap {
-    /// Reserve the decoder's full worst-case output.
+    /// Expose the decoder's full bounded scratch.
     pub(crate) const UNLIMITED: Self = Self(None);
 
-    /// Reserve at most `bytes` beyond the current output length.
+    /// Expose at most `bytes` of output space.
     #[cfg(test)]
     pub(crate) const fn limited(bytes: usize) -> Self { Self(Some(bytes)) }
 
-    /// Return the capacity to reserve, never dropping below the API floor.
+    /// Return the slice length to expose, never dropping below the API floor.
     fn reserve_amount(self, worst_case: usize) -> usize {
         let requested = worst_case.max(MIN_OUTPUT_SPACE);
         self.0
@@ -59,19 +77,34 @@ impl ReservationCap {
 pub(crate) struct Utf8ReplacementDecoder {
     decoder: encoding_rs::Decoder,
     reservation: ReservationCap,
+    scratch: Vec<u8>,
     #[cfg(test)]
     retries: usize,
 }
 
 impl Utf8ReplacementDecoder {
     /// Create a decoder that preserves a leading BOM and never changes encoding.
-    pub(crate) fn new(reservation: ReservationCap) -> Self {
-        Self {
+    ///
+    /// # Errors
+    /// Returns [`PumpError::BufferAllocationFailed`] when the reusable output
+    /// scratch slice cannot be allocated.
+    pub(crate) fn new(reservation: ReservationCap) -> Result<Self, PumpError> {
+        let mut scratch = Vec::new();
+        buffer::reserve_bytes(&mut scratch, OUTPUT_SCRATCH_BYTES)?;
+        scratch.resize(OUTPUT_SCRATCH_BYTES, 0_u8);
+        Ok(Self {
             decoder: UTF_8.new_decoder_without_bom_handling(),
             reservation,
+            scratch,
             #[cfg(test)]
             retries: 0,
-        }
+        })
+    }
+
+    /// Create a test decoder with an output-slice cap.
+    #[cfg(test)]
+    pub(crate) fn with_reservation_cap(cap: usize) -> Result<Self, PumpError> {
+        Self::new(ReservationCap::limited(cap))
     }
 
     /// Return how many `OutputFull` retries this decoder has performed.
@@ -110,21 +143,35 @@ impl Utf8ReplacementDecoder {
                 .decoder
                 .max_utf8_buffer_length(remaining.len())
                 .ok_or(PumpError::LengthOverflow)?;
-            output
-                .len()
-                .checked_add(worst_case)
-                .ok_or(PumpError::LengthOverflow)?;
-            buffer::reserve_string(output, self.reservation.reserve_amount(worst_case))?;
-
-            let before = output.len();
-            let (result, read, _replaced) = self.decoder.decode_to_string(remaining, output, last);
+            let scratch_len = self
+                .reservation
+                .reserve_amount(worst_case)
+                .min(self.scratch.len());
+            let scratch = self
+                .scratch
+                .get_mut(..scratch_len)
+                .ok_or(PumpError::BufferRangeExceeded)?;
+            let (result, read, written, _replaced) =
+                self.decoder.decode_to_utf8(remaining, scratch, last);
             let unconsumed = remaining
                 .get(read..)
                 .ok_or(PumpError::BufferRangeExceeded)?;
-            let wrote = output.len().saturating_sub(before);
+            let produced = scratch
+                .get(..written)
+                .ok_or(PumpError::BufferRangeExceeded)?;
+            // encoding_rs guarantees its output is valid UTF-8. Treating a
+            // violation as a decoder stall keeps the failure typed instead of
+            // panicking in the safe crate.
+            let text = std::str::from_utf8(produced).map_err(|_| PumpError::DecoderStalled)?;
+            output
+                .len()
+                .checked_add(text.len())
+                .ok_or(PumpError::LengthOverflow)?;
+            buffer::reserve_string(output, text.len())?;
+            output.push_str(text);
             remaining = unconsumed;
 
-            match classify_decode(&result, read, wrote) {
+            match classify_decode(&result, read, written) {
                 Ok(DecodeStep::Finished) => return Ok(()),
                 Ok(DecodeStep::Retried) => {
                     #[cfg(test)]
@@ -155,9 +202,9 @@ enum DecodeStep {
 /// Classify one decoder result, rejecting a retry that made no progress.
 ///
 /// The `encoding_rs` documentation calls `OutputFull` with no input read and
-/// no output written the infinite-loop condition. The worst-case reservation
-/// prevents it in production, but a test cap or a future policy change must
-/// surface as an error rather than spin.
+/// no output written the infinite-loop condition. The bounded scratch is
+/// sized from the worst case, so production does not reach it, but a test cap
+/// or a future policy change must surface as an error rather than spin.
 const fn classify_decode(
     result: &CoderResult,
     read: usize,
@@ -188,7 +235,7 @@ pub(crate) fn report_stall(input_bytes: usize, output_bytes: usize, last: bool) 
 /// finalization is impossible because finalization consumes the decoder.
 #[cfg(test)]
 pub(crate) fn decode_chunks(chunks: &[&[u8]], final_chunk: bool) -> Result<String, PumpError> {
-    let mut decoder = Utf8ReplacementDecoder::new(ReservationCap::UNLIMITED);
+    let mut decoder = Utf8ReplacementDecoder::new(ReservationCap::UNLIMITED)?;
     let mut output = String::new();
     for chunk in chunks {
         decoder.decode(chunk, &mut output)?;

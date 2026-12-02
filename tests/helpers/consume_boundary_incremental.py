@@ -57,7 +57,16 @@ class IncrementalOracleError(RuntimeError):
 
     def _message(self) -> str:
         """Render the first code-point difference, including a length boundary."""
-        index = min(len(self.whole), len(self.chunked))
+        index = next(
+            (
+                position
+                for position, (whole_char, chunked_char) in enumerate(
+                    zip(self.whole, self.chunked, strict=False)
+                )
+                if whole_char != chunked_char
+            ),
+            min(len(self.whole), len(self.chunked)),
+        )
         whole_char = self.whole[index] if index < len(self.whole) else "<EOF>"
         chunked_char = self.chunked[index] if index < len(self.chunked) else "<EOF>"
         return (

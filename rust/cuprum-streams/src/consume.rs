@@ -97,11 +97,15 @@ struct DecodeState {
 
 impl DecodeState {
     /// Start an empty stream with the requested reservation policy.
-    fn new(reservation: ReservationCap) -> Self {
-        Self {
-            decoder: Utf8ReplacementDecoder::new(reservation),
+    ///
+    /// # Errors
+    /// Returns [`PumpError::BufferAllocationFailed`] when the decoder's output
+    /// scratch cannot be allocated.
+    fn new(reservation: ReservationCap) -> Result<Self, PumpError> {
+        Ok(Self {
+            decoder: Utf8ReplacementDecoder::new(reservation)?,
             output: String::new(),
-        }
+        })
     }
 
     /// Append the decoded text for one scratch-buffer read.
@@ -187,7 +191,7 @@ fn consume_with_reader_impl(
     reset_retry_counters();
 
     let mut buffer = allocate_buffer(buffer_size.value())?;
-    let mut state = DecodeState::new(reservation);
+    let mut state = DecodeState::new(reservation)?;
     let mut total_read = 0_u64;
 
     while let Some(read_len) = read_nonempty(&mut read, &mut buffer)? {

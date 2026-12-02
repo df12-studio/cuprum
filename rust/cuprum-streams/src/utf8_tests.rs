@@ -12,7 +12,7 @@ use encoding_rs::CoderResult;
 use proptest::prelude::*;
 use rstest::rstest;
 
-use super::{DecodeStep, ReservationCap, Utf8ReplacementDecoder, classify_decode, decode_chunks};
+use super::{DecodeStep, Utf8ReplacementDecoder, classify_decode, decode_chunks};
 
 fn split_input_at_points<'input>(input: &'input [u8], split_points: &[usize]) -> Vec<&'input [u8]> {
     let mut sorted_points = split_points
@@ -341,7 +341,8 @@ proptest! {
 #[case::multibyte(b"\xF0\x9F\x8C\xB1\xF0\x9F\x98\x80\xF0\x9F\x8C\xB1\xF0\x9F\x98\x80")]
 fn capped_reservations_retry_and_match_the_oracle(#[case] input: &[u8]) {
     for cap in [4_usize, 5, 7] {
-        let mut decoder = Utf8ReplacementDecoder::new(ReservationCap::limited(cap));
+        let mut decoder =
+            Utf8ReplacementDecoder::with_reservation_cap(cap).expect("test scratch must allocate");
         let mut output = String::new();
         decoder
             .decode(input, &mut output)

@@ -25,14 +25,25 @@ const PLATFORM: &str = "windows";
 /// a core dump.
 pub(crate) fn allocate_buffer(len: usize) -> Result<Vec<u8>, PumpError> {
     let mut buffer = Vec::new();
-    if buffer.try_reserve_exact(len).is_err() {
-        report_allocation_failure(len);
-        return Err(PumpError::BufferAllocationFailed);
-    }
+    reserve_bytes(&mut buffer, len)?;
     // The reservation above already guarantees the capacity, so growing to
     // `len` here cannot reallocate and cannot reach the aborting path.
     buffer.resize(len, 0_u8);
     Ok(buffer)
+}
+
+/// Reserve `additional` bytes of capacity on a byte buffer.
+///
+/// # Errors
+/// Returns [`PumpError::BufferAllocationFailed`] when the reservation is
+/// refused or overflows the addressable capacity, with the same bounded event
+/// as [`allocate_buffer`].
+pub(crate) fn reserve_bytes(buffer: &mut Vec<u8>, additional: usize) -> Result<(), PumpError> {
+    if buffer.try_reserve_exact(additional).is_err() {
+        report_allocation_failure(additional);
+        return Err(PumpError::BufferAllocationFailed);
+    }
+    Ok(())
 }
 
 /// Reserve `additional` bytes of output capacity on `output`.

@@ -81,7 +81,10 @@ impl Workload {
 /// flatter or penalize the measurement.
 fn decode_once(input: &[u8]) -> Duration {
     let mut output = String::new();
-    let mut decoder = Utf8ReplacementDecoder::new(ReservationCap::UNLIMITED);
+    let mut decoder = match Utf8ReplacementDecoder::new(ReservationCap::UNLIMITED) {
+        Ok(decoder) => decoder,
+        Err(error) => panic!("scaling scratch must allocate: {error}"),
+    };
     let start = Instant::now();
     if let Err(error) = decoder.decode(input, &mut output) {
         panic!("scaling input must decode: {error}");
@@ -124,6 +127,57 @@ fn malformed_input_decodes_in_near_linear_time(#[case] workload: Workload) {
         "{workload:?}: decoding {LARGE_INPUT} bytes took {large_elapsed:?} against a \
          {SMALL_INPUT}-byte baseline of {small_elapsed:?} (bound {MAX_RATIO}x); the decoder may \
          have regressed to quadratic work"
+    );
+}
+
+/// Decode `payload` through the consume loop in single-byte reads.
+fn consume_once_in_single_bytes(payload: &[u8]) -> Duration {
+    let mut reader = ScriptedReader::with_buffer_size([Step::Bytes(payload.to_vec())], 1);
+    let start = Instant::now();
+    let output =
+        match consume_with_reader(|buffer| reader.read(buffer), BufferSize(1), "scaling-test") {
+            Ok(output) => output,
+            Err(error) => panic!("single-byte reads must decode: {error}"),
+        };
+    let elapsed = start.elapsed();
+
+    assert_eq!(
+        output,
+        String::from_utf8_lossy(payload).into_owned(),
+        "single-byte decoding must match the lossy oracle"
+    );
+    elapsed
+}
+
+/// Minimum of [`REPEATS`] single-byte consume timings for `input`.
+fn minimum_single_byte_elapsed(input: &[u8]) -> Duration {
+    (1..REPEATS).fold(consume_once_in_single_bytes(input), |minimum, _| {
+        minimum.min(consume_once_in_single_bytes(input))
+    })
+}
+
+/// Repeated one-byte reads must not make the decoder's page work quadratic.
+///
+/// `decode_to_string` would expose all spare `String` capacity to
+/// `encoding_rs`'s per-page initialisation, so geometric output growth under
+/// short reads would walk an ever-larger range on every call. The wrapper's
+/// bounded output scratch keeps each call's page work constant.
+#[rstest]
+#[case::all_invalid(Workload::AllInvalid)]
+#[case::alternating_ascii(Workload::AlternatingAscii)]
+fn repeated_single_byte_reads_decode_in_near_linear_time(#[case] workload: Workload) {
+    let small = workload.build(SMALL_INPUT);
+    let large = workload.build(LARGE_INPUT);
+
+    let small_elapsed = minimum_single_byte_elapsed(&small).max(FLOOR);
+    let large_elapsed = minimum_single_byte_elapsed(&large);
+    let bound = small_elapsed.saturating_mul(MAX_RATIO);
+
+    assert!(
+        large_elapsed <= bound,
+        "{workload:?}: {LARGE_INPUT} single-byte reads took {large_elapsed:?} against a \
+         {SMALL_INPUT}-byte baseline of {small_elapsed:?} (bound {MAX_RATIO}x); the output \
+         scratch may have regressed to quadratic page work"
     );
 }
 

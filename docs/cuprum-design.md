@@ -4317,25 +4317,26 @@ sequenceDiagram
 *Figure 22: Python-to-Rust call flow for `rust_consume_stream`.*
 
 For screen readers: The following flowchart outlines the wrapper around
-`encoding_rs`, including worst-case reservation, output-full retries, and the
-stall guard that prevents a non-progressing retry.
+`encoding_rs`, including bounded output-scratch sizing, fallible appends,
+output-full retries, and the stall guard that prevents a non-progressing retry.
 
 ```mermaid
 flowchart TD
     A[Start decode] --> B[remaining = input]
     B --> C[Query max_utf8_buffer_length for remaining]
     C -->|None| D[LengthOverflow]
-    C -->|Some| E[Reserve worst-case output fallibly]
-    E -->|Refused| F[BufferAllocationFailed]
-    E -->|Reserved| G[decode_to_string remaining into output]
-    G --> H[Advance remaining by bytes read]
-    H --> I{Result}
-    I -->|InputEmpty| J[Stop]
-    I -->|OutputFull with no read or write| K[DecoderStalled]
-    I -->|OutputFull with progress| C
+    C -->|Some| E[Size bounded output scratch from worst case]
+    E --> G[decode_to_utf8 remaining into scratch]
+    G --> H[Append produced UTF-8 after fallible reservation]
+    H -->|Refused| F[BufferAllocationFailed]
+    H --> I[Advance remaining by bytes read]
+    I --> J{Result}
+    J -->|InputEmpty| K[Stop]
+    J -->|OutputFull with no read or write| L[DecoderStalled]
+    J -->|OutputFull with progress| C
 ```
 
-*Figure 23: Decode, reserve, and retry flow around the `encoding_rs` decoder.*
+*Figure 23: Decode, append, and retry flow around the `encoding_rs` decoder.*
 
 The extension accepts raw file descriptors rather than asyncio stream objects.
 This enables operation outside the Python runtime whilst the dispatcher handles

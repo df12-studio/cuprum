@@ -292,7 +292,11 @@ inventory are:
   pull requests; it therefore has no pull-request consumer at all.
 - The `modern-stable` route exists with its own `1.99.1` compiler family.
 - Cranelift is disabled; the dev-fast routes use LLVM and the `mold` linker.
-- MSRV is `1.88.0`, and Dependabot pull requests take the hosted arm.
+- MSRV is `1.87.0`, and Dependabot pull requests take the hosted arm.
+
+Since that baseline, issue #758 raises the MSRV to `1.88.0` for
+`encoding_rs`; the inventory above otherwise still describes
+`87de64c2cad4e970984760096faf278bd70439f3`.
 
 ### Families and their routes
 
@@ -302,7 +306,7 @@ leg's compiler traffic therefore comes from selected tests that invoke Cargo
 for real, principally `cuprum/unittests/test_doctest_warning_contract.py` and
 the cargo-warning fixture probes, which build scratch crates. The effective
 toolchain for that traffic is the dev-fast nightly `nightly-2026-08-23`, not the
-`1.88.0` toolchain the job installs for the repository contract.
+`1.87.0` toolchain the job installs for the repository contract.
 
 | Family                 | Job and leg             | Compile route                            | Producer (default branch) | Pull-request consumer |
 | ---------------------- | ----------------------- | ---------------------------------------- | ------------------------- | --------------------- |

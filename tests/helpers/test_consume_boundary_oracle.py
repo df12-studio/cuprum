@@ -9,6 +9,7 @@ import pytest
 from cuprum import _rust_backend, _streams_rs
 from tests.helpers.consume_boundary_incremental import (
     _INCREMENTAL_NAMED_CASES,
+    IncrementalOracleError,
     incremental_expected,
 )
 from tests.helpers.consume_boundary_oracle import (
@@ -189,6 +190,18 @@ def test_incomplete_mebibyte_capture_drains_a_concurrent_producer() -> None:
     )
     assert metadata.reader_open_checks == len(metadata.native_captures), (
         "native consume must borrow every reader through its complete lifetime"
+    )
+
+
+def test_incremental_oracle_reports_the_first_unequal_character() -> None:
+    """A same-length divergence must name the differing character, not EOF."""
+    error = IncrementalOracleError("case", 1, "ab", "ac")
+
+    assert "first_mismatch_char=1" in str(error), (
+        "the diagnostic must point at the differing character"
+    )
+    assert "expected=b actual=c" in str(error), (
+        "the diagnostic must quote the differing characters"
     )
 
 

@@ -578,14 +578,14 @@ results elsewhere in this document describe earlier revisions.
 | Check                        | Command                              | Result                                                                                                                     |
 | ---------------------------- | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
 | Published MSRV               | `make msrv-check`                    | Passed on `rustc 1.88.0 (6b00bc388 2025-06-23)` and `cargo 1.88.0 (873a06493 2025-05-10)`.                                 |
-| Stream unit and differential | `cargo test -p cuprum-streams --lib` | 217 passed, 0 failed, 0 ignored.                                                                                           |
+| Stream unit and differential | `cargo test -p cuprum-streams --lib` | 219 passed, 0 failed, 0 ignored.                                                                                           |
 | Extension suite              | `make test-extension`                | 367 passed, 11 skipped.                                                                                                    |
 | Boundary parity              | `make test-boundary-parity`          | 40 passed, 0 failed; the run reported exactly 40 selected ignored cases.                                                   |
 | Kani                         | `make boundary-kani`                 | Kani 0.67.0 / CBMC 6.8.0: 7 native and 6 pump harnesses verified, 0 failures; `encoding_rs` compiled.                      |
 | Miri                         | `make boundary-miri`                 | 13 native and 94 stream tests passed, 0 failed or ignored; scalar UTF-8 validation path; no UB checks disabled.            |
 | Verus                        | `make boundary-verus`                | Verus 0.2026.09.06.8dea4a2 / Z3 4.16.0: 2 functions verified, 0 errors.                                                    |
 | Windows cfg lint             | `make lint-windows`                  | Windows target cross-linted with `-D warnings`; passed.                                                                    |
-| Modern stable                | `make modern-stable`                 | Rust/Cargo 1.99.1: check, Clippy, 307 tests (40 skipped), docs, doctests, 367 extension tests, and 40 parity cases passed. |
+| Modern stable                | `make modern-stable`                 | Rust/Cargo 1.99.1: check, Clippy, 309 tests (40 skipped), docs, doctests, 367 extension tests, and 40 parity cases passed. |
 
 The stream tests pin CPython `errors="replace"` output for valid scalars, lone
 continuations, `C2 7F`, overlong encodings, surrogates, above-maximum scalars,
@@ -594,8 +594,14 @@ every one-split and two-split partition, single-byte chunks, and capped
 `OutputFull` retries through both the decoder and the shared consume loop. A
 stalled retry emits a bounded `decoder_stalled` error event carrying
 `input_bytes`, `output_bytes`, and `last`; the tracing capture tests exercise
-it. The local host covers Linux runtime and the Windows configuration
-cross-lint; the Windows and macOS runtime gates remain CI-owned.
+it. Each decoder call exposes a bounded 64 KiB output scratch and appends only
+the produced text, rather than exposing the whole spare `String` capacity to
+`encoding_rs`'s per-page initialisation; a repeated one-byte-read scaling case
+guards that path. Under Miri the scratch is 1 KiB so the split matrices do not
+spend the run on large allocations; this is a runtime bound and disables no UB
+check. The local host covers Linux runtime and the Windows
+configuration cross-lint; the Windows and macOS runtime gates remain
+CI-owned.
 
 ### Microbenchmark evidence
 

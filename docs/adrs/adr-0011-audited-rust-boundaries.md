@@ -343,9 +343,10 @@ Issue [#758] replaces Cuprum's custom incremental UTF-8 replacement decoder with
 replacement decisions, and EOF flushing; `cuprum-streams` retains only the
 stream policy around it. The decoder is created with
 `new_decoder_without_bom_handling`, so a leading UTF-8 BOM is preserved as
-U+FEFF, matching Python's `utf-8` codec. The wrapper reserves worst-case output
-capacity fallibly, retries `OutputFull` with the unconsumed input, and reports
-a typed stall if a retry makes no progress.
+U+FEFF, matching Python's `utf-8` codec. The wrapper sizes a bounded output
+scratch from the worst case, appends the produced UTF-8 fallibly, retries
+`OutputFull` with the unconsumed input, and reports a typed stall if a retry
+makes no progress.
 
 `encoding_rs` requires Rust 1.88, so the workspace `rust-version`, root
 toolchain pin, and MSRV routes move to 1.88.0. The dependency is licensed
