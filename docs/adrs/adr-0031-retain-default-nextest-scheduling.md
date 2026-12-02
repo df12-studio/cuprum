@@ -245,15 +245,16 @@ a 0.18 % hit rate. Its outer test build took 2 m 11 s for the nextest phase and
 ran from 00:02:33Z to 00:29:58Z, 1 645 s, and the job from 00:01:52Z to
 00:30:07Z, 1 695 s.
 
-The conclusion is unchanged: a cold compile spends more time compiling (151 s
-against 33.71 s warm) while the test run stays short (3.096 s against 2.726 s),
-so any reordering benefit is a smaller fraction of the job. Reordering tests
-could still shorten the test-execution portion, and the whole nextest run is
-the upper bound on that saving: 3.096 s against 151 s and 149 s of compilation
-in the first cold sample, and 7.307 s against 131 s and 124 s in the second.
-The retired `trybuild` shape differed precisely because it paid a second cold
-compile inside one test's allowance; no scheduling control can recover that
-cost, which is why ADR-027 removed the shape rather than rescheduling it.
+The conclusion is unchanged: the nextest run is a smaller upper bound relative
+to the whole job in the sampled cold run (3.096 s of a 1 582 s job) than in the
+sampled warm run (2.726 s of a 1 015 s job), and no reordering candidate was
+measured. Reordering tests could still shorten the test-execution portion, and
+the whole nextest run is the upper bound on that saving: 3.096 s against 151 s
+and 149 s of compilation in the first cold sample, and 7.307 s against 131 s
+and 124 s in the second. The retired `trybuild` shape differed precisely
+because it paid a second cold compile inside one test's allowance; no
+scheduling control can recover that cost, which is why ADR-027 removed the
+shape rather than rescheduling it.
 
 ## External-action boundary and post-merge confirmation
 
