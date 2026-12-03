@@ -559,9 +559,10 @@ invocation through the pinned `rust-prover-tools` supervisor:
    resource sampling, a 15-second silent-prover heartbeat, and a 1,024 MiB host
    available-memory watchdog. The sampling interval is shorter than the
    supervisor's five-second default because the 13 current proofs finish in
-   under four seconds; at five seconds the sampler would take no measurement
-   for any of them. The Makefile exposes the policy as `KANI_HARNESS_TIMEOUT`,
-   `KANI_SAMPLE_INTERVAL`, `KANI_HEARTBEAT`, and `KANI_WATCHDOG_MIB`.
+   under five seconds (the longest observed is 4.17 seconds); at five seconds
+   the sampler would take no measurement for any of them. The Makefile exposes
+   the policy as `KANI_HARNESS_TIMEOUT`, `KANI_SAMPLE_INTERVAL`,
+   `KANI_HEARTBEAT`, and `KANI_WATCHDOG_MIB`.
 
 The reviewed inventory contains 13 package-qualified identities: seven in
 `cuprum-native-io` and six in `cuprum-streams`. A missing identity, a renamed
@@ -674,13 +675,16 @@ The current measurement runs, `47137505016` and `47138570802` on
 3 December 2026, ran at commit `231f39259` with `KANI_SAMPLE_INTERVAL=0.1`. All
 13 identities passed in both runs with empty accounting and zero `oom_kill`
 deltas. Run `47137505016`'s verification step took 29 s (job 1m59s); run
-`47138570802`'s took 25 s (job 1m36s). Both used the GitHub-hosted
-`ubuntu-26.04` image (release `20261129.15`) and the installer's `ubuntu2404`
-archive-cache label. The 0.1-second sampler recorded a process-group RSS peak
-and minimum host availability for every harness in both runs; the values are
-consistent within runner noise. Periodic samples can still miss a spike between
-samples. The earlier 13-identity dispatch `47118085439` used the five-second
-default and recorded no samples; these two runs supersede it.
+`47138570802`'s took 25 s (job 1m36s). Run `47137505016` used the GitHub-hosted
+`ubuntu-26.04` image version `20261129.15.1`; run `47138570802` used
+`20261122.9.1`. The installer's `ubuntu2404` argument is its archive-cache
+label, not the runner image. The 0.1-second sampler recorded a process-group
+RSS peak and minimum host availability for every harness in both runs; the
+values are consistent within runner noise. Periodic samples can still miss a
+spike between samples. The earlier 13-identity dispatch `47118085439` used the
+five-second default and recorded no samples; these two runs supersede it.
+
+Table 5. Current 13-identity supervised Kani measurements.
 
 | Harness                                                                                | Run 47137505016 (0.1 s)                     | Run 47138570802 (0.1 s)                     |
 | -------------------------------------------------------------------------------------- | ------------------------------------------- | ------------------------------------------- |

@@ -7731,8 +7731,9 @@ The supervisor policy is configurable through Make variables:
   `$HOME/.kani/kani-0.67.0`.
 - `KANI_HARNESS_TIMEOUT`: per-harness wall-clock seconds, default 1200.
 - `KANI_SAMPLE_INTERVAL`: resource sampling seconds, default 0.1. The 13
-  current proofs finish in under four seconds, so the supervisor's five-second
-  default would take no measurement for any of them.
+  current proofs finish in under five seconds (the longest observed is 4.17
+  seconds), so the supervisor's five-second default would take no measurement
+  for any of them.
 - `KANI_HEARTBEAT`: silent-prover heartbeat seconds, default 15.
 - `KANI_WATCHDOG_MIB`: host available-memory floor in MiB, default 1024.
 

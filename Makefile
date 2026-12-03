@@ -936,7 +936,8 @@ KANI_VERSION = 0.67.0
 # command from it, so it is named rather than left to an ambient default.
 KANI_INSTALLATION ?= $(HOME)/.kani/kani-$(KANI_VERSION)
 KANI_HARNESS_TIMEOUT ?= 1200
-# The current 13 harnesses finish in under four seconds, so the supervisor's
+# The current 13 harnesses finish in under five seconds (the longest observed
+# is 4.17 seconds), so the supervisor's
 # original five-second default could not sample any of them. Sample every
 # 0.1 seconds so each proof contributes at least one process-group and
 # host-memory measurement; the sampling overhead is negligible at this scale.
