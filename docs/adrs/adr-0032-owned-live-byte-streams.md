@@ -1,6 +1,7 @@
-# Architectural decision record (ADR) 031: Expose bounded live byte streams through an owned handle
+# Architectural decision record (ADR) 032: Expose bounded live byte streams through an owned handle
 
-Renumbered from 0030 on 2026-11-28 (duplicate number).
+Renumbered from 0030 on 2026-11-28 (duplicate number), and from 0031 on
+2026-12-03 after the base added ADR-0031 for default nextest scheduling.
 
 ## Status
 

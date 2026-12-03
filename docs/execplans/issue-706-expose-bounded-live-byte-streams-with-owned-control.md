@@ -111,7 +111,7 @@ repository, so the budgets are conservative rather than historical.
   byte-result modules.
 - [x] (2026-11-27) Branch renamed and Lody session titled.
 - [x] (2026-11-27) Issue comment with the Lody session link posted.
-- [x] (2026-11-27) `EP-M1` ADR-0031, design §13.11, `ByteChunk`,
+- [x] (2026-11-27) `EP-M1` ADR-0032, design §13.11, `ByteChunk`,
   `StreamClosure`, and `LiveStreamError`.
 - [x] (2026-11-27) `EP-M2` drain `on_eof`, the composed byte tap, the lossless
   byte queue, and their unit tests.
@@ -164,9 +164,11 @@ repository, so the budgets are conservative rather than historical.
   ADR-0030; the cross-references to ADR-007, ADR-025 and ADR-028 are unchanged.
 - Observation: rebasing onto live `main` found that the base had since added its
   own ADR-0030 (the deferred pytest session layout). The unmerged live-byte ADR
-  is the newcomer, so it took the next free number, ADR-0031, and records
-  "Renumbered from 0030 on 2026-11-28 (duplicate number)" under its title; the
-  base ADR keeps 0030 and every inbound link was updated.
+  is the newcomer, so it took the next free number, ADR-0031, with a
+  duplicate-number note; the base ADR kept 0030 and every inbound link was
+  updated. A later rebase found the base had added ADR-0031 for default nextest
+  scheduling, so the live-byte ADR moved once more, to ADR-0032, with both
+  renumberings recorded under its title.
 - Observation: the drain was split after the issue was written.
   `_StreamConfig` now lives in `cuprum/_stream_config.py`, `_finish_drain` in
   `cuprum/_stream_drain_finish.py`, and the line feeder composes through
@@ -226,11 +228,12 @@ repository, so the budgets are conservative rather than historical.
   failure rather than a silently shortened stream, while a clean end must not
   drop bytes the consumer can still read. Date/Author: 2026-11-27,
   implementation agent.
-- D5. Decision: the new ADR is ADR-0031. Rationale: ADR-0029 was taken when the
-  plan was written, and the base later added ADR-0030 for the deferred pytest
-  session layout. The unmerged live-byte ADR is the newcomer, so it takes the
-  next free number with the required duplicate-number note. Date/Author:
-  2026-11-27 (renumbered 2026-11-28), implementation agent.
+- D5. Decision: the new ADR is ADR-0032. Rationale: ADR-0029 was taken when the
+  plan was written; the base later added ADR-0030 for the deferred pytest
+  session layout, and then ADR-0031 for default nextest scheduling. The
+  unmerged live-byte ADR is the newcomer each time, so it takes the next free
+  number with the required duplicate-number note. Date/Author: 2026-11-27
+  (renumbered 2026-11-28 and 2026-12-03), implementation agent.
 - D6. Decision: the live tap is a field on `_StreamConfig`, not extra parameters
   on the consume entry points. Rationale: a stream's tap is per-stream state
   exactly as its capture policy is; keeping it on the config preserves every
@@ -256,16 +259,16 @@ repository, so the budgets are conservative rather than historical.
   implementation agent.
 - D11. Decision: the plan's file, code, and documentation tolerances are
   exceeded and the overage is accepted under the owner's standing instruction
-  to implement issue #706 in full and merge it. Re-derived with
-  `git diff --numstat` from the merge base with `origin/main` (`5d2e4a91`) to
-  the branch head, excluding `docs/execplans/**` (this file is outside the
-  measured set, so revising it does not change the totals): 74 files, 8,508
-  added and 796 deleted lines, for 7,712 net lines. By category:
+  to implement issue #706 in full and merge it. Re-derived after the final
+  rebase with `git diff --numstat` from the merge base with `origin/main`
+  (`e57d7c89`) to the branch head, excluding `docs/execplans/**` (this file is
+  outside the measured set, so revising it does not change the totals): 74
+  files, 8,530 added and 796 deleted lines, for 7,734 net lines. By category:
 
-  - Python: 6,940 net lines over 61 files (2,608 net production over 35 files
-    and 4,082 net tests over 24 files).
-  - Documentation: 727 net lines over nine files, including `CHANGELOG.md`.
-    This exceeds the plan's 700-line documentation limit by 27 lines. The
+  - Python: 6,961 net lines over 61 files (2,636 net production over 36 files
+    and 4,325 net tests over 25 files).
+  - Documentation: 728 net lines over nine files, including `CHANGELOG.md`.
+    This exceeds the plan's 700-line documentation limit by 28 lines. The
     excess is the Windows early-close restriction and the stop-release
     behaviour, both of which are user-visible contracts; leaving them
     undocumented would be worse than the overage, and the owner's instruction
@@ -282,10 +285,10 @@ repository, so the budgets are conservative rather than historical.
   acceptance criteria themselves: barrier-driven real-child coverage, both
   reaping routes, cancellation and cleanup assertions, public typing contracts,
   and the ADR/design/guide text. No dependency or public interface beyond the
-  issue scope was added. The exact totals change with every source commit, so
-  any later revision must re-derive them with the command above rather than
-  trust the figures. Date/Author: 2026-11-28, implementation agent acting on
-  the owner's merge directive; supersedes the earlier, stale derivations.
+  issue scope was added. The exact totals change with every source commit and
+  with the base; any later revision must re-derive them with the command above
+  rather than trust the figures. Date/Author: 2026-11-28, implementation agent
+  acting on the owner's merge directive; re-derived after the 2026-12-03 rebase.
 
 - D10. Decision: settlement releases both live queues before the exit wait, not
   at reconciliation. Rationale: a full queue blocks its drain, a full pipe
@@ -360,7 +363,7 @@ Test and gate commands:
 
 - Issue #706, "Expose bounded live byte streams with owned control".
 - ADR-0007 (subprocess execution module boundaries), ADR-0025 (bounded output
-  delivery), ADR-0028 (detached command launch), and the new ADR-0031.
+  delivery), ADR-0028 (detached command launch), and the new ADR-0032.
 - `docs/cuprum-design.md` §13.10 (owned running-command handle) and the new
   §13.11.
 - `docs/users-guide.md` "Hold a running child and decide when to stop it".
@@ -368,7 +371,7 @@ Test and gate commands:
 Trace chain:
 
 ```plaintext
-issue-706 acceptance -> ADR-0031 -> design §13.11 -> EP-M1..EP-M5
+issue-706 acceptance -> ADR-0032 -> design §13.11 -> EP-M1..EP-M5
 EP-M2 -> byte queue tests -> EP-M4 real-child exchange tests
 EP-M3 -> public API/typing tests -> EP-M5 gated example
 ```
@@ -414,7 +417,7 @@ Non-vacuity:
 
 ### EP-M1 — vocabulary, ownership decision, and design
 
-Create ADR-0031, design §13.11, `cuprum/byte_streams.py` (`ByteChunk`,
+Create ADR-0032, design §13.11, `cuprum/byte_streams.py` (`ByteChunk`,
 `StreamClosure`), `LiveStreamError`, and the `docs/contents.md` link.
 Acceptance: `make markdownlint`, `make nixie`, and import smoke checks.
 

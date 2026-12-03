@@ -57,7 +57,6 @@ __all__ = [
 ]
 
 
-
 """Start, build, and on failure unwind one ``SafeCmd.lines()`` run.
 Part of the ``cuprum._line_stream`` package. This module owns the pieces that
 exist before the run is handed back to its caller: spawning the child, the stdin
@@ -71,12 +70,12 @@ failure in that window had managed to start.
 """
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
     from cuprum._capture_types import CaptureSink
     from cuprum._line_stream.line_queue import _LineQueueItem
     from cuprum._subprocess_execution import _SubprocessExecution
     from cuprum.lines import LineEvent, _LineHookFn
-__all__ = [
-]
+__all__ = []
 
 
 @dc.dataclass(frozen=True, slots=True)
