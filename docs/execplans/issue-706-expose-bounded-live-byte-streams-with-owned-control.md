@@ -154,7 +154,16 @@ repository, so the budgets are conservative rather than historical.
   probe counts zombies; the Windows rescue kills the process tree. The
   live-byte tests were then split by responsibility and the group-settlement
   guard extracted to restore code health.
-- [ ] Reassessment, readiness, formal review, merge.
+- [x] (2026-12-03) Rebased onto `origin/main` (`e57d7c89`) after the base
+  advanced; the ADR moved to 0032 because the base added 0031, and a weave
+  auto-merge that duplicated the line-stream spawn preamble was repaired. All
+  six gates pass at `c09844e47`; hosted checks are green and the PR merge state
+  is clean.
+- [ ] Formal CodeRabbit review of the rebased head and merge. Queue request
+  `28cd2754` was pending at the time of writing; await it with
+  `timeout 540 comenq await 28cd2754`, re-running on exit 124, then inspect the
+  review, fix or disposition any findings, and merge by squash with
+  `--match-head-commit`.
 
 ## Surprises & discoveries
 
