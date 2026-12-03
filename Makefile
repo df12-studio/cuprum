@@ -936,7 +936,11 @@ KANI_VERSION = 0.67.0
 # command from it, so it is named rather than left to an ambient default.
 KANI_INSTALLATION ?= $(HOME)/.kani/kani-$(KANI_VERSION)
 KANI_HARNESS_TIMEOUT ?= 1200
-KANI_SAMPLE_INTERVAL ?= 5
+# The current 13 harnesses finish in under four seconds, so the supervisor's
+# original five-second default could not sample any of them. Sample every
+# 0.1 seconds so each proof contributes at least one process-group and
+# host-memory measurement; the sampling overhead is negligible at this scale.
+KANI_SAMPLE_INTERVAL ?= 0.1
 KANI_HEARTBEAT ?= 15
 KANI_WATCHDOG_MIB ?= 1024
 KANI_EVIDENCE_DIR = $(CURDIR)/rust/target/boundary-verification

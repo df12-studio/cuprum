@@ -555,11 +555,13 @@ invocation through the pinned `rust-prover-tools` supervisor:
    duplicate, or unexpected identity.
 4. `prover-tools kani harnesses run` executes the checked inventory with
    `--installation "$HOME/.kani/kani-0.67.0"` and `--cwd rust`. Each harness
-   runs in its own process group with a 1,200-second budget, 5-second resource
-   sampling, a 15-second silent-prover heartbeat, and a 1,024 MiB host
-   available-memory watchdog. These are the supervisor defaults; the Makefile
-   exposes them as `KANI_HARNESS_TIMEOUT`, `KANI_SAMPLE_INTERVAL`,
-   `KANI_HEARTBEAT`, and `KANI_WATCHDOG_MIB`.
+   runs in its own process group with a 1,200-second budget, 0.1-second
+   resource sampling, a 15-second silent-prover heartbeat, and a 1,024 MiB host
+   available-memory watchdog. The sampling interval is shorter than the
+   supervisor's five-second default because the 13 current proofs finish in
+   under four seconds; at five seconds the sampler would take no measurement
+   for any of them. The Makefile exposes the policy as `KANI_HARNESS_TIMEOUT`,
+   `KANI_SAMPLE_INTERVAL`, `KANI_HEARTBEAT`, and `KANI_WATCHDOG_MIB`.
 
 The reviewed inventory contains 13 package-qualified identities: seven in
 `cuprum-native-io` and six in `cuprum-streams`. A missing identity, a renamed
