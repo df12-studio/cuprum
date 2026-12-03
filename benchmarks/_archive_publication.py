@@ -56,7 +56,7 @@ if typ.TYPE_CHECKING:
             """Lock or unlock *nbytes* from *fd*'s current position."""
 
 
-class _RollbackIncompleteError(RuntimeError):
+class RollbackIncompleteError(RuntimeError):
     """Publication rollback could not restore every destination."""
 
     def __init__(self, staging_dir: pth.Path) -> None:
@@ -194,7 +194,7 @@ def _windows_output_lock(output_root: pth.Path) -> cabc.Iterator[None]:
 
 
 @contextmanager
-def _exclusive_output_lock(output_root: pth.Path) -> cabc.Iterator[None]:
+def exclusive_output_lock(output_root: pth.Path) -> cabc.Iterator[None]:
     """Hold an exclusive lock for publication into *output_root*."""
     if fcntl is not None:
         with _posix_output_lock(output_root):
@@ -315,13 +315,13 @@ def _rollback_published(
     try:
         failures = _rollback_outputs(progress.published, backups)
     except KeyboardInterrupt:
-        raise _RollbackIncompleteError(staging_dir) from cause
+        raise RollbackIncompleteError(staging_dir) from cause
     _remove_created_directories(progress.created)
     if failures:
-        raise _RollbackIncompleteError(staging_dir) from cause
+        raise RollbackIncompleteError(staging_dir) from cause
 
 
-def _publish_staged_outputs(
+def publish_staged_outputs(
     outputs: cabc.Mapping[pth.Path, pth.Path],
     *,
     staging_dir: pth.Path,

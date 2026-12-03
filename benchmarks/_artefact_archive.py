@@ -19,16 +19,16 @@ import typing as typ
 import zipfile
 from contextlib import contextmanager
 
+from benchmarks._archive_limits import ArchiveLimits
 from benchmarks._archive_publication import (
-    _exclusive_output_lock,
-    _publish_staged_outputs,
-    _RollbackIncompleteError,
+    RollbackIncompleteError,
+    exclusive_output_lock,
+    publish_staged_outputs,
 )
 from benchmarks._archive_stream import (
-    ArchiveLimits,
-    _ExpansionBudget,
-    _require_supported_compression,
+    ExpansionBudget,
     member_data,
+    require_supported_compression,
     stream_member_to_disk,
 )
 
@@ -195,11 +195,11 @@ def _require_declared_expanded_size(
     """Reject members whose declared expanded sizes exceed the ceilings."""
     # The central directory is advisory: a crafted archive can understate these
     # sizes. This pass rejects cheaply when the declaration is already too
-    # large, and _ExpansionBudget rejects an understated expansion while
+    # large, and ExpansionBudget rejects an understated expansion while
     # streaming.
     declared_total = 0
     for member in members:
-        _require_supported_compression(member)
+        require_supported_compression(member)
         if member.file_size > limits.max_member_bytes:
             msg = (
                 f"archive member {member.filename!r} declares "
@@ -223,7 +223,7 @@ def _staging_directory(output_dir: pth.Path) -> cabc.Iterator[pth.Path]:
     retained = False
     try:
         yield staging_dir
-    except _RollbackIncompleteError:
+    except RollbackIncompleteError:
         retained = True
         raise
     finally:
@@ -274,7 +274,7 @@ def _stage_artefact_members(
         members = archive.infolist()
         _require_archive_member_count(members, limits=limits)
         _require_declared_expanded_size(members, limits=limits)
-        budget = _ExpansionBudget(limits=limits)
+        budget = ExpansionBudget(limits=limits)
         for member in members:
             compressed = member_data(
                 archive_bytes,
@@ -331,7 +331,7 @@ def extract_artefact_archive(
         been extracted and validated.
     zipfile.BadZipFile
         If *archive_bytes* is not a valid ZIP archive. Nothing is published.
-    _RollbackIncompleteError
+    RollbackIncompleteError
         If publication rollback cannot restore an existing destination. The
         staging directory retains recoverable backups.
     """  # ruff: ignore[docstring-extraneous-exception] - helpers raise these for the public contract.
@@ -339,7 +339,7 @@ def extract_artefact_archive(
     output_dir.mkdir(parents=True, exist_ok=True)
     output_root = output_dir.resolve()
     with (
-        _exclusive_output_lock(output_root),
+        exclusive_output_lock(output_root),
         _staging_directory(output_dir) as staging_dir,
     ):
         outputs = _stage_artefact_members(
@@ -348,7 +348,7 @@ def extract_artefact_archive(
             output_root=output_root,
             limits=limits,
         )
-        _publish_staged_outputs(
+        publish_staged_outputs(
             outputs,
             staging_dir=staging_dir,
             output_root=output_root,

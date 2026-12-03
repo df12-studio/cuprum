@@ -14,6 +14,7 @@ import zipfile
 import zlib
 
 if typ.TYPE_CHECKING:
+    from benchmarks._archive_limits import ArchiveLimits
 
     class _Decompressor(typ.Protocol):
         """Minimal structural type for ``zlib.decompressobj``."""
@@ -51,13 +52,6 @@ if typ.TYPE_CHECKING:
 
 
 _STREAM_CHUNK_BYTES = 64 * 1024
-# GitHub caps the compressed artefact download at 64 MiB. A benchmark baseline
-# is a handful of small JSON files, so the expanded budget stays deliberately
-# modest: one member may reach the compressed cap, the whole archive may reach
-# four times that, and an archive may declare at most 1024 entries.
-_MAX_EXPANDED_MEMBER_BYTES = 64 * 1024 * 1024
-_MAX_EXPANDED_ARCHIVE_BYTES = 4 * _MAX_EXPANDED_MEMBER_BYTES
-_MAX_ARCHIVE_MEMBERS = 1024
 _SUPPORTED_COMPRESSION_METHODS = frozenset({
     zipfile.ZIP_STORED,
     zipfile.ZIP_DEFLATED,
@@ -77,46 +71,8 @@ def _new_decompressor(wbits: int) -> _Decompressor:
     return zlib.decompressobj(wbits)
 
 
-@dc.dataclass(frozen=True, slots=True)
-class ArchiveLimits:
-    """Expanded-size and member-count ceilings for artefact extraction.
-
-    Attributes
-    ----------
-    max_member_bytes : int
-        Largest expanded size permitted for a single archive member, in bytes.
-    max_total_bytes : int
-        Largest total expanded size permitted across the archive, in bytes.
-    max_members : int
-        Largest number of archive entries permitted.
-
-    Examples
-    --------
-    >>> import io
-    >>> import pathlib
-    >>> import tempfile
-    >>> import zipfile
-    >>> from benchmarks._artefact_archive import extract_artefact_archive
-    >>> buffer = io.BytesIO()
-    >>> with zipfile.ZipFile(buffer, "w") as archive:
-    ...     _ = archive.writestr("baseline.json", "{}")
-    >>> with tempfile.TemporaryDirectory() as tmp:
-    ...     extracted = extract_artefact_archive(
-    ...         archive_bytes=buffer.getvalue(),
-    ...         output_dir=pathlib.Path(tmp),
-    ...         limits=ArchiveLimits(max_member_bytes=1024, max_members=4),
-    ...     )
-    >>> [path.name for path in extracted]
-    ['baseline.json']
-    """
-
-    max_member_bytes: int = _MAX_EXPANDED_MEMBER_BYTES
-    max_total_bytes: int = _MAX_EXPANDED_ARCHIVE_BYTES
-    max_members: int = _MAX_ARCHIVE_MEMBERS
-
-
 @dc.dataclass(slots=True)
-class _ExpansionBudget:
+class ExpansionBudget:
     """Track observed expansion against the configured ceilings."""
 
     limits: ArchiveLimits
@@ -142,7 +98,7 @@ class _ExpansionBudget:
         self.total_bytes += chunk_bytes
 
 
-def _require_supported_compression(member: zipfile.ZipInfo) -> None:
+def require_supported_compression(member: zipfile.ZipInfo) -> None:
     """Reject encrypted or patched members and methods without a bounded reader."""
     if member.flag_bits & _UNSUPPORTED_FLAGS:
         msg = (
@@ -164,7 +120,7 @@ class _MemberWrite:
 
     member: zipfile.ZipInfo
     sink: _BinarySink
-    budget: _ExpansionBudget
+    budget: ExpansionBudget
     written: int = 0
     crc: int = 0
 
@@ -383,15 +339,36 @@ def stream_member_to_disk(
     compressed: memoryview,
     member: zipfile.ZipInfo,
     sink: _BinarySink,
-    budget: _ExpansionBudget,
+    budget: ExpansionBudget,
 ) -> None:
     """Stream one archive member's compressed data into *sink*.
 
     The member's compression method and flags must already have passed
-    :func:`_require_supported_compression`, and *compressed* must be the
+    :func:`require_supported_compression`, and *compressed* must be the
     bounded view returned by :func:`member_data`. A failure may leave bytes
     written so far in *sink*; the caller owns cleanup of that partial output.
-    """
+
+    Parameters
+    ----------
+    compressed : memoryview
+        Bounded view of the member's compressed data.
+    member : zipfile.ZipInfo
+        Central-directory record whose declaration bounds the stream.
+    sink : _BinarySink
+        Writable sink that receives the decompressed bytes.
+    budget : ExpansionBudget
+        Shared counters enforcing the per-member and aggregate ceilings.
+
+    Raises
+    ------
+    ValueError
+        If the member exceeds its per-member or aggregate expanded-byte
+        budget.
+    zipfile.BadZipFile
+        If the expansion misses or exceeds the declared size, the CRC does
+        not match, the STORED sizes are inconsistent, or the DEFLATE stream
+        is invalid, truncated, or followed by unread bytes.
+    """  # ruff: ignore[docstring-extraneous-exception] - helpers raise these for the public contract.
     write = _MemberWrite(member=member, sink=sink, budget=budget)
     if member.compress_type == zipfile.ZIP_STORED:
         _stream_stored_member(compressed, write)
