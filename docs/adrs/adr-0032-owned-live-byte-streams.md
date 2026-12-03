@@ -52,9 +52,12 @@ owns.
   boundaries.
 - Each stream reaches end-of-file independently of the other stream and of the
   process's exit.
-- Settlement, timeout, cancellation, and drain failure settle owned readers
-  and writers and reap the child. Closing one reader is narrower: it releases
-  only that reader and does not stop the child, the other stream, or capture.
+- Settlement, timeout, a drain failure, and a cancellation that reaches the
+  owning context settle owned readers and writers and reap the child.
+  Cancelling one `wait()` caller is narrower: it cancels only that await, the
+  shielded settlement continues, and the child may still be running. Closing
+  one reader is narrower still: it releases only that reader and does not stop
+  the child, the other stream, or capture.
 - The live queue has an explicit byte bound, and any loss is reported with a
   terminal status rather than silently shortening the stream.
 - Existing text capture, echo, line observation, and byte-result contracts are
