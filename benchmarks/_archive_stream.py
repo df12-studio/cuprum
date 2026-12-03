@@ -63,6 +63,9 @@ _STRONG_ENCRYPTION_FLAG = 0x40
 _UNSUPPORTED_FLAGS = _ENCRYPTED_FLAG | _COMPRESSED_PATCH_FLAG | _STRONG_ENCRYPTION_FLAG
 _UTF8_NAME_FLAG = 0x800
 _DEFLATE_WBITS = -zlib.MAX_WBITS
+# A module-local factory keeps test doubles scoped to this extractor rather
+# than replacing the shared standard-library `zlib` binding.
+_new_decompressor = zlib.decompressobj
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -229,7 +232,17 @@ def _require_matching_local_method(
     archive_bytes: bytes,
     member: zipfile.ZipInfo,
 ) -> None:
-    """Reject a local header whose method differs from the central directory."""
+    """Reject unsupported local flags or a mismatched local method."""
+    local_flags = int.from_bytes(
+        archive_bytes[member.header_offset + 6 : member.header_offset + 8],
+        "little",
+    )
+    if local_flags & _UNSUPPORTED_FLAGS:
+        msg = (
+            f"archive member {member.filename!r} has an unsupported flag in its "
+            "local header"
+        )
+        raise ValueError(msg)
     local_method = int.from_bytes(
         archive_bytes[member.header_offset + 8 : member.header_offset + 10],
         "little",
@@ -245,7 +258,30 @@ def member_data(
     *,
     data_end: int,
 ) -> memoryview:
-    """Return a bounded view of *member*'s compressed data."""
+    """Return a bounded view of *member*'s compressed data.
+
+    Parameters
+    ----------
+    archive_bytes : bytes
+        Raw archive bytes holding the local header and member data.
+    member : zipfile.ZipInfo
+        Central-directory entry whose local header must agree.
+    data_end : int
+        Exclusive upper bound for the member's compressed data; it is the
+        next local header or the central directory, whichever comes first.
+
+    Returns
+    -------
+    memoryview
+        A read-only view of the member's compressed bytes.
+
+    Raises
+    ------
+    ValueError
+        If the local header carries an unsupported flag.
+    zipfile.BadZipFile
+        If the local header, name, method, or member range is inconsistent.
+    """  # ruff: ignore[docstring-extraneous-exception] - helpers preserve these errors.
     header = member.header_offset
     if archive_bytes[header : header + 4] != _LOCAL_HEADER_SIGNATURE:
         msg = f"archive member {member.filename!r} has a malformed local header"
@@ -321,7 +357,7 @@ def _require_deflate_complete(
 
 def _stream_deflate_member(compressed: memoryview, write: _MemberWrite) -> None:
     """Decompress a DEFLATE member with bounded input and output chunks."""
-    decompressor = zlib.decompressobj(_DEFLATE_WBITS)
+    decompressor = _new_decompressor(_DEFLATE_WBITS)
     cursor = 0
     while cursor < len(compressed) and not decompressor.eof:
         chunk = compressed[cursor : cursor + _STREAM_CHUNK_BYTES]
@@ -340,7 +376,13 @@ def stream_member_to_disk(
     sink: typ.IO[bytes],
     budget: _ExpansionBudget,
 ) -> None:
-    """Stream one archive member's compressed data into *sink*."""
+    """Stream one archive member's compressed data into *sink*.
+
+    The member's compression method and flags must already have passed
+    :func:`_require_supported_compression`, and *compressed* must be the
+    bounded view returned by :func:`member_data`. A failure may leave bytes
+    written so far in *sink*; the caller owns cleanup of that partial output.
+    """
     write = _MemberWrite(member=member, sink=sink, budget=budget)
     if member.compress_type == zipfile.ZIP_STORED:
         _stream_stored_member(compressed, write)

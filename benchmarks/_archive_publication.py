@@ -11,11 +11,28 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import typing as typ
+from contextlib import contextmanager, suppress
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows has no fcntl
+    fcntl = None
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import pathlib as pth
+
+    class _FlockModule(typ.Protocol):
+        """Minimal structural type for the ``fcntl`` lock API."""
+
+        LOCK_EX: int
+        LOCK_NB: int
+        LOCK_UN: int
+
+        def flock(self, fd: int, operation: int) -> None:
+            """Apply an advisory lock operation to *fd*."""
 
 
 class _RollbackIncompleteError(RuntimeError):
@@ -94,16 +111,75 @@ def _restore_backup(
         failures.append(exc)
 
 
+@contextmanager
+def _posix_output_lock(output_root: pth.Path) -> cabc.Iterator[None]:
+    """Hold an advisory lock on the output directory itself."""
+    lock_module = typ.cast("_FlockModule", fcntl)
+    directory_fd = os.open(output_root, os.O_RDONLY)
+    try:
+        try:
+            lock_module.flock(
+                directory_fd,
+                lock_module.LOCK_EX | lock_module.LOCK_NB,
+            )
+        except BlockingIOError as exc:
+            msg = f"another extraction is publishing into {output_root}"
+            raise ValueError(msg) from exc
+        try:
+            yield
+        finally:
+            with suppress(OSError):
+                lock_module.flock(directory_fd, lock_module.LOCK_UN)
+    finally:
+        os.close(directory_fd)
+
+
+@contextmanager
+def _windows_output_lock(output_root: pth.Path) -> cabc.Iterator[None]:
+    """Create an exclusive lock file for publication on other platforms."""
+    lock_path = output_root / ".artefact.lock"
+    try:
+        lock_fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_RDWR)
+    except FileExistsError as exc:
+        msg = f"another extraction is publishing into {output_root}"
+        raise ValueError(msg) from exc
+    try:
+        yield
+    finally:
+        os.close(lock_fd)
+        with suppress(OSError):
+            lock_path.unlink(missing_ok=True)
+
+
+@contextmanager
+def _exclusive_output_lock(output_root: pth.Path) -> cabc.Iterator[None]:
+    """Hold an exclusive lock for publication into *output_root*."""
+    if fcntl is not None:
+        with _posix_output_lock(output_root):
+            yield
+    else:  # pragma: no cover - Windows fallback
+        with _windows_output_lock(output_root):
+            yield
+
+
 type _FileSignature = tuple[int, int, int]
 
 
 def _file_signature(path: pth.Path) -> _FileSignature | None:
     """Return a stable identity for *path*, or ``None`` when it is absent."""
     try:
-        stat = path.stat()
+        file_stat = path.stat()
     except FileNotFoundError:
         return None
-    return (stat.st_ino, stat.st_size, stat.st_mtime_ns)
+    return (file_stat.st_ino, file_stat.st_size, file_stat.st_mtime_ns)
+
+
+def _existing_mode(path: pth.Path) -> int | None:
+    """Return the existing destination's permission bits, if it exists."""
+    try:
+        return stat.S_IMODE(path.stat().st_mode)
+    except FileNotFoundError:
+        return None
 
 
 def _rollback_outputs(
@@ -119,8 +195,8 @@ def _rollback_outputs(
             failures.append(exc)
             continue
         if current_signature != signature:
-            msg = f"{destination} changed during publication"
-            failures.append(OSError(msg))
+            # The replacement never took effect, or another writer now owns
+            # the path; either way this run has nothing to restore there.
             continue
         if destination in backups:
             _restore_backup(destination, backups[destination], failures)
@@ -177,9 +253,12 @@ def _publish_staged_outputs(
             )
             destination.parent.mkdir(parents=True, exist_ok=True)
             signature = _file_signature(staged)
-            staged.replace(destination)
+            existing_mode = _existing_mode(destination)
+            if existing_mode is not None:
+                staged.chmod(existing_mode)
             published[destination] = signature
-    except OSError as exc:
+            staged.replace(destination)
+    except (OSError, KeyboardInterrupt) as exc:
         failures = _rollback_outputs(published, backups)
         _remove_created_directories(created)
         if failures:

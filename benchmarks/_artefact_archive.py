@@ -12,7 +12,6 @@ so a rejected archive leaves existing outputs untouched.
 from __future__ import annotations
 
 import io
-import os
 import pathlib as pth
 import shutil
 import tempfile
@@ -20,12 +19,8 @@ import typing as typ
 import zipfile
 from contextlib import contextmanager
 
-try:
-    import fcntl
-except ImportError:  # pragma: no cover - Windows has no fcntl
-    fcntl = None
-
 from benchmarks._archive_publication import (
+    _exclusive_output_lock,
     _publish_staged_outputs,
     _RollbackIncompleteError,
 )
@@ -40,6 +35,7 @@ from benchmarks._archive_stream import (
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+
 _EOCD_SIGNATURE = b"PK\x05\x06"
 _CENTRAL_DIRECTORY_SIGNATURE = b"PK\x01\x02"
 _EOCD_MIN_BYTES = 22
@@ -49,6 +45,9 @@ _ZIP64_SENTINEL_32 = 0xFFFFFFFF
 _ZIP64_LOCATOR_SIGNATURE = b"PK\x06\x07"
 _ZIP64_LOCATOR_BYTES = 20
 
+# Module-local factories keep test doubles scoped to this extractor rather than
+# replacing the shared standard-library modules.
+_open_zip = zipfile.ZipFile
 _DEFAULT_ARCHIVE_LIMITS = ArchiveLimits()
 
 
@@ -176,13 +175,6 @@ def _require_directory_entry_count(archive_bytes: bytes, *, max_members: int) ->
         raise zipfile.BadZipFile(msg)
 
 
-def _file_members(
-    members: cabc.Sequence[zipfile.ZipInfo],
-) -> list[zipfile.ZipInfo]:
-    """Return the archive members that name files rather than directories."""
-    return [member for member in members if not member.is_dir()]
-
-
 def _require_declared_expanded_size(
     members: cabc.Sequence[zipfile.ZipInfo],
     *,
@@ -210,25 +202,6 @@ def _require_declared_expanded_size(
             f"the limit of {limits.max_total_bytes}"
         )
         raise ValueError(msg)
-
-
-@contextmanager
-def _exclusive_output_lock(output_root: pth.Path) -> cabc.Iterator[None]:
-    """Hold an exclusive advisory lock for publication into *output_root*."""
-    if fcntl is None:  # pragma: no cover - Windows has no fcntl
-        yield
-        return
-    directory_fd = os.open(output_root, os.O_RDONLY)
-    try:
-        try:
-            fcntl.flock(directory_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            msg = f"another extraction is publishing into {output_root}"
-            raise ValueError(msg) from exc
-        yield
-    finally:
-        fcntl.flock(directory_fd, fcntl.LOCK_UN)
-        os.close(directory_fd)
 
 
 @contextmanager
@@ -280,19 +253,17 @@ def _stage_artefact_members(
     payload_dir.mkdir()
     directory_start = _central_directory_start(archive_bytes)
     outputs: dict[pth.Path, pth.Path] = {}
-    with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
+    try:
+        archive = _open_zip(io.BytesIO(archive_bytes))
+    except UnicodeDecodeError as exc:
+        msg = "archive central directory contains an undecodable name"
+        raise zipfile.BadZipFile(msg) from exc
+    with archive:
         members = archive.infolist()
         _require_archive_member_count(members, limits=limits)
         _require_declared_expanded_size(members, limits=limits)
-        file_members = _file_members(members)
         budget = _ExpansionBudget(limits=limits)
-        for member in file_members:
-            destination = _artefact_member_path(
-                output_dir=output_root,
-                archive_name=member.filename,
-            )
-            staged = payload_dir / destination.relative_to(output_root)
-            staged.parent.mkdir(parents=True, exist_ok=True)
+        for member in members:
             compressed = member_data(
                 archive_bytes,
                 member,
@@ -302,6 +273,14 @@ def _stage_artefact_members(
                     directory_start=directory_start,
                 ),
             )
+            if member.is_dir():
+                continue
+            destination = _artefact_member_path(
+                output_dir=output_root,
+                archive_name=member.filename,
+            )
+            staged = payload_dir / destination.relative_to(output_root)
+            staged.parent.mkdir(parents=True, exist_ok=True)
             with staged.open("wb") as sink:
                 stream_member_to_disk(compressed, member, sink, budget)
             outputs[destination] = staged

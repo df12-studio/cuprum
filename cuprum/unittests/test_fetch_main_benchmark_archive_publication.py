@@ -6,6 +6,7 @@ import fcntl
 import json
 import os
 import pathlib as pth
+import stat
 
 import pytest
 
@@ -214,7 +215,7 @@ def test_rollback_preserves_a_destination_changed_by_another_writer(
 
     monkeypatch.setattr(pth.Path, "replace", flaky_replace)
 
-    with pytest.raises(RuntimeError, match="rollback incomplete"):
+    with pytest.raises(OSError, match="publication failed"):
         extract_artefact_archive(
             archive_bytes=archive_bytes,
             output_dir=output_dir,
@@ -223,6 +224,9 @@ def test_rollback_preserves_a_destination_changed_by_another_writer(
 
     assert existing.read_text(encoding="utf-8") == "newer", (
         "rollback must preserve a destination changed by another writer"
+    )
+    assert not list(output_dir.glob(".artefact-*")), (
+        "rollback should complete without retaining staging"
     )
 
 
@@ -388,4 +392,61 @@ def test_rollback_signature_failure_retains_backups(
     backup = staging_dirs[0] / "backup" / "backup-0"
     assert backup.read_text(encoding="utf-8") == "keep", (
         "the backup must remain recoverable after an inspection failure"
+    )
+
+
+def test_keyboard_interrupt_rolls_back_publication(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """A Ctrl+C during publication restores the earlier destinations."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    existing = output_dir / "a.json"
+    existing.write_text("keep", encoding="utf-8")
+    archive_bytes = _zip_bytes({
+        "a.json": b'{"new": true}',
+        "b.json": b'{"second": true}',
+    })
+    real_replace = pth.Path.replace
+
+    def interrupted_replace(self: pth.Path, target: pth.Path) -> pth.Path:
+        """Interrupt the second publication."""
+        if self.name == "b.json":
+            raise KeyboardInterrupt
+        return real_replace(self, target)
+
+    monkeypatch.setattr(pth.Path, "replace", interrupted_replace)
+
+    with pytest.raises(KeyboardInterrupt):
+        extract_artefact_archive(
+            archive_bytes=archive_bytes,
+            output_dir=output_dir,
+            limits=_limits(),
+        )
+
+    assert existing.read_text(encoding="utf-8") == "keep", (
+        "the interrupted publication should restore the earlier destination"
+    )
+    assert not list(output_dir.glob(".artefact-*")), (
+        "a completed rollback should remove the staging directory"
+    )
+
+
+def test_refresh_preserves_existing_permissions(tmp_path: pth.Path) -> None:
+    """A refreshed baseline keeps its restricted permission bits."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    existing = output_dir / "a.json"
+    existing.write_text("old", encoding="utf-8")
+    existing.chmod(0o600)
+
+    extract_artefact_archive(
+        archive_bytes=_zip_bytes({"a.json": b'{"new": true}'}),
+        output_dir=output_dir,
+        limits=_limits(),
+    )
+
+    assert stat.S_IMODE(existing.stat().st_mode) == 0o600, (
+        "publication should preserve the existing destination's permissions"
     )

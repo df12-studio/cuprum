@@ -22,7 +22,20 @@ def zip_bytes(
     *,
     compression: int = zipfile.ZIP_DEFLATED,
 ) -> bytes:
-    """Build a compressed in-memory ZIP archive from member contents."""
+    """Build an in-memory ZIP archive from member contents.
+
+    Parameters
+    ----------
+    members : collections.abc.Mapping[str, bytes]
+        Member names mapped to their uncompressed contents, written in order.
+    compression : int
+        ``zipfile`` compression method applied to every member.
+
+    Returns
+    -------
+    bytes
+        The complete ZIP archive bytes.
+    """
     buffer = io.BytesIO()
     with zipfile.ZipFile(
         buffer,
@@ -40,7 +53,22 @@ def archive_limits(
     max_total_bytes: int = 4096,
     max_members: int = 10,
 ) -> ArchiveLimits:
-    """Build extraction limits for a test case."""
+    """Build extraction limits for a test case.
+
+    Parameters
+    ----------
+    max_member_bytes : int
+        Per-member expanded-byte ceiling.
+    max_total_bytes : int
+        Whole-archive expanded-byte ceiling.
+    max_members : int
+        Member-count ceiling.
+
+    Returns
+    -------
+    ArchiveLimits
+        Limits carrying the supplied ceilings.
+    """
     return ArchiveLimits(
         max_member_bytes=max_member_bytes,
         max_total_bytes=max_total_bytes,
@@ -56,7 +84,21 @@ def assert_extraction_rejected(
     match: str,
     error: type[Exception] = ValueError,
 ) -> None:
-    """Assert extraction rejects the archive and publishes nothing."""
+    """Assert extraction rejects the archive and publishes nothing.
+
+    Parameters
+    ----------
+    tmp_path : pathlib.Path
+        Test root; extraction targets ``tmp_path / "output"``.
+    archive_bytes : bytes
+        Archive expected to be rejected.
+    limits : ArchiveLimits
+        Extraction ceilings applied to the attempt.
+    match : str
+        Regular expression matched against the exception text.
+    error : type[Exception]
+        Expected exception type.
+    """
     output_dir = tmp_path / "output"
     with pytest.raises(error, match=match):
         extract_artefact_archive(
@@ -73,6 +115,21 @@ _BOUNDARY_PAYLOAD_BYTES = 65_531
 _BOUNDARY_COMPRESSED_BYTES = 65_536
 
 
+def _end_record(*, central_size: int, central_offset: int) -> bytes:
+    """Build the end-of-central-directory record for a single member."""
+    return struct.pack(
+        "<IHHHHIIH",
+        0x06054B50,
+        0,
+        0,
+        1,
+        1,
+        central_size,
+        central_offset,
+        0,
+    )
+
+
 def deflate_member_archive(
     *,
     name: bytes,
@@ -80,64 +137,81 @@ def deflate_member_archive(
     content_size: int,
     checksum: int,
 ) -> bytes:
-    """Build a single-member DEFLATE ZIP with exactly the supplied bytes."""
-    method = zipfile.ZIP_DEFLATED
-    local = (
-        struct.pack(
-            "<IHHHHHIIIHH",
-            0x04034B50,
-            20,
-            0,
-            method,
-            0,
-            0,
-            checksum,
-            len(compressed),
-            content_size,
-            len(name),
-            0,
-        )
-        + name
+    """Build a single-member DEFLATE ZIP with the supplied metadata.
+
+    The supplied compressed bytes, declared size, and checksum are written
+    verbatim; this helper does not validate or derive them.
+
+    Parameters
+    ----------
+    name : bytes
+        Encoded member name.
+    compressed : bytes
+        Raw DEFLATE payload, including any trailing bytes.
+    content_size : int
+        Declared uncompressed size.
+    checksum : int
+        Declared CRC-32 value.
+
+    Returns
+    -------
+    bytes
+        The complete ZIP archive bytes.
+    """
+    name_length = len(name)
+    compressed_size = len(compressed)
+    local_fields = (
+        20,
+        0,
+        zipfile.ZIP_DEFLATED,
+        0,
+        0,
+        checksum,
+        compressed_size,
+        content_size,
+        name_length,
+        0,
     )
-    central = (
-        struct.pack(
-            "<IHHHHHHIIIHHHHHII",
-            0x02014B50,
-            20,
-            20,
-            0,
-            method,
-            0,
-            0,
-            checksum,
-            len(compressed),
-            content_size,
-            len(name),
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-        )
-        + name
+    local = struct.pack("<IHHHHHIIIHH", 0x04034B50, *local_fields) + name
+    central_fields = (
+        20,
+        20,
+        0,
+        zipfile.ZIP_DEFLATED,
+        0,
+        0,
+        checksum,
+        compressed_size,
+        content_size,
+        name_length,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
     )
-    eocd = struct.pack(
-        "<IHHHHIIH",
-        0x06054B50,
-        0,
-        0,
-        1,
-        1,
-        len(central),
-        len(local) + len(compressed),
-        0,
+    central = struct.pack("<IHHHHHHIIIHHHHHII", 0x02014B50, *central_fields) + name
+    eocd = _end_record(
+        central_size=len(central),
+        central_offset=len(local) + compressed_size,
     )
     return local + compressed + central + eocd
 
 
 def deflate_boundary_archive(*, trailing_bytes: bytes = b"") -> bytes:
-    """Build a ZIP whose DEFLATE stream ends exactly on a 64 KiB boundary."""
+    """Build a ZIP whose DEFLATE stream ends exactly on a 64 KiB boundary.
+
+    Parameters
+    ----------
+    trailing_bytes : bytes
+        Bytes appended after the complete DEFLATE stream.
+
+    Returns
+    -------
+    bytes
+        The complete ZIP archive bytes.
+    """
     content = b"a" * _BOUNDARY_PAYLOAD_BYTES
     stored_block = (
         b"\x01" + struct.pack("<HH", len(content), 0xFFFF ^ len(content)) + content
@@ -152,7 +226,13 @@ def deflate_boundary_archive(*, trailing_bytes: bytes = b"") -> bytes:
 
 
 def invalid_deflate_archive() -> bytes:
-    """Build a ZIP whose DEFLATE payload is not a valid stream."""
+    """Build a ZIP whose DEFLATE payload is not a valid stream.
+
+    Returns
+    -------
+    bytes
+        The complete ZIP archive bytes.
+    """
     return deflate_member_archive(
         name=b"invalid.json",
         compressed=b"\xff\xff\xff\xff",
@@ -162,7 +242,18 @@ def invalid_deflate_archive() -> bytes:
 
 
 def high_ratio_output_boundary_archive(*, trailing_bytes: bytes = b"") -> bytes:
-    """Build a high-ratio ZIP expanding to 64 KiB plus one output byte."""
+    """Build a high-ratio ZIP expanding to 64 KiB plus one output byte.
+
+    Parameters
+    ----------
+    trailing_bytes : bytes
+        Bytes appended after the complete DEFLATE stream.
+
+    Returns
+    -------
+    bytes
+        The complete ZIP archive bytes.
+    """
     content = b"a" * (64 * 1024 + 1)
     compressor = zlib.compressobj(9, zlib.DEFLATED, -zlib.MAX_WBITS)
     compressed = compressor.compress(content) + compressor.flush()

@@ -156,6 +156,22 @@ def _mismatch_local_method(archive_bytes: bytearray) -> None:
     archive_bytes[local + 8 : local + 10] = (0).to_bytes(2, "little")
 
 
+def _set_local_patch_flag(archive_bytes: bytearray) -> None:
+    """Set the compressed-patched-data flag in the local header only."""
+    central = _central_record(archive_bytes)
+    local = int.from_bytes(archive_bytes[central + 42 : central + 46], "little")
+    flags = int.from_bytes(archive_bytes[local + 6 : local + 8], "little")
+    archive_bytes[local + 6 : local + 8] = (flags | 0x20).to_bytes(2, "little")
+
+
+def _corrupt_central_name_encoding(archive_bytes: bytearray) -> None:
+    """Mark the central name as UTF-8 and make it undecodable."""
+    central = _central_record(archive_bytes)
+    flags = int.from_bytes(archive_bytes[central + 8 : central + 10], "little")
+    archive_bytes[central + 8 : central + 10] = (flags | 0x800).to_bytes(2, "little")
+    archive_bytes[central + 46] = 0xFF
+
+
 @dc.dataclass(frozen=True, slots=True)
 class _MalformedMember:
     """Describe one malformed-member fixture and its expected rejection."""
@@ -242,6 +258,24 @@ class _MalformedMember:
                 error=ValueError,
             ),
             id="compressed-patch-flag",
+        ),
+        pytest.param(
+            _MalformedMember(
+                compression=zipfile.ZIP_DEFLATED,
+                mutate=_set_local_patch_flag,
+                match="local header",
+                error=ValueError,
+            ),
+            id="local-patch-flag",
+        ),
+        pytest.param(
+            _MalformedMember(
+                compression=zipfile.ZIP_DEFLATED,
+                mutate=_corrupt_central_name_encoding,
+                match="undecodable name",
+                error=zipfile.BadZipFile,
+            ),
+            id="undecodable-central-name",
         ),
         pytest.param(
             _MalformedMember(
@@ -335,6 +369,24 @@ def test_extract_rejects_trailing_bytes_after_a_high_ratio_stream(
     )
 
 
+def test_extract_validates_directory_entries_before_publishing(
+    tmp_path: pth.Path,
+) -> None:
+    """An invalid directory entry rejects the archive before any publication."""
+    archive_bytes = bytearray(_zip_bytes({"dir/": b"", "file.json": b"{}"}))
+    central = _central_record(archive_bytes)
+    local = int.from_bytes(archive_bytes[central + 42 : central + 46], "little")
+    archive_bytes[local : local + 4] = b"BAD!"
+
+    assert_extraction_rejected(
+        tmp_path,
+        bytes(archive_bytes),
+        limits=_limits(),
+        match="malformed local header",
+        error=zipfile.BadZipFile,
+    )
+
+
 def test_extract_rejects_invalid_deflate_data(tmp_path: pth.Path) -> None:
     """A zlib decoding failure is translated to BadZipFile."""
     assert_extraction_rejected(
@@ -372,7 +424,7 @@ def test_extract_caps_each_deflate_output_chunk(
             return self._inner.decompress(data, max_length)
 
     monkeypatch.setattr(
-        "benchmarks._archive_stream.zlib.decompressobj",
+        "benchmarks._archive_stream._new_decompressor",
         lambda *_args: _RecordingDecompressor(),
     )
 

@@ -151,6 +151,9 @@ def test_failed_archive_preserves_existing_outputs_property(
                 limits=archive_limits(),
             )
 
+        assert not (output_dir.parent / "escape.json").exists(), (
+            "a rejected traversal member must not write outside the output"
+        )
         assert existing.read_text(encoding="utf-8") == "keep", (
             "a failed archive must leave the existing content unchanged"
         )
