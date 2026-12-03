@@ -333,9 +333,10 @@ def extract_artefact_archive(
     Raises
     ------
     ValueError
-        If a member path escapes *output_dir*, or the archive exceeds a
-        member-count or expanded-byte ceiling. Nothing is published until
-        every member has been extracted and validated.
+        If a member path escapes *output_dir*, another extraction holds the
+        output-directory lock, or the archive exceeds a member-count or
+        expanded-byte ceiling. Nothing is published until every member has
+        been extracted and validated.
     zipfile.BadZipFile
         If *archive_bytes* is not a valid ZIP archive. Nothing is published.
     _RollbackIncompleteError
