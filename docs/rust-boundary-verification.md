@@ -698,7 +698,6 @@ default and recorded no samples; these two runs supersede it.
 | `cuprum-streams::pump_machine::kani_proofs::total_stays_monotonic_over_three_steps`    | passed, 0.87 s, 222 MiB peak, 14763 MiB min | passed, 0.53 s, 223 MiB peak, 14625 MiB min |
 | `cuprum-streams::pump_machine::kani_proofs::write_counts_bytes_and_latches_by_variant` | passed, 0.77 s, 218 MiB peak, 14771 MiB min | passed, 0.47 s, 223 MiB peak, 14626 MiB min |
 
-
 Evidence lands under `rust/target/boundary-verification/` and is archived by
 the workflow:
 
