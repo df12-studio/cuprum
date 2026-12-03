@@ -8,7 +8,6 @@ fallback, and rollback after a non-OSError failure.
 from __future__ import annotations
 
 import os
-import pathlib as pth
 import shutil
 import stat
 import sys
@@ -17,6 +16,7 @@ import typing as typ
 import pytest
 
 from benchmarks._archive_publication import _file_signature as _real_file_signature
+from benchmarks._archive_publication import _replace_path as _real_replace_path
 from benchmarks._artefact_archive import extract_artefact_archive
 from cuprum.unittests._artefact_archive_support import (
     archive_limits as _limits,
@@ -24,6 +24,9 @@ from cuprum.unittests._artefact_archive_support import (
 from cuprum.unittests._artefact_archive_support import (
     zip_bytes as _zip_bytes,
 )
+
+if typ.TYPE_CHECKING:
+    import pathlib as pth
 
 
 def test_extract_preserves_an_existing_file_when_a_later_member_fails(
@@ -205,7 +208,7 @@ def test_signature_failure_before_publish_preserves_existing(
 
     def flaky_signature(path: pth.Path) -> tuple[int, int, int] | None:
         """Fail when inspecting the staged payload."""
-        if path.parent.name == "payload":
+        if ".cuprum-" in path.name:
             msg = "signature unavailable"
             raise OSError(msg)
         return _real_file_signature(path)
@@ -291,7 +294,9 @@ def test_publication_falls_back_to_copy_without_hard_links(
         limits=_limits(),
     )
 
-    assert copies == [64 * 1024], "the fallback should copy with a bounded 64 KiB chunk"
+    assert copies == [64 * 1024, 64 * 1024], (
+        "payload and backup copies should each use a bounded 64 KiB chunk"
+    )
     assert existing.read_text(encoding="utf-8") == '{"new": true}', (
         "the copied backup should be removed after successful publication"
     )
@@ -310,15 +315,17 @@ def test_system_exit_during_publication_rolls_back(
         "a.json": b'{"new": true}',
         "b.json": b'{"second": true}',
     })
-    real_replace = pth.Path.replace
 
-    def interrupted_replace(self: pth.Path, target: pth.Path) -> pth.Path:
+    def interrupted_replace(source: pth.Path, destination: pth.Path) -> None:
         """Exit while publishing the second member."""
-        if self.name == "b.json":
+        if destination.name == "b.json":
             raise SystemExit(1)
-        return real_replace(self, target)
+        _real_replace_path(source, destination)
 
-    monkeypatch.setattr(pth.Path, "replace", interrupted_replace)
+    monkeypatch.setattr(
+        "benchmarks._archive_publication._replace_path",
+        interrupted_replace,
+    )
 
     with pytest.raises(SystemExit):
         extract_artefact_archive(

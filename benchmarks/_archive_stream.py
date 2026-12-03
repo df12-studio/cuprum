@@ -52,51 +52,12 @@ if typ.TYPE_CHECKING:
 
 
 _STREAM_CHUNK_BYTES = 64 * 1024
-_SUPPORTED_COMPRESSION_METHODS = frozenset({
-    zipfile.ZIP_STORED,
-    zipfile.ZIP_DEFLATED,
-})
-_LOCAL_HEADER_SIGNATURE = b"PK\x03\x04"
-_LOCAL_HEADER_BYTES = 30
-_ENCRYPTED_FLAG = 0x1
-_COMPRESSED_PATCH_FLAG = 0x20
-_STRONG_ENCRYPTION_FLAG = 0x40
-_UNSUPPORTED_FLAGS = _ENCRYPTED_FLAG | _COMPRESSED_PATCH_FLAG | _STRONG_ENCRYPTION_FLAG
-_UTF8_NAME_FLAG = 0x800
 _DEFLATE_WBITS = -zlib.MAX_WBITS
 
 
 def _new_decompressor(wbits: int) -> _Decompressor:
     """Create a decompressor through the extractor's own seam."""
     return zlib.decompressobj(wbits)
-
-
-def require_supported_compression(member: zipfile.ZipInfo) -> None:
-    """Reject encrypted or patched members and methods without a bounded reader.
-
-    Parameters
-    ----------
-    member : zipfile.ZipInfo
-        Central-directory record to validate.
-
-    Raises
-    ------
-    ValueError
-        If the member is encrypted, uses a patched-data flag, or declares a
-        compression method without a bounded reader.
-    """
-    if member.flag_bits & _UNSUPPORTED_FLAGS:
-        msg = (
-            f"archive member {member.filename!r} is encrypted or uses an "
-            "unsupported patched-data flag"
-        )
-        raise ValueError(msg)
-    if member.compress_type not in _SUPPORTED_COMPRESSION_METHODS:
-        msg = (
-            f"archive member {member.filename!r} uses unsupported compression "
-            f"method {member.compress_type}"
-        )
-        raise ValueError(msg)
 
 
 @dc.dataclass(slots=True)
@@ -148,104 +109,6 @@ class _MemberWrite:
             self.budget.limits.max_total_bytes - self.budget.total_bytes,
         )
         return min(max(remaining, 0) + 1, _STREAM_CHUNK_BYTES)
-
-
-def _decode_local_name(data: bytes, flags: int) -> str:
-    """Decode a local-header name with the ZIP general-purpose rules."""
-    encoding = "utf-8" if flags & _UTF8_NAME_FLAG else "cp437"
-    try:
-        return data.decode(encoding)
-    except UnicodeDecodeError as exc:
-        msg = "archive member has an undecodable local name"
-        raise zipfile.BadZipFile(msg) from exc
-
-
-def _require_matching_local_name(
-    archive_bytes: bytes,
-    member: zipfile.ZipInfo,
-    *,
-    name_length: int,
-) -> None:
-    """Reject a local header whose name differs from the central directory."""
-    name_start = member.header_offset + _LOCAL_HEADER_BYTES
-    local_name = archive_bytes[name_start : name_start + name_length]
-    local_flags = int.from_bytes(
-        archive_bytes[member.header_offset + 6 : member.header_offset + 8],
-        "little",
-    )
-    if _decode_local_name(local_name, local_flags) != member.orig_filename:
-        msg = f"archive member {member.filename!r} has a mismatched local name"
-        raise zipfile.BadZipFile(msg)
-
-
-def _require_matching_local_method(
-    archive_bytes: bytes,
-    member: zipfile.ZipInfo,
-) -> None:
-    """Reject unsupported local flags or a mismatched local method."""
-    local_flags = int.from_bytes(
-        archive_bytes[member.header_offset + 6 : member.header_offset + 8],
-        "little",
-    )
-    if local_flags & _UNSUPPORTED_FLAGS:
-        msg = (
-            f"archive member {member.filename!r} has an unsupported flag in its "
-            "local header"
-        )
-        raise ValueError(msg)
-    local_method = int.from_bytes(
-        archive_bytes[member.header_offset + 8 : member.header_offset + 10],
-        "little",
-    )
-    if local_method != member.compress_type:
-        msg = f"archive member {member.filename!r} has mismatched compression methods"
-        raise zipfile.BadZipFile(msg)
-
-
-def member_data(
-    archive_bytes: bytes,
-    member: zipfile.ZipInfo,
-    *,
-    data_end: int,
-) -> memoryview:
-    """Return a bounded view of *member*'s compressed data.
-
-    Parameters
-    ----------
-    archive_bytes : bytes
-        Raw archive bytes holding the local header and member data.
-    member : zipfile.ZipInfo
-        Central-directory entry whose local header must agree.
-    data_end : int
-        Exclusive upper bound for the member's compressed data; it is the
-        next local header or the central directory, whichever comes first.
-
-    Returns
-    -------
-    memoryview
-        A read-only view of the member's compressed bytes.
-
-    Raises
-    ------
-    ValueError
-        If the local header carries an unsupported flag.
-    zipfile.BadZipFile
-        If the local header, name, method, or member range is inconsistent.
-    """  # ruff: ignore[docstring-extraneous-exception] - helpers preserve these errors.
-    header = member.header_offset
-    if archive_bytes[header : header + 4] != _LOCAL_HEADER_SIGNATURE:
-        msg = f"archive member {member.filename!r} has a malformed local header"
-        raise zipfile.BadZipFile(msg)
-    _require_matching_local_method(archive_bytes, member)
-    name_length = int.from_bytes(archive_bytes[header + 26 : header + 28], "little")
-    extra_length = int.from_bytes(archive_bytes[header + 28 : header + 30], "little")
-    _require_matching_local_name(archive_bytes, member, name_length=name_length)
-    start = header + _LOCAL_HEADER_BYTES + name_length + extra_length
-    end = start + member.compress_size
-    if end > data_end:
-        msg = f"archive member {member.filename!r} extends past its member region"
-        raise zipfile.BadZipFile(msg)
-    return memoryview(archive_bytes)[start:end]
 
 
 def _stream_stored_member(compressed: memoryview, write: _MemberWrite) -> None:
@@ -329,8 +192,9 @@ def stream_member_to_disk(
     """Stream one archive member's compressed data into *sink*.
 
     The member's compression method and flags must already have passed
-    :func:`require_supported_compression`, and *compressed* must be the
-    bounded view returned by :func:`member_data`. A failure may leave bytes
+    :func:`benchmarks._archive_members.require_supported_compression`, and
+    *compressed* must be the bounded view returned by
+    :func:`benchmarks._archive_members.member_data`. A failure may leave bytes
     written so far in *sink*; the caller owns cleanup of that partial output.
 
     Parameters

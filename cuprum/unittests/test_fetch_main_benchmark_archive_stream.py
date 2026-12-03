@@ -10,7 +10,9 @@ import typing as typ
 import zipfile
 import zlib
 
-from benchmarks._artefact_archive import extract_artefact_archive
+import pytest
+
+from benchmarks._artefact_archive import ArchiveLimits, extract_artefact_archive
 from cuprum.unittests._artefact_archive_support import (
     archive_limits as _limits,
 )
@@ -19,13 +21,12 @@ from cuprum.unittests._artefact_archive_support import (
     deflate_boundary_archive,
     high_ratio_output_boundary_archive,
     invalid_deflate_archive,
+    streamed_member_archive,
 )
 from cuprum.unittests._artefact_archive_support import zip_bytes as _zip_bytes
 
 if typ.TYPE_CHECKING:
     import pathlib as pth
-
-    import pytest
 
 
 def test_extract_accepts_a_stream_ending_at_the_chunk_boundary(
@@ -43,14 +44,31 @@ def test_extract_accepts_a_stream_ending_at_the_chunk_boundary(
     )
 
 
-def test_extract_rejects_trailing_bytes_after_the_chunk_boundary(
+@pytest.mark.parametrize(
+    ("archive_bytes", "limits"),
+    [
+        pytest.param(
+            deflate_boundary_archive(trailing_bytes=b"\x00"),
+            _limits(max_member_bytes=70_000, max_total_bytes=70_000),
+            id="chunk-boundary",
+        ),
+        pytest.param(
+            high_ratio_output_boundary_archive(trailing_bytes=b"\x00"),
+            _limits(max_member_bytes=128 * 1024, max_total_bytes=128 * 1024),
+            id="high-ratio",
+        ),
+    ],
+)
+def test_extract_rejects_trailing_bytes_after_a_complete_stream(
     tmp_path: pth.Path,
+    archive_bytes: bytes,
+    limits: ArchiveLimits,
 ) -> None:
-    """Unread compressed bytes after a boundary-ending stream are rejected."""
+    """Unread compressed bytes after a complete stream are rejected."""
     assert_extraction_rejected(
         tmp_path,
-        deflate_boundary_archive(trailing_bytes=b"\x00"),
-        limits=_limits(max_member_bytes=70_000, max_total_bytes=70_000),
+        archive_bytes,
+        limits=limits,
         match="trailing",
         error=zipfile.BadZipFile,
     )
@@ -71,22 +89,6 @@ def test_extract_accepts_output_one_byte_over_the_chunk_boundary(
 
     assert [path.stat().st_size for path in extracted] == [64 * 1024 + 1], (
         "the member should publish all 64 KiB plus one output byte"
-    )
-
-
-def test_extract_rejects_trailing_bytes_after_a_high_ratio_stream(
-    tmp_path: pth.Path,
-) -> None:
-    """Trailing compressed bytes after a high-ratio stream are rejected."""
-    assert_extraction_rejected(
-        tmp_path,
-        high_ratio_output_boundary_archive(trailing_bytes=b"\x00"),
-        limits=_limits(
-            max_member_bytes=128 * 1024,
-            max_total_bytes=128 * 1024,
-        ),
-        match="trailing",
-        error=zipfile.BadZipFile,
     )
 
 
@@ -146,4 +148,79 @@ def test_extract_caps_each_deflate_output_chunk(
     assert limits, "the decompressor should have been called"
     assert all(0 < limit <= 64 * 1024 for limit in limits), (
         "each decompression call must request between 1 byte and one 64 KiB chunk"
+    )
+
+
+def _central_and_local(archive_bytes: bytearray) -> tuple[int, int]:
+    """Return the first central record and its local header offsets."""
+    central = archive_bytes.find(b"PK\x01\x02")
+    assert central >= 0, "fixture should contain a central directory record"
+    local = int.from_bytes(archive_bytes[central + 42 : central + 46], "little")
+    return central, local
+
+
+def _set_data_descriptor_flag(archive_bytes: bytearray) -> None:
+    """Declare a data descriptor without adding one."""
+    central, local = _central_and_local(archive_bytes)
+    for offset in (central + 8, local + 6):
+        flags = int.from_bytes(archive_bytes[offset : offset + 2], "little")
+        archive_bytes[offset : offset + 2] = (flags | 0x8).to_bytes(2, "little")
+
+
+def _data_descriptor_offset(archive_bytes: bytearray) -> int:
+    """Return the offset where the first member's descriptor should start."""
+    central, local = _central_and_local(archive_bytes)
+    name_length = int.from_bytes(archive_bytes[local + 26 : local + 28], "little")
+    extra_length = int.from_bytes(archive_bytes[local + 28 : local + 30], "little")
+    compressed = int.from_bytes(archive_bytes[central + 20 : central + 24], "little")
+    return local + 30 + name_length + extra_length + compressed
+
+
+def test_extract_accepts_a_streamed_member_with_a_data_descriptor(
+    tmp_path: pth.Path,
+) -> None:
+    """A member written with a data descriptor extracts normally."""
+    extracted = extract_artefact_archive(
+        archive_bytes=streamed_member_archive(),
+        output_dir=tmp_path / "output",
+        limits=_limits(),
+    )
+
+    assert [path.name for path in extracted] == ["streamed.json"], (
+        "the streamed member should be published"
+    )
+    assert extracted[0].read_bytes() == b'{"streamed": true}', (
+        "the streamed member should hold the archived bytes"
+    )
+
+
+def test_extract_rejects_a_missing_data_descriptor(tmp_path: pth.Path) -> None:
+    """A member that declares a descriptor must carry one."""
+    archive_bytes = bytearray(_zip_bytes({"member.json": b"a" * 64}))
+    _set_data_descriptor_flag(archive_bytes)
+
+    assert_extraction_rejected(
+        tmp_path,
+        bytes(archive_bytes),
+        limits=_limits(),
+        match="no data descriptor",
+        error=zipfile.BadZipFile,
+    )
+
+
+def test_extract_rejects_a_mismatched_data_descriptor(tmp_path: pth.Path) -> None:
+    """A descriptor whose CRC disagrees with the central record is rejected."""
+    archive_bytes = bytearray(streamed_member_archive())
+    descriptor = _data_descriptor_offset(archive_bytes)
+    assert bytes(archive_bytes[descriptor : descriptor + 4]) == b"PK\x07\x08", (
+        "fixture should carry a signed data descriptor"
+    )
+    archive_bytes[descriptor + 4] ^= 0xFF
+
+    assert_extraction_rejected(
+        tmp_path,
+        bytes(archive_bytes),
+        limits=_limits(),
+        match="mismatched data descriptor",
+        error=zipfile.BadZipFile,
     )

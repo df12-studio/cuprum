@@ -4532,12 +4532,13 @@ validated; understated, truncated, encrypted, and corrupt members are rejected;
 and nothing is published until every member has been staged. Extraction holds
 an exclusive advisory lock on the output directory, so a second fetch
 publishing into the same directory is rejected rather than interleaved.
-Publication hard-links existing destinations, or copies them with a bounded
-buffer where hard links are unsupported, replaces them atomically, and rolls
-back on failure. If a restore fails, the staging directory retains the backups
-and a manifest mapping each backup to its destination, and the raised error
-reports that directory. Module ownership for these paths is recorded in the
-[repository layout](repository-layout.md).
+Publication prepares a payload and a backup beside each destination,
+hard-linking existing files or copying them with a bounded buffer where hard
+links are unsupported, replaces each destination atomically, and rolls back on
+failure. If a restore fails, the staging directory retains a manifest mapping
+each backup to its destination; the backups remain beside the destinations, and
+the raised error reports the manifest directory. Module ownership for these
+paths is recorded in the [repository layout](repository-layout.md).
 
 - `benchmarks/_github_http.py` — authenticated GitHub request construction,
   bounded response reads, retries, and cross-origin redirect policy for

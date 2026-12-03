@@ -20,16 +20,13 @@ import zipfile
 from contextlib import contextmanager
 
 from benchmarks._archive_limits import ArchiveLimits, ExpansionBudget
+from benchmarks._archive_locks import exclusive_output_lock
+from benchmarks._archive_members import member_data, require_supported_compression
 from benchmarks._archive_publication import (
     RollbackIncompleteError,
-    exclusive_output_lock,
     publish_staged_outputs,
 )
-from benchmarks._archive_stream import (
-    member_data,
-    require_supported_compression,
-    stream_member_to_disk,
-)
+from benchmarks._archive_stream import stream_member_to_disk
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -292,6 +289,12 @@ def _stage_artefact_members(
                 archive_name=member.filename,
             )
             staged = payload_dir / destination.relative_to(output_root)
+            if staged.exists():
+                msg = (
+                    f"archive member {member.filename!r} collides with an "
+                    f"earlier member at {staged.relative_to(payload_dir)!s}"
+                )
+                raise ValueError(msg)
             staged.parent.mkdir(parents=True, exist_ok=True)
             with staged.open("wb") as sink:
                 stream_member_to_disk(compressed, member, sink, budget)

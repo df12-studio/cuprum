@@ -263,3 +263,51 @@ def high_ratio_output_boundary_archive(*, trailing_bytes: bytes = b"") -> bytes:
         content_size=len(content),
         checksum=zlib.crc32(content),
     )
+
+
+class _UnseekableSink:
+    """Collect archive bytes from a stream that cannot seek."""
+
+    def __init__(self) -> None:
+        self._buffer = bytearray()
+        self._closed = False
+
+    def seekable(self) -> bool:
+        """Report that the stream cannot seek, forcing data descriptors."""
+        return False
+
+    def writable(self) -> bool:
+        """Report that the stream accepts writes."""
+        return True
+
+    def write(self, data: bytes | bytearray | memoryview) -> int:
+        """Append *data* and return its length."""
+        self._buffer.extend(data)
+        return len(data)
+
+    def flush(self) -> None:
+        """Accept a flush without action."""
+
+    def close(self) -> None:
+        """Mark the sink as closed."""
+        self._closed = True
+
+    @property
+    def closed(self) -> bool:
+        """Report whether the sink is closed."""
+        return self._closed
+
+    def getvalue(self) -> bytes:
+        """Return the collected bytes."""
+        return bytes(self._buffer)
+
+
+def streamed_member_archive(
+    name: str = "streamed.json",
+    data: bytes = b'{"streamed": true}',
+) -> bytes:
+    """Return a ZIP whose deflated member uses a data descriptor."""
+    sink = _UnseekableSink()
+    with zipfile.ZipFile(sink, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(name, data)
+    return sink.getvalue()

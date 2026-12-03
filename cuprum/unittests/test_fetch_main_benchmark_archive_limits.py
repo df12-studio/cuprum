@@ -294,12 +294,12 @@ def test_extract_removes_partial_outputs_after_a_write_failure(
 ) -> None:
     """A member colliding with an existing directory fails and cleans up."""
     archive_bytes = _zip_bytes({
-        "nested/child.json": b'{"child": true}',
         "nested": b"not-a-directory",
+        "nested/child.json": b'{"child": true}',
     })
     output_dir = tmp_path / "output"
 
-    with pytest.raises(OSError, match=r"directory|denied"):
+    with pytest.raises(OSError, match=r"File exists|directory|denied"):
         extract_artefact_archive(
             archive_bytes=archive_bytes,
             output_dir=output_dir,
