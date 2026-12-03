@@ -45,9 +45,12 @@ _ZIP64_SENTINEL_32 = 0xFFFFFFFF
 _ZIP64_LOCATOR_SIGNATURE = b"PK\x06\x07"
 _ZIP64_LOCATOR_BYTES = 20
 
-# Module-local factories keep test doubles scoped to this extractor rather than
-# replacing the shared standard-library modules.
-_open_zip = zipfile.ZipFile
+
+def _open_zip(source: typ.IO[bytes]) -> zipfile.ZipFile:
+    """Open an archive through the extractor's own construction seam."""
+    return zipfile.ZipFile(source)
+
+
 _DEFAULT_ARCHIVE_LIMITS = ArchiveLimits()
 
 

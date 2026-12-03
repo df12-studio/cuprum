@@ -63,9 +63,11 @@ _STRONG_ENCRYPTION_FLAG = 0x40
 _UNSUPPORTED_FLAGS = _ENCRYPTED_FLAG | _COMPRESSED_PATCH_FLAG | _STRONG_ENCRYPTION_FLAG
 _UTF8_NAME_FLAG = 0x800
 _DEFLATE_WBITS = -zlib.MAX_WBITS
-# A module-local factory keeps test doubles scoped to this extractor rather
-# than replacing the shared standard-library `zlib` binding.
-_new_decompressor = zlib.decompressobj
+
+
+def _new_decompressor(wbits: int) -> _Decompressor:
+    """Create a decompressor through the extractor's own seam."""
+    return zlib.decompressobj(wbits)
 
 
 @dc.dataclass(frozen=True, slots=True)
