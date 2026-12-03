@@ -234,53 +234,6 @@ def test_keyboard_interrupt_rolls_back_publication(
     )
 
 
-def test_second_interrupt_retains_recovery_backups(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: pth.Path,
-) -> None:
-    """An interrupt during rollback keeps the staging backups."""
-    output_dir = tmp_path / "output"
-    output_dir.mkdir()
-    existing = output_dir / "a.json"
-    existing.write_text("keep", encoding="utf-8")
-    archive_bytes = _zip_bytes({
-        "a.json": b'{"new": true}',
-        "b.json": b'{"second": true}',
-    })
-    real_replace = pth.Path.replace
-
-    def flaky_replace(self: pth.Path, target: pth.Path) -> pth.Path:
-        """Fail the second publication."""
-        if self.name == "b.json":
-            msg = "publication failed"
-            raise OSError(msg)
-        return real_replace(self, target)
-
-    def interrupt_rollback(*_args: object, **_kwargs: object) -> list[OSError]:
-        """Interrupt the rollback attempt."""
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr(pth.Path, "replace", flaky_replace)
-    monkeypatch.setattr(
-        "benchmarks._archive_publication._rollback_outputs",
-        interrupt_rollback,
-    )
-
-    with pytest.raises(RuntimeError, match="rollback incomplete"):
-        extract_artefact_archive(
-            archive_bytes=archive_bytes,
-            output_dir=output_dir,
-            limits=_limits(),
-        )
-
-    staging_dirs = list(output_dir.glob(".artefact-*"))
-    assert len(staging_dirs) == 1, "the staging directory must be retained"
-    backup = staging_dirs[0] / "backup" / "backup-0"
-    assert backup.read_text(encoding="utf-8") == "keep", (
-        "the backup must remain recoverable after a second interrupt"
-    )
-
-
 @pytest.mark.skipif(
     sys.platform == "win32",
     reason="Windows does not preserve POSIX permission bits",
@@ -333,4 +286,73 @@ def test_copy_fallback_restores_original_file_metadata(
     )
     assert restored.st_mtime_ns == original.st_mtime_ns, (
         "the copied backup should preserve the original mtime"
+    )
+
+
+def _assert_interrupted_rollback_retains_backups(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+    *,
+    interruption: BaseException,
+) -> None:
+    """Assert an interrupted rollback keeps the staging backups."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    existing = output_dir / "a.json"
+    existing.write_text("keep", encoding="utf-8")
+    archive_bytes = _zip_bytes({
+        "a.json": b'{"new": true}',
+        "b.json": b'{"second": true}',
+    })
+    real_replace = pth.Path.replace
+
+    def flaky_replace(self: pth.Path, target: pth.Path) -> pth.Path:
+        """Fail the second publication so rollback starts."""
+        if self.name == "b.json":
+            msg = "publication failed"
+            raise OSError(msg)
+        return real_replace(self, target)
+
+    def interrupt_rollback(*_args: object, **_kwargs: object) -> list[OSError]:
+        """Interrupt the rollback attempt."""
+        raise interruption
+
+    monkeypatch.setattr(pth.Path, "replace", flaky_replace)
+    monkeypatch.setattr(
+        "benchmarks._archive_publication._rollback_outputs",
+        interrupt_rollback,
+    )
+
+    with pytest.raises(RuntimeError, match="rollback incomplete"):
+        extract_artefact_archive(
+            archive_bytes=archive_bytes,
+            output_dir=output_dir,
+            limits=_limits(),
+        )
+
+    staging_dirs = list(output_dir.glob(".artefact-*"))
+    assert len(staging_dirs) == 1, "the staging directory must be retained"
+    backup = staging_dirs[0] / "backup" / "backup-0"
+    assert backup.read_text(encoding="utf-8") == "keep", (
+        "the backup must remain recoverable after an interrupted rollback"
+    )
+
+
+@pytest.mark.parametrize(
+    "interruption",
+    [
+        pytest.param(KeyboardInterrupt(), id="keyboard-interrupt"),
+        pytest.param(SystemExit(1), id="system-exit"),
+    ],
+)
+def test_interrupted_rollback_retains_recovery_backups(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+    interruption: BaseException,
+) -> None:
+    """Any interruption during rollback keeps the staging backups."""
+    _assert_interrupted_rollback_retains_backups(
+        monkeypatch,
+        tmp_path,
+        interruption=interruption,
     )

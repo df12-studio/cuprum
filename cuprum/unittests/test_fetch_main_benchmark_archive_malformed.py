@@ -84,6 +84,18 @@ def _central_record(archive_bytes: bytearray) -> int:
     return central
 
 
+def _local_header_offset(archive_bytes: bytes | bytearray, central: int) -> int:
+    """Return the local-header offset declared by a central record."""
+    return int.from_bytes(archive_bytes[central + 42 : central + 46], "little")
+
+
+def _member_data_start(archive_bytes: bytes | bytearray, local: int) -> int:
+    """Return the offset where a member's file data begins."""
+    name_length = int.from_bytes(archive_bytes[local + 26 : local + 28], "little")
+    extra_length = int.from_bytes(archive_bytes[local + 28 : local + 30], "little")
+    return local + 30 + name_length + extra_length
+
+
 def _truncate_deflate(archive_bytes: bytearray) -> None:
     """Shorten the declared compressed size to truncate the stream."""
     central = _central_record(archive_bytes)
@@ -94,7 +106,7 @@ def _corrupt_crc(archive_bytes: bytearray) -> None:
     """Replace the member CRC with a mismatching value."""
     central = _central_record(archive_bytes)
     archive_bytes[central + 16 : central + 20] = (0).to_bytes(4, "little")
-    local = int.from_bytes(archive_bytes[central + 42 : central + 46], "little")
+    local = _local_header_offset(archive_bytes, central)
     archive_bytes[local + 14 : local + 18] = (0).to_bytes(4, "little")
 
 
@@ -108,38 +120,36 @@ def _mark_encrypted(archive_bytes: bytearray) -> None:
     """Set the encryption flag in both headers."""
     central = _central_record(archive_bytes)
     archive_bytes[central + 8 : central + 10] = (1).to_bytes(2, "little")
-    local = int.from_bytes(archive_bytes[central + 42 : central + 46], "little")
+    local = _local_header_offset(archive_bytes, central)
     archive_bytes[local + 6 : local + 8] = (1).to_bytes(2, "little")
 
 
 def _corrupt_stored_payload(archive_bytes: bytearray) -> None:
     """Flip a STORED payload byte without changing the declared sizes."""
     central = _central_record(archive_bytes)
-    local = int.from_bytes(archive_bytes[central + 42 : central + 46], "little")
-    name_length = int.from_bytes(archive_bytes[local + 26 : local + 28], "little")
-    extra_length = int.from_bytes(archive_bytes[local + 28 : local + 30], "little")
-    data_start = local + 30 + name_length + extra_length
+    local = _local_header_offset(archive_bytes, central)
+    data_start = _member_data_start(archive_bytes, local)
     archive_bytes[data_start] ^= 0xFF
 
 
 def _mismatch_local_name(archive_bytes: bytearray) -> None:
     """Change the local filename without touching the central directory."""
     central = _central_record(archive_bytes)
-    local = int.from_bytes(archive_bytes[central + 42 : central + 46], "little")
+    local = _local_header_offset(archive_bytes, central)
     archive_bytes[local + 30] = ord("b")
 
 
 def _clear_local_utf8_flag(archive_bytes: bytearray) -> None:
     """Clear the UTF-8 filename flag in the local header only."""
     central = _central_record(archive_bytes)
-    local = int.from_bytes(archive_bytes[central + 42 : central + 46], "little")
+    local = _local_header_offset(archive_bytes, central)
     archive_bytes[local + 6 : local + 8] = (0).to_bytes(2, "little")
 
 
 def _set_compressed_patch_flag(archive_bytes: bytearray) -> None:
     """Set the compressed-patched-data flag in both headers."""
     central = _central_record(archive_bytes)
-    local = int.from_bytes(archive_bytes[central + 42 : central + 46], "little")
+    local = _local_header_offset(archive_bytes, central)
     for offset in (central + 8, local + 6):
         flags = int.from_bytes(archive_bytes[offset : offset + 2], "little")
         archive_bytes[offset : offset + 2] = (flags | 0x20).to_bytes(2, "little")
@@ -148,14 +158,14 @@ def _set_compressed_patch_flag(archive_bytes: bytearray) -> None:
 def _mismatch_local_method(archive_bytes: bytearray) -> None:
     """Declare a different compression method in the local header."""
     central = _central_record(archive_bytes)
-    local = int.from_bytes(archive_bytes[central + 42 : central + 46], "little")
+    local = _local_header_offset(archive_bytes, central)
     archive_bytes[local + 8 : local + 10] = (0).to_bytes(2, "little")
 
 
 def _set_local_patch_flag(archive_bytes: bytearray) -> None:
     """Set the compressed-patched-data flag in the local header only."""
     central = _central_record(archive_bytes)
-    local = int.from_bytes(archive_bytes[central + 42 : central + 46], "little")
+    local = _local_header_offset(archive_bytes, central)
     flags = int.from_bytes(archive_bytes[local + 6 : local + 8], "little")
     archive_bytes[local + 6 : local + 8] = (flags | 0x20).to_bytes(2, "little")
 
@@ -309,7 +319,7 @@ def test_extract_validates_directory_entries_before_publishing(
     """An invalid directory entry rejects the archive before any publication."""
     archive_bytes = bytearray(_zip_bytes({"dir/": b"", "file.json": b"{}"}))
     central = _central_record(archive_bytes)
-    local = int.from_bytes(archive_bytes[central + 42 : central + 46], "little")
+    local = _local_header_offset(archive_bytes, central)
     archive_bytes[local : local + 4] = b"BAD!"
 
     assert_extraction_rejected(
@@ -327,10 +337,8 @@ def test_extract_validates_directory_payloads_before_publishing(
     """A damaged directory member rejects the archive before publication."""
     archive_bytes = bytearray(_zip_bytes({"dir/": b"x", "file.json": b"{}"}))
     central = _central_record(archive_bytes)
-    local = int.from_bytes(archive_bytes[central + 42 : central + 46], "little")
-    name_length = int.from_bytes(archive_bytes[local + 26 : local + 28], "little")
-    extra_length = int.from_bytes(archive_bytes[local + 28 : local + 30], "little")
-    data_start = local + 30 + name_length + extra_length
+    local = _local_header_offset(archive_bytes, central)
+    data_start = _member_data_start(archive_bytes, local)
     archive_bytes[data_start] ^= 0xFF
 
     assert_extraction_rejected(
@@ -371,15 +379,7 @@ def test_extract_rejects_member_data_overlapping_the_next_member(
     )
     second_local = archive_bytes.find(b"PK\x03\x04", first_local + 4)
     assert second_local > first_local, "fixture should hold two local headers"
-    name_length = int.from_bytes(
-        archive_bytes[first_local + 26 : first_local + 28],
-        "little",
-    )
-    extra_length = int.from_bytes(
-        archive_bytes[first_local + 28 : first_local + 30],
-        "little",
-    )
-    data_start = first_local + 30 + name_length + extra_length
+    data_start = _member_data_start(archive_bytes, first_local)
     overlap = second_local - data_start + 1
     archive_bytes[first_central + 20 : first_central + 24] = overlap.to_bytes(
         4,

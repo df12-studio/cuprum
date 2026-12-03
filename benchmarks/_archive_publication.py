@@ -331,7 +331,7 @@ def _rollback_published(
     """Undo this run, retaining staging when any destination cannot be restored."""
     try:
         failures = _rollback_outputs(progress.published, backups)
-    except KeyboardInterrupt:
+    except BaseException:  # ruff: ignore[blind-except] - interruptions must retain staging.
         raise RollbackIncompleteError(staging_dir) from cause
     _remove_created_directories(progress.created)
     if failures:
@@ -357,10 +357,8 @@ def publish_staged_outputs(
 
     Raises
     ------
-    OSError
+    BaseException
         Re-raised after every published destination is rolled back.
-    KeyboardInterrupt
-        Re-raised after rollback completes.
     RollbackIncompleteError
         If rollback cannot restore a destination; the staging directory, its
         backups, and their manifest are retained for manual recovery.
@@ -379,7 +377,7 @@ def publish_staged_outputs(
                 output_root=output_root,
                 progress=progress,
             )
-    except (OSError, KeyboardInterrupt) as exc:
+    except BaseException as exc:
         _rollback_published(
             progress,
             backups,

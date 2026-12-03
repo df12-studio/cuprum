@@ -1,13 +1,14 @@
 """Regression tests for benchmark artefact publication.
 
 These cases pin the successful replacement path, staging collisions, the
-exclusive output lock, permission preservation, and the bounded-copy backup
-fallback.
+exclusive output lock, permission preservation, the bounded-copy backup
+fallback, and rollback after a non-OSError failure.
 """
 
 from __future__ import annotations
 
 import os
+import pathlib as pth
 import shutil
 import stat
 import sys
@@ -23,9 +24,6 @@ from cuprum.unittests._artefact_archive_support import (
 from cuprum.unittests._artefact_archive_support import (
     zip_bytes as _zip_bytes,
 )
-
-if typ.TYPE_CHECKING:
-    import pathlib as pth
 
 
 def test_extract_preserves_an_existing_file_when_a_later_member_fails(
@@ -296,4 +294,42 @@ def test_publication_falls_back_to_copy_without_hard_links(
     assert copies == [64 * 1024], "the fallback should copy with a bounded 64 KiB chunk"
     assert existing.read_text(encoding="utf-8") == '{"new": true}', (
         "the copied backup should be removed after successful publication"
+    )
+
+
+def test_system_exit_during_publication_rolls_back(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """A non-OSError failure still rolls back published destinations."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    existing = output_dir / "a.json"
+    existing.write_text("keep", encoding="utf-8")
+    archive_bytes = _zip_bytes({
+        "a.json": b'{"new": true}',
+        "b.json": b'{"second": true}',
+    })
+    real_replace = pth.Path.replace
+
+    def interrupted_replace(self: pth.Path, target: pth.Path) -> pth.Path:
+        """Exit while publishing the second member."""
+        if self.name == "b.json":
+            raise SystemExit(1)
+        return real_replace(self, target)
+
+    monkeypatch.setattr(pth.Path, "replace", interrupted_replace)
+
+    with pytest.raises(SystemExit):
+        extract_artefact_archive(
+            archive_bytes=archive_bytes,
+            output_dir=output_dir,
+            limits=_limits(),
+        )
+
+    assert existing.read_text(encoding="utf-8") == "keep", (
+        "SystemExit should not skip the rollback of earlier destinations"
+    )
+    assert not list(output_dir.glob(".artefact-*")), (
+        "a completed rollback should remove the staging directory"
     )
