@@ -2,7 +2,7 @@
 
 This module is the access layer only: it imports ``cuprum._streams_rs`` and
 ``cuprum._rust_backend_native``, describes the operations each must provide,
-and offers the five independently callable consume variants. It does not judge
+and offers up to eight independently callable consume variants. It does not judge
 the text they return.
 
 ``tests/helpers/consume_boundary_oracle.py`` is its only caller. That split is
@@ -119,12 +119,31 @@ def _call_native_consumer(
     return modules.native.rust_consume_stream(native_fd, buffer_size=buffer_size)
 
 
+#: Payloads above this size stay on their generated buffer. A one-byte read
+#: schedule would add one syscall per byte to a megabyte-scale witness, which
+#: is a throughput test rather than a boundary test.
+_SINGLE_BYTE_PAYLOAD_LIMIT = 4096
+
+
 def native_consumers(
     modules: NativeModules,
     buffer_size: int,
+    payload_size: int,
 ) -> tuple[tuple[str, cabc.Callable[[int], object]], ...]:
-    """Return independently callable wrapper and direct-native variants."""
-    return (
+    """Return independently callable wrapper and direct-native variants.
+
+    The generated buffer crosses the wrapper and the extension directly. For
+    payloads small enough to keep the schedule bounded, single-byte variants
+    force a multibyte scalar to straddle every read boundary. Comparing both
+    layers keeps a wrapper-only regression from hiding behind an otherwise
+    correct extension call.
+
+    Returns
+    -------
+    tuple[tuple[str, cabc.Callable[[int], object]], ...]
+        The labelled consumer callables to compare.
+    """
+    variants: list[tuple[str, cabc.Callable[[int], object]]] = [
         (
             "wrapper omitted buffer",
             functools.partial(modules.streams_rs.rust_consume_stream),
@@ -146,4 +165,22 @@ def native_consumers(
             "direct native explicit default",
             functools.partial(consume_direct, modules, buffer_size=65536),
         ),
-    )
+        (
+            "direct native generated buffer",
+            functools.partial(consume_direct, modules, buffer_size=buffer_size),
+        ),
+    ]
+    if payload_size <= _SINGLE_BYTE_PAYLOAD_LIMIT:
+        variants.extend((
+            (
+                "wrapper single-byte buffer",
+                functools.partial(
+                    modules.streams_rs.rust_consume_stream, buffer_size=1
+                ),
+            ),
+            (
+                "direct native single-byte buffer",
+                functools.partial(consume_direct, modules, buffer_size=1),
+            ),
+        ))
+    return tuple(variants)

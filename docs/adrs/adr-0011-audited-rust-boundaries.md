@@ -97,12 +97,16 @@ therefore invokes the pinned Verus binary directly.
 Kani `0.67.0` with compiler `rustc 1.93.0-nightly (53732d5e0 2025-11-20)` and
 CBMC `6.8.0` passed 7 native harnesses with 0 failures in the final native run;
 see `/tmp/issue379-round27-kani-native.log`. The 11 safe-policy/decoder
-harnesses remain current and passed in the complete run recorded at
-`/tmp/issue379-round24-kani.log`. The native ownership bounds enumerate
-`Normal` and `Error` exits, and the repeated-borrow harness limits borrows to
-three with `#[kani::unwind(4)]`; the remaining symbolic and fixed domains are
-recorded in the verification matrix. These are bounded results, not an
-unbounded proof. Miri `nightly-2026-08-07` uses
+harnesses passed in the complete run recorded at
+`/tmp/issue379-round24-kani.log`, which is historical evidence. The
+[2026-12-02 addendum](#addendum-2026-12-02-encoding_rs-owns-incremental-utf-8-replacement)
+records that the six decoder harnesses in that count were retired when
+`encoding_rs` replaced the custom decoder; the six pump-machine harnesses
+remain current. The historical count above is preserved as recorded. The native
+ownership bounds enumerate `Normal` and `Error` exits, and the repeated-borrow
+harness limits borrows to three with `#[kani::unwind(4)]`; the remaining
+symbolic and fixed domains are recorded in the verification matrix. These are
+bounded results, not an unbounded proof. Miri `nightly-2026-08-07` uses
 `rustc 1.99.0-nightly (84b36a78a 2026-08-06)` and passed all 13 isolated native
 tests with zero ignored in `/tmp/issue379-round27-miri.log`. PyO3, unshimmed
 `libc::splice`, and unsupported operating-system representations remain
@@ -335,3 +339,29 @@ share the transport's status flags. A failed acquisition resumes the reader and
 falls back to the Python pump without draining; a drain failure or cancellation
 closes the unactivated pair exactly once and resumes the reader. The
 descriptor-reuse regression covers this contract.
+
+## Addendum (2026-12-02): `encoding_rs` owns incremental UTF-8 replacement
+
+Issue [#758] replaces Cuprum's custom incremental UTF-8 replacement decoder with
+`encoding_rs` 0.8.44. The dependency owns incomplete-tail retention,
+replacement decisions, and EOF flushing; `cuprum-streams` retains only the
+stream policy around it. The decoder is created with
+`new_decoder_without_bom_handling`, so a leading UTF-8 BOM is preserved as
+U+FEFF, matching Python's `utf-8` codec. The wrapper sizes a bounded output
+scratch from the worst case, appends the produced UTF-8 fallibly, retries
+`OutputFull` with the unconsumed input, and reports a typed stall if a retry
+makes no progress.
+
+`encoding_rs` requires Rust 1.88, so the workspace `rust-version`, root
+toolchain pin, and MSRV routes move to 1.88.0. The dependency is licensed
+`(Apache-2.0 OR MIT) AND BSD-3-Clause`, compatible with Cuprum's ISC licence,
+and its internal unsafe is treated as third-party trusted code rather than as
+Cuprum's audited unsafe surface. The former decoder Kani harnesses are
+historical evidence for deleted code; they are not proofs of the dependency.
+Differential tests against CPython, Miri interpretation of the paths reached,
+and the existing native boundary checks replace that claim. Native consume
+remains outside the production dispatch path, pending issue [#314]; broader
+verification coverage remains tracked by issue [#233].
+
+[#314]: https://github.com/leynos/cuprum/issues/314
+[#758]: https://github.com/leynos/cuprum/issues/758

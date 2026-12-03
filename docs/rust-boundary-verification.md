@@ -12,13 +12,16 @@ scope.
 
 The implemented architecture has two Rust libraries behind the original
 extension crate. `cuprum-streams` owns safe stream policy, pump state
-transitions, error classification, and checked UTF-8 decoding, and enforces
+transitions, error classification, and the policy wrapper around the
+`encoding_rs` incremental UTF-8 replacement decoder, and enforces
 `unsafe_code = "forbid"` for library and test targets. `cuprum-native-io` owns
 the smallest necessary descriptor/handle and syscall surface. The existing
 `cuprum-rust` crate remains the thin PyO3/maturin integration crate and is the
 only caller of the raw-resource constructors. The approved unsafe-bearing crate
 set is therefore `cuprum-native-io` and the PyO3 integration boundary in
-`cuprum-rust`; `cuprum-streams` is the safe crate.
+`cuprum-rust`; `cuprum-streams` is the safe crate. Since issue [#758], that
+crate delegates incremental UTF-8 replacement to `encoding_rs` 0.8.44, which
+sets the workspace's Rust 1.88.0 floor.
 
 No row below is proof that the target architecture or its verification is
 complete. “Existing coverage” describes baseline tests or models; “gap” is work
@@ -54,13 +57,21 @@ forbidding unsafe code there would reject valid native work. The current split
 keeps the lint on `cuprum-streams`, including its test and helper targets, and
 confines raw-resource construction to the two approved boundaries.
 
+The baseline `str::from_utf8_unchecked` row was retired when the decoder moved
+to a checked conversion. The checked decoder was itself replaced by
+`encoding_rs` 0.8.44 for issue [#758]; the current decoder has no Cuprum-owned
+unsafe operations. The dependency's internal unsafe is recorded in
+[Dependency boundary: `encoding_rs`](#dependency-boundary-encoding_rs).
+
+[#758]: https://github.com/leynos/cuprum/issues/758
+
 ## Current split
 
 Table 2. Current crate responsibilities and safe/unsafe surfaces.
 
 | Crate                   | Current responsibility                                                                                                                                                                                            | Unsafe policy and boundary                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rust/cuprum-streams`   | Safe stream orchestration, read/write and Linux `splice` policy, pump state machine, errors, and checked UTF-8 replacement.                                                                                       | `#![forbid(unsafe_code)]` at the crate root and in compile-contract tests. Unix receives `AsStream`/`OwnedStream`; Windows pump receives synchronous-stream capabilities and consume receives a borrowed CRT descriptor from the native boundary.                                                                                                                                                                                                                                                                                                                                         |
+| `rust/cuprum-streams`   | Safe stream orchestration, read/write and Linux `splice` policy, pump state machine, errors, and the policy wrapper around `encoding_rs` UTF-8 replacement decoding.                                              | `#![forbid(unsafe_code)]` at the crate root and in compile-contract tests. Unix receives `AsStream`/`OwnedStream`; Windows pump receives synchronous-stream capabilities and consume receives a borrowed CRT descriptor from the native boundary. The `encoding_rs` engine contains internal unsafe for its SIMD paths; that code is a trusted third-party dependency, not part of Cuprum's audited source surface.                                                                                                                                                                       |
 | `rust/cuprum-native-io` | Lifetime-bound OS borrows, unique writer adoption, single read/write/splice and Windows CRT `_read` calls, checked native progress, Unix and Windows pipe fixtures, and close observation for native regressions. | Approved unsafe-bearing crate. Windows `SynchronousBorrowedStream` distinguishes a live borrow from a handle established as non-overlapped and synchronous. `adopt_writer` and `borrow_reader` are unsafe integration constructors with caller obligations. The CRT reader has no unsafe constructor: `duplicate_crt_reader` establishes owned, binary-mode descriptor state behind a safe signature, and `OwnedCrtFileDescriptor::as_borrowed` lends it under a lifetime. Every unsafe block has a local safety comment, and the crate denies unsafe operations inside unsafe functions. |
 | `rust/cuprum-rust`      | Original `cdylib`/PyO3 module, argument validation, GIL release, error conversion, and the raw Python hand-off.                                                                                                   | Approved integration boundary. Unix calls `adopt_writer` and `borrow_reader`; Windows pump rejects raw handles, while consume duplicates its CRT descriptor into an owned binary-mode resource and lends that to the detached operation.                                                                                                                                                                                                                                                                                                                                                  |
 
@@ -317,8 +328,7 @@ and the `CI` run 35004943782 succeeded with its
 `Extension-gated tests (Windows Python/Rust boundary)` and
 `Extension-gated tests (Python/Rust boundary)` jobs. The boundary workflow's
 `extended` Kani/Miri job is skipped on pull requests by design, so these hosted
-runs add no Kani/Miri coverage. The second CodeRabbit review remains pending;
-the first review passed with 0 findings.
+runs add no Kani/Miri coverage.
 
 The current boundary contract is distinct from Round 35's historical nine-probe
 run. It discovers all automatic and explicitly configured Cargo target roots,
@@ -330,13 +340,13 @@ integration-test, and benchmark targets.
 records the implementation evolution, including Cargo's automatic-target
 switches and the I/O boundary around discovery.
 
-| Boundary and production surface                            | Property                                                                                                                                                                                                                                                                                     | Selected tool and executed subject                                                                                                                                                                                                                                                                           | Assumptions and bounds                                                                                                                                                                                                                                                                                | Native or integration evidence                                                                                                                                                                  | Status and limitation                                                                                                                                                                                                                                                                                                                                                           |
-| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `cuprum-native-io` borrowed and owned Unix/Windows handles | Borrowed readers remain caller-owned; transferred writers close once on normal, error, and real unwind; no released/reused descriptor is touched. Windows synchronous I/O additionally requires `SynchronousBorrowedStream`, so a live generic handle cannot enter `read_once`/`write_once`. | Kani exercises the production `with_owned_writer` drop counter where Verus cannot represent OS handles or destructors. Miri also interprets the stream crate's safe `with_owned_writer` crossing with an in-memory writer. The direct Verus resource assessment is recorded below.                           | Valid-live-resource, unique-transfer, no-concurrent-close, and Windows non-overlapped I/O remain caller contracts. Kani's symbolic exit is bounded and has coverage witnesses. The writer callback receives an immutable reference, so it cannot replace or move the owned resource out of the scope. | Native Windows tests cover the accepted synchronous-pipe path and real unwind. The compile-fail contract rejects a generic borrowed handle. Hosted runtime execution remains separate evidence. | Round 27 Kani passed 7 native harnesses; the latest `make boundary-miri` run passed 13 `cuprum-native-io` tests and 67 `cuprum-streams` tests, all with 0 ignored; the fault harness detected all 4 mutations. No runtime overlapped-handle fixture is retained because it is cumbersome and unstable in CI; the compile-time capability boundary remains the regression guard. |
-| `cuprum-native-io` read/write kernels                      | Buffers expose only initialized in-bounds bytes; short reads/writes, `EINTR`, zero progress, and checked byte accounting preserve valid state.                                                                                                                                               | Verus verifies the exact production `progress.rs` bodies rendered by `scripts/render_boundary_proofs.py`; Kani checks the production progress kernels and ownership seam.                                                                                                                                    | `checked_progress` rejects overflow and oversized lengths; `record_write_progress` commits tail/count only after both checks. Aggregate pump/consume tracing counts retain saturating-add semantics, so they are not exact beyond `u64::MAX`.                                                         | Round 35 Rust checks covered 115/115 tests with no skips. Hosted Windows/macOS runtime execution was green in CI.                                                                               | Verus passed 2 functions with 0 errors; Kani/Miri and native tests remain scoped as recorded above. Neither verifier proves syscall effects.                                                                                                                                                                                                                                    |
-| Linux `splice` adapter and fallback policy                 | Unsupported descriptors fall back; partial/interrupted transfers and broken-pipe drain preserve bytes and termination.                                                                                                                                                                       | Kani/Verus cover the typed decision, progress, and accumulation seams; the kernel call itself is external. Miri interprets the closure-driven fallback and accumulation seams but excludes unshimmed `libc::splice`.                                                                                         | Syscall return/error guarantees, symbolic chunk and trace bounds, and non-vacuity witnesses are explicit assumptions or bounds.                                                                                                                                                                       | Round 35 local Rust and native checks passed; hosted Windows/macOS runtime execution was green in CI.                                                                                           | The syscall is not directly verified or Miri-interpreted because `libc::splice` has no supported shim. The latest `make boundary-miri` run passed 13 `cuprum-native-io` tests and 67 `cuprum-streams` tests, all with 0 ignored.                                                                                                                                                |
-| `cuprum-streams` safe policy and decoder                   | Every automatic or explicit Cargo target root rejects unsafe Rust; state machine never writes after closure, stops on EOF, and checked UTF-8 replacement preserves valid prefixes.                                                                                                           | Compiler contract discovers safe roots, compiles deliberate probes against current roots, and rejects a future unannotated root. Kani covers pure pump policy; Miri interprets selected fallback, decoder, accounting, and ownership-crossing paths; checked UTF-8 no longer contains `from_utf8_unchecked`. | No raw resource integers or pointers enter the safe crate; lifetime-bound typed native handles do enter through `AsStream`. Aggregate tracing counts retain saturating-add semantics; per-chunk checked progress is verified separately.                                                              | Historical Round 35 Rust checks covered 115/115 tests with no skips. The later current contract run found two roots, compiled six probes, and rejected all dynamic target cases.                | Safe-policy/decoder Kani passed 11 harnesses. The latest `make boundary-miri` run passed 67 `cuprum-streams` tests with 0 ignored.                                                                                                                                                                                                                                              |
-| `cuprum-rust` PyO3 integration                             | Generated wrappers expose stable signatures, map errors, release the GIL safely, and preserve the native resource contract.                                                                                                                                                                  | PyO3 compile-contract tests and doctests, and Python integration tests. Verus/Miri exclude interpreter-generated ABI code; typed Rust seams are verified separately.                                                                                                                                         | PyO3/CPython ABI, `Send`, interpreter lifecycle, and Python transport hand-off are trusted assumptions.                                                                                                                                                                                               | Round 35 Python checks recorded 1,568 passes and one skip; the extension-required suite recorded 80 passes and one skip.                                                                        | Local integration checks are green; Python lifetime establishment remains outside this evidence. Hosted Windows/macOS runs pass. The first CodeRabbit review passed with 0 findings; the second review remains pending.                                                                                                                                                         |
+| Boundary and production surface                            | Property                                                                                                                                                                                                                                                                                     | Selected tool and executed subject                                                                                                                                                                                                                                                                                   | Assumptions and bounds                                                                                                                                                                                                                                                                                | Native or integration evidence                                                                                                                                                                  | Status and limitation                                                                                                                                                                                                                                                                                                                                                           |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cuprum-native-io` borrowed and owned Unix/Windows handles | Borrowed readers remain caller-owned; transferred writers close once on normal, error, and real unwind; no released/reused descriptor is touched. Windows synchronous I/O additionally requires `SynchronousBorrowedStream`, so a live generic handle cannot enter `read_once`/`write_once`. | Kani exercises the production `with_owned_writer` drop counter where Verus cannot represent OS handles or destructors. Miri also interprets the stream crate's safe `with_owned_writer` crossing with an in-memory writer. The direct Verus resource assessment is recorded below.                                   | Valid-live-resource, unique-transfer, no-concurrent-close, and Windows non-overlapped I/O remain caller contracts. Kani's symbolic exit is bounded and has coverage witnesses. The writer callback receives an immutable reference, so it cannot replace or move the owned resource out of the scope. | Native Windows tests cover the accepted synchronous-pipe path and real unwind. The compile-fail contract rejects a generic borrowed handle. Hosted runtime execution remains separate evidence. | Round 27 Kani passed 7 native harnesses; the latest `make boundary-miri` run passed 13 `cuprum-native-io` tests and 94 `cuprum-streams` tests, all with 0 ignored; the fault harness detected all 4 mutations. No runtime overlapped-handle fixture is retained because it is cumbersome and unstable in CI; the compile-time capability boundary remains the regression guard. |
+| `cuprum-native-io` read/write kernels                      | Buffers expose only initialized in-bounds bytes; short reads/writes, `EINTR`, zero progress, and checked byte accounting preserve valid state.                                                                                                                                               | Verus verifies the exact production `progress.rs` bodies rendered by `scripts/render_boundary_proofs.py`; Kani checks the production progress kernels and ownership seam.                                                                                                                                            | `checked_progress` rejects overflow and oversized lengths; `record_write_progress` commits tail/count only after both checks. Aggregate pump/consume tracing counts retain saturating-add semantics, so they are not exact beyond `u64::MAX`.                                                         | Round 35 Rust checks covered 115/115 tests with no skips. Hosted Windows/macOS runtime execution was green in CI.                                                                               | Verus passed 2 functions with 0 errors; Kani/Miri and native tests remain scoped as recorded above. Neither verifier proves syscall effects.                                                                                                                                                                                                                                    |
+| Linux `splice` adapter and fallback policy                 | Unsupported descriptors fall back; partial/interrupted transfers and broken-pipe drain preserve bytes and termination.                                                                                                                                                                       | Kani/Verus cover the typed decision, progress, and accumulation seams; the kernel call itself is external. Miri interprets the closure-driven fallback and accumulation seams but excludes unshimmed `libc::splice`.                                                                                                 | Syscall return/error guarantees, symbolic chunk and trace bounds, and non-vacuity witnesses are explicit assumptions or bounds.                                                                                                                                                                       | Round 35 local Rust and native checks passed; hosted Windows/macOS runtime execution was green in CI.                                                                                           | The syscall is not directly verified or Miri-interpreted because `libc::splice` has no supported shim. The latest `make boundary-miri` run passed 13 `cuprum-native-io` tests and 94 `cuprum-streams` tests, all with 0 ignored.                                                                                                                                                |
+| `cuprum-streams` safe policy and decoder                   | Every automatic or explicit Cargo target root rejects unsafe Rust; state machine never writes after closure, stops on EOF, and `encoding_rs` replacement preserves valid prefixes while deferring an incomplete tail to EOF.                                                                 | Compiler contract discovers safe roots, compiles deliberate probes against current roots, and rejects a future unannotated root. Kani covers pure pump policy only. Miri interprets selected fallback, decoder-wrapper, accounting, and ownership-crossing paths; the decoder engine itself is a trusted dependency. | No raw resource integers or pointers enter the safe crate; lifetime-bound typed native handles do enter through `AsStream`. Aggregate tracing counts retain saturating-add semantics; per-chunk checked progress is verified separately.                                                              | Historical Round 35 Rust checks covered 115/115 tests with no skips. The later current contract run found two roots, compiled six probes, and rejected all dynamic target cases.                | Six pump-machine Kani harnesses remain current. The six decoder harnesses that formerly checked the removed custom decoder are historical evidence, not proofs of `encoding_rs`. Miri and differential tests cover the wrapper contract; exact current counts are recorded below.                                                                                               |
+| `cuprum-rust` PyO3 integration                             | Generated wrappers expose stable signatures, map errors, release the GIL safely, and preserve the native resource contract.                                                                                                                                                                  | PyO3 compile-contract tests and doctests, and Python integration tests. Verus/Miri exclude interpreter-generated ABI code; typed Rust seams are verified separately.                                                                                                                                                 | PyO3/CPython ABI, `Send`, interpreter lifecycle, and Python transport hand-off are trusted assumptions.                                                                                                                                                                                               | Round 35 Python checks recorded 1,568 passes and one skip; the extension-required suite recorded 80 passes and one skip.                                                                        | Local integration checks are green; Python lifetime establishment remains outside this evidence. Hosted Windows/macOS runs pass.                                                                                                                                                                                                                                                |
 
 Round 22 also found a packaging boundary omission. A real `uv build --sdist`
 archive initially omitted the Rust workspace, and
@@ -370,21 +380,34 @@ Issue #427 extends the pinned Miri command to two separately logged invocations:
 
 ```bash
 cargo +nightly-2026-08-07 miri test --manifest-path rust/Cargo.toml --package cuprum-native-io --lib
-cargo +nightly-2026-08-07 miri test --manifest-path rust/Cargo.toml --package cuprum-streams --lib
+RUSTFLAGS="-C target-feature=-sse,-sse2,-sse3,-ssse3,-sse4.1,-sse4.2,-avx,-avx2" \
+  cargo +nightly-2026-08-07 miri test \
+  --manifest-path rust/Cargo.toml --package cuprum-streams --lib
 ```
 
-The observed result was 13 native tests passed with 0 ignored and 67 stream
+Miri cannot execute the `cpuid` inline assembly that `encoding_rs` uses to
+dispatch to SIMD UTF-8 validation. The stream invocation therefore compiles for
+`encoding_rs`'s scalar validation path. It is the same decoder implementation
+with a different validation routine; no undefined-behaviour check is disabled,
+and no `-Zmiri-*` flag is passed.
+
+The observed result was 13 native tests passed with 0 ignored and 94 stream
 tests passed with 0 ignored. No Miri UB check is disabled, and the command uses
 no `-Zmiri-*` flags. The stream tests use 16 generated cases under Miri and
 disable proptest failure persistence only because Miri isolation has no usable
 current directory; both settings bound runtime and do not weaken interpretation.
 
 The Miri-compatible stream inventory covers production fallback read/write
-progress and short-I/O policy, deterministic retry and error classification,
-UTF-8 decoder chunk handling, byte-count accounting, and the
+progress and short-I/O policy, deterministic retry and error classification, the
+`encoding_rs` decoder wrapper's chunk handling, byte-count accounting, and the
 `with_owned_writer` normal/error drop crossing through an in-memory writer. The
-following `cuprum-streams` tests are compiled out under Miri because they
-require real descriptors or pipes:
+decoder-wrapper tests include every named replacement category, every one-split
+and two-split partition of the bounded rows, single-byte chunks, and the capped
+output-full retry path. Miri interprets the dependency code those wrapper tests
+reach, so undefined behaviour detected inside `encoding_rs` on those paths
+fails the run; an unsupported operation or a finding there is a blocker rather
+than a skip. The following `cuprum-streams` tests are compiled out under Miri
+because they require real descriptors or pipes:
 
 - `consume_snapshot_tests`: `pure_ascii_decodes_verbatim`,
   `multibyte_sequences_split_across_buffer_boundaries`,
@@ -471,39 +494,38 @@ The renderer creates `resource-assessment.rs` from the unchanged production
 is an assessment limitation, neither a proof nor a successful skip.
 
 Kani is pinned to `0.67.0` with compiler
-`rustc 1.93.0-nightly (53732d5e0 2025-11-20)` and CBMC `6.8.0`. The final
-native boundary run passed 7 harnesses with 0 failures in
-`/tmp/issue379-round27-kani-native.log`; the 12 safe-policy/decoder harnesses
-remain current. The native ownership proofs enumerate `Normal` and `Error`
-exits; only `repeated_borrows_never_close_the_reader` loops, with
-`borrows <= 3` and `#[kani::unwind(4)]`. Production progress proofs use symbolic
-`usize` `count`/`capacity` and `u64` `total`, `remaining`, and `written`, and
-cover EOF, short progress, invalid lengths, and overflow. Safe pump proofs use
+`rustc 1.93.0-nightly (53732d5e0 2025-11-20)` and CBMC `6.8.0`. The current
+safe-policy harness set is the six pump-machine harnesses in
+`rust/cuprum-streams/src/pump_machine_kani_proofs.rs`. The current
+`make boundary-kani` run verified those 6 harnesses and the 7 native harnesses,
+all with 0 failures, and compiled `encoding_rs` 0.8.44 with the bundled Kani
+toolchain. The historical native boundary run is recorded in
+`/tmp/issue379-round27-kani-native.log`. The six decoder harnesses in the
+deleted `utf8_kani_proofs.rs` were bounded evidence for Cuprum's former custom
+decoder. They are historical evidence for code that no longer exists and are
+not proofs of `encoding_rs`; they are not counted in the current harness set.
+The native ownership proofs enumerate `Normal` and `Error` exits; only
+`repeated_borrows_never_close_the_reader` loops, with `borrows <= 3` and
+`#[kani::unwind(4)]`. Production progress proofs use symbolic `usize`
+`count`/`capacity` and `u64` `total`, `remaining`, and `written`, and cover
+EOF, short progress, invalid lengths, and overflow. Safe pump proofs use
 symbolic `PumpState`, `usize` read lengths, and `u64` write counts; their
-three-step proof has `#[kani::unwind(4)]`. UTF-8 proofs combine fixed three-
-and four-byte payloads with symbolic three-byte payloads, with unwind bound 5
-for the fixed-payload, error-step, and bounded-pending harnesses, and 4 for the
-final prefix harness. Three symbolic bytes are the longest payload that keeps
-CBMC's model of `run_utf8_validation` tractable while still producing every
-incomplete-tail length the decoder retains; a four-byte symbolic payload
-exhausted the solver's memory. The error-step harness proves that a definite
-error advances the scan by at least one byte and never past the remaining
-slice, and that an incomplete sequence reports a tail starting after the valid
-prefix and before the end; the bounded-pending harness proves that non-final
-decoding retains at most one incomplete sequence and final decoding retains
-none. These are bounded results, not an unbounded proof, and they do not
-establish algorithmic complexity: the native scaling regression in
-`rust/cuprum-streams/src/utf8_scaling_tests.rs` protects the linear-time
-contract by comparing malformed 32 KiB and 256 KiB decode times. Verus is
-pinned to `0.2026.09.06.8dea4a2` with Rust `1.98.0` and prebuilt Z3 `4.16.0`;
-the production progress proof passed 2 functions with 0 errors in
-`/tmp/issue379-round24-verus.log`. Miri is pinned to `nightly-2026-08-07` with
-`rustc 1.99.0-nightly (84b36a78a 2026-08-06)`; the latest `make boundary-miri`
-run passed 13 `cuprum-native-io` tests and 79 `cuprum-streams` tests, all with
-0 ignored. Its two commands are kept separate in the workflow log.
-PyO3/CPython, unshimmed `libc::splice`, unsupported syscall representations,
-and other excluded targets remain outside that Miri run. No UB check is
-disabled, and the Miri-only proptest case bound is a runtime limit only.
+three-step proof has `#[kani::unwind(4)]`. These are bounded results, not an
+unbounded proof, and they do not establish algorithmic complexity: the native
+scaling regression in `rust/cuprum-streams/src/utf8_scaling_tests.rs` protects
+the linear-time contract by comparing malformed 32 KiB and 256 KiB decode
+times. Its clock now excludes the input copy the old decoder required: the
+input slice is passed directly and the output `String` is created outside the
+timed region. Verus is pinned to `0.2026.09.06.8dea4a2` with Rust `1.98.0` and
+prebuilt Z3 `4.16.0`; the production progress proof passed 2 functions with 0
+errors in `/tmp/issue379-round24-verus.log`. Miri is pinned to
+`nightly-2026-08-07` with `rustc 1.99.0-nightly (84b36a78a 2026-08-06)` and
+`miri 0.1.0 (84b36a78a2 2026-08-06)`; the latest `make boundary-miri` run
+passed 13 `cuprum-native-io` tests and 94 `cuprum-streams` tests, all with 0
+ignored. Its two commands are kept separate in the workflow log. PyO3/CPython,
+unshimmed `libc::splice`, unsupported syscall representations, and other
+excluded targets remain outside that Miri run. No UB check is disabled, and the
+Miri-only proptest case bound is a runtime limit only.
 
 Round 28 unit and round 29 behavioural runs still report unexplained native
 payload mismatches. The isolated diagnostics pass, but no production fix is
@@ -517,6 +539,106 @@ with `READER_PAUSE_FAILED` before raw borrowing, preserving the buffered prefix
 in the Python fall-back. This closes the transport race but does not prove that
 it caused the historical payload mismatch; the real-EOF regression is recorded
 in `/tmp/issue379-reader-lease-before.log` and `after.log`.
+
+## Dependency boundary: `encoding_rs`
+
+`cuprum-streams` delegates incremental UTF-8 replacement to `encoding_rs`
+0.8.44, used with its default features: `alloc` is enabled and `simd-accel` and
+`serde` are not. The crate is licensed `(Apache-2.0 OR MIT) AND BSD-3-Clause`;
+those licences are compatible with Cuprum's ISC licence because they permit use
+and distribution provided their notices are retained. The decoder retains
+incomplete tails and emits U+FFFD according to the Encoding Standard. Cuprum's
+wrapper creates it with `new_decoder_without_bom_handling`, so a leading BOM is
+preserved as U+FEFF to match Python's `utf-8` codec; `utf-8-sig` semantics are
+not used.
+
+The dependency contains internal unsafe code in its SIMD and string-handling
+paths. Cuprum does not audit that source as its own unsafe surface; it is
+covered by the differential tests and by Miri interpreting the paths the
+wrapper tests reach. A finding inside the dependency is a blocker, not a reason
+to disable a check. The wrapper itself remains inside the
+`#![forbid(unsafe_code)]` crate.
+
+Native consume is not yet on the production dispatch path:
+`rust_consume_stream` is reachable through the extension and the parity
+harnesses, while issue [#314] tracks native-consume dispatch and issue [#233]
+tracks broader verification coverage. The decoder evidence below therefore
+describes the native boundary as exercised, not as the default Python path.
+
+[#314]: https://github.com/leynos/cuprum/issues/314
+[#233]: https://github.com/leynos/cuprum/issues/233
+
+## Current decoder evidence (2026-12-02)
+
+Issue [#758] replaced Cuprum's custom decoder with `encoding_rs` 0.8.44. The
+current tree's decoder evidence is recorded here; historical Round 27/35
+results elsewhere in this document describe earlier revisions.
+
+| Check                        | Command                              | Result                                                                                                                     |
+| ---------------------------- | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| Published MSRV               | `make msrv-check`                    | Passed on `rustc 1.88.0 (6b00bc388 2025-06-23)` and `cargo 1.88.0 (873a06493 2025-05-10)`.                                 |
+| Stream unit and differential | `cargo test -p cuprum-streams --lib` | 221 passed, 0 failed, 0 ignored.                                                                                           |
+| Extension suite              | `make test-extension`                | 414 passed, 11 skipped.                                                                                                    |
+| Boundary parity              | `make test-boundary-parity`          | 40 passed, 0 failed; the run reported exactly 40 selected ignored cases.                                                   |
+| Kani                         | `make boundary-kani`                 | Kani 0.67.0 / CBMC 6.8.0: 7 native and 6 pump harnesses verified, 0 failures; `encoding_rs` compiled.                      |
+| Miri                         | `make boundary-miri`                 | 13 native and 94 stream tests passed, 0 failed or ignored; scalar UTF-8 validation path; no UB checks disabled.            |
+| Verus                        | `make boundary-verus`                | Verus 0.2026.09.06.8dea4a2 / Z3 4.16.0: 2 functions verified, 0 errors.                                                    |
+| Windows cfg lint             | `make lint-windows`                  | Windows target cross-linted with `-D warnings`; passed.                                                                    |
+| Modern stable                | `make modern-stable`                 | Rust/Cargo 1.99.1: check, Clippy, 311 tests (40 skipped), docs, doctests, 414 extension tests, and 40 parity cases passed. |
+
+The stream tests pin CPython `errors="replace"` output for valid scalars, lone
+continuations, `C2 7F`, overlong encodings, surrogates, above-maximum scalars,
+truncated leads, and leading, mid-stream and split BOMs. They also exercise
+every one-split and two-split partition, single-byte chunks, and capped
+`OutputFull` retries through both the decoder and the shared consume loop. A
+stalled retry emits a bounded `decoder_stalled` error event carrying
+`input_bytes`, `output_bytes`, and `last`; the tracing capture tests exercise
+it. Each decoder call exposes a bounded 64 KiB output scratch and appends only
+the produced text, rather than exposing the whole spare `String` capacity to
+`encoding_rs`'s per-page initialization; a repeated one-byte-read scaling case
+guards that path. Under Miri the scratch is 1 KiB so the split matrices do not
+spend the run on large allocations; this is a runtime bound and disables no UB
+check. The local host covers Linux runtime and the Windows configuration
+cross-lint; the Windows and macOS runtime gates remain CI-owned.
+
+### Microbenchmark evidence
+
+`make benchmark-micro` ran against release builds of the baseline commit
+`ae3530b34` (Rust 1.87.0) and the candidate (Rust 1.88.0) on the same host.
+Both extensions were installed with `maturin develop --release`, and the
+baseline ran first. `ae3530b34` differs from the PR comparison base `8fde6bf9b`
+only by the exec-plan document added in #764, so the baseline extension sources
+are identical. The measured candidate extension was built from the production
+sources at `c22654f12`; later commits change tests, documentation, and test-only
+`cfg` gates, not the release decoding path. Medians from
+`dist/benchmarks/microbenchmarks.json`:
+
+| Scenario                       | Baseline | Candidate | Candidate / baseline |
+| ------------------------------ | -------- | --------- | -------------------- |
+| `consume-invalid-utf8[64KiB]`  | 0.77 ms  | 2.74 ms   | 3.56x                |
+| `consume-invalid-utf8[256KiB]` | 2.27 ms  | 11.06 ms  | 4.87x                |
+| `consume-invalid-utf8[1MiB]`   | 9.16 ms  | 41.61 ms  | 4.54x                |
+| `consume-throughput`           | 19.86 ms | 23.62 ms  | 1.19x                |
+| `pump-latency`                 | 15.98 ms | 23.31 ms  | 1.46x                |
+| `observe-dispatch[sync]`       | 0.15 ms  | 0.16 ms   | 1.06x                |
+| `observe-dispatch[async]`      | 4.54 ms  | 4.62 ms   | 1.02x                |
+
+The all-invalid path is slower because `encoding_rs` performs its replacement
+decoding through a per-malformed-sequence loop, whereas the removed decoder
+handled the same bytes in one custom scan. The cost remains linear: the 64 KiB,
+256 KiB, and 1 MiB rows scale by 4.04x and 3.76x for four times the input. The
+host was shared with unrelated builds, and the `pump-latency` control, which
+does not touch the decoder, moved by 1.46x; the all-invalid ratio nevertheless
+stayed between 3.56x and 4.87x. The ratchet's gating measurement is the 64 MiB
+pipeline throughput ratio on a controlled CI runner; the microbenchmark rows
+document the trade-off rather than acting as a pass/fail threshold.
+
+A local single-sample end-to-end ratchet comparison was not usable as a
+verdict. The candidate run followed the release build on a host shared with
+unrelated jobs, and the pure-Python control scenarios moved by 1.1x to 2.2x
+between the baseline and candidate runs even though their code is unchanged.
+The CI ratchet instead uses a seven-run history window and a three-sigma noise
+band; that job records the definitive comparison.
 
 ## Trusted assumptions and fault sensitivity
 
@@ -541,13 +663,16 @@ for the scheduled Kani job. Real-descriptor tests remain authoritative for
 descriptor state, close effects, EOF delivery, and actual panic unwind; models
 and proof seams must identify exactly which production kernel they exercise.
 
-Kani's decoder `Vec`/`String` harnesses also rely on its allocator and
-intrinsic models: the logs abstract allocation failure through `assume(false)`
-in `alloc::raw_vec::handle_error`/`reserve` and `intrinsics::ToISize`, while
-the successful bounded allocations are the exercised domain. The symbolic
-three-byte harnesses allocate only a three-byte `Vec` and `String`, so they
-stay inside that domain. They do not cover out-of-memory behaviour or process
-abort.
+The deleted decoder `Vec`/`String` harnesses also relied on Kani's allocator
+and intrinsic models: their logs abstracted allocation failure through
+`assume(false)` in `alloc::raw_vec::handle_error`/`reserve` and
+`intrinsics::ToISize`, while the successful bounded allocations were the
+exercised domain. Their symbolic three-byte harnesses allocated only a
+three-byte `Vec` and `String`, so they stayed inside that domain. Those
+harnesses bounded the former custom decoder, not `encoding_rs`; the current
+wrapper surfaces scratch-allocation failure through `try_reserve` and its
+tests, and Kani does not model the dependency's replacement state machine.
+Neither covers out-of-memory behaviour or process abort.
 
 Existing verification provenance must be retained:
 

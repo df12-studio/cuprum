@@ -1212,7 +1212,7 @@ because Cranelift has no `-C instrument-coverage`.
 The lint job installs Nixie and Whitaker through the pinned
 `leynos/shared-actions` installers. Nixie's installer also provisions Merman;
 the bootstrap uses Rust `1.95.0` because Merman CLI `0.7.0` requires that
-compiler. The job then restores Rust `1.87.0`, the project's supported
+compiler. The job then restores Rust `1.88.0`, the project's supported
 toolchain, before installing Whitaker and running the project gates. On Linux,
 standard debug Rust build, test, Rustdoc, and Clippy commands select
 `nightly-2026-08-23` with the explicit `tools/dev-fast/config.toml` fragment.
@@ -1452,7 +1452,7 @@ executing, so the extension suites set `CUPRUM_REQUIRE_RUST_EXTENSION=1` rather
 than being satisfied by the Python fallback.
 
 maturin 1.15.0 declares Rust 1.89 for a source build, above the workspace's
-1.87.0 MSRV. The wheel builder and the extension jobs install their own Rust
+1.88.0 MSRV. The wheel builder and the extension jobs install their own Rust
 toolchain, so that requirement applies to the builder, not to the library's
 consumers. Do not raise the workspace MSRV to satisfy the builder's toolchain.
 
@@ -1470,9 +1470,10 @@ not pin drift, and the fix is not to widen the parity check.
 [ADR-012](adrs/adr-0012-linux-dev-fast-routing.md) records the routing boundary
 and its compatibility rationale.
 
-Cuprum's Rust `1.87.0` pin remains the compatibility, release, coverage,
-verification, and Whitaker toolchain. The floor moved from 1.85.0 only to reach
-`std::io::pipe`, stabilized in 1.87.0; see
+Cuprum's Rust `1.88.0` pin remains the compatibility, release, coverage,
+verification, and Whitaker toolchain. The floor was 1.85.0 until
+`std::io::pipe` required 1.87.0, and it is now 1.88.0 because `encoding_rs`
+0.8.44 declares that compiler for incremental UTF-8 replacement decoding; see
 [Rust boundary verification](rust-boundary-verification.md). On Linux only,
 ordinary debug Rust work uses the separately pinned `nightly-2026-08-23` through
 `tools/dev-fast/config.toml`; the Clippy portion of `make rust-lint` requires
@@ -1516,15 +1517,15 @@ Changing the fragment means changing the bytes that digest authorizes. Update
 `FRAGMENT_SHA256` in `cuprum/unittests/test_dev_fast_contract.py` and the
 digest quoted above in the same commit, or the contract test fails.
 
-Every workspace package inherits `rust-version = "1.87.0"` from the root
+Every workspace package inherits `rust-version = "1.88.0"` from the root
 manifest. Cargo treats that as the publication and compatibility contract, and
 MSRV-aware Clippy lints use it while the Linux debug lint route runs on the
 dev-fast nightly. `make msrv-check` separately compiles every workspace target
-on Rust `1.87.0` without the fragment, so the accelerated lint compiler cannot
-replace compatibility verification. `cargo metadata --locked` reports a single
-dependency, `wasip2`, that declares `rust_version` `1.87.0`. It is reachable
-only under the unsupported `wasm32-wasip2` target, so no host target raises the
-floor above the workspace pin.
+on Rust `1.88.0` without the fragment, so the accelerated lint compiler cannot
+replace compatibility verification. `cargo metadata --locked` reports
+`encoding_rs` 0.8.44 at `rust_version` `1.88`, the highest non-workspace
+declaration; `wasip2` at `1.87.0` is reachable only under the unsupported
+`wasm32-wasip2` target. No host target raises the floor above the workspace pin.
 
 Maturin accepts a Cargo executable but cannot pass Cargo's configuration-file
 flag itself. The Linux-only `tools/dev-fast/cargo` adapter receives the injected
@@ -1571,7 +1572,7 @@ rather than as the three member manifests. The concordat rule
 `rust-dev-build-footprint` expects the governing workspace to be declared, not
 its members, and `cuprum/unittests/test_rust_dev_build_footprint.py` asserts
 both the profile settings and that declaration. The root toolchain pin is stable
-`1.87.0`, which is exempt from the unstable Cargo metadata key, so no such key
+`1.88.0`, which is exempt from the unstable Cargo metadata key, so no such key
 is set. The Linux accelerated route, selected by `tools/dev-fast/config.toml`
 with `nightly-2026-08-23`, already receives `-Z embed-metadata=no` from Cargo,
 as measured on this branch.
@@ -1587,7 +1588,7 @@ in the environment.
 
 Modern-stable validation is pinned to Rust/Cargo `1.99.1`. The Makefile owns
 this selection independently of `rust/rust-toolchain.toml`, which continues to
-pin Rust `1.87.0`. CI installs the modern toolchain with the minimal profile
+pin Rust `1.88.0`. CI installs the modern toolchain with the minimal profile
 and Clippy without changing the default toolchain. A modern-stable pass does
 not prove the MSRV, and `--locked` does not change that.
 
@@ -4692,11 +4693,11 @@ caller-supplied mappings.
 The optional Rust extension needs two tools beyond the Python development
 environment:
 
-- **Rust 1.87 or later**, including `cargo`. The crates use `edition = "2024"`,
-  which requires Rust 1.85, and the pipe constructor needs `std::io::pipe`,
-  stabilized in 1.87.0. Install the toolchain with
-  [rustup](https://rustup.rs/); `rust/rust-toolchain.toml` pins the exact
-  version used inside `rust/`.
+- **Rust 1.88 or later**, including `cargo`. The crates use `edition = "2024"`,
+  which requires Rust 1.85, the pipe constructor needs `std::io::pipe`,
+  stabilized in 1.87.0, and `encoding_rs` 0.8.44 declares Rust 1.88. Install
+  the toolchain with [rustup](https://rustup.rs/); `rust/rust-toolchain.toml`
+  pins the exact version used inside `rust/`.
 - **maturin**, the Rust-to-Python build bridge. It is pinned in the `dev`
   dependency group (`maturin==1.15.0`), so `uv sync --group dev` installs it.
 
@@ -6228,10 +6229,14 @@ with `thiserror`:
   type ("impossible" on supported platforms, kept observable rather than
   silently truncating).
 - `BufferRangeExceeded` — a computed range exceeded the backing buffer.
-- `BufferAllocationFailed` — the scratch buffer could not be allocated. The
-  stream loops reserve fallibly because `vec![0_u8; len]` aborts the process on
-  allocation failure instead of unwinding, which would take an embedding
-  interpreter down with it.
+- `BufferAllocationFailed` — the scratch buffer or output append could not be
+  allocated. The stream loops reserve fallibly because `vec![0_u8; len]` aborts
+  the process on allocation failure instead of unwinding, which would take an
+  embedding interpreter down with it.
+- `DecoderStalled` — the incremental UTF-8 decoder returned full output without
+  consuming input or producing output. Its stable message is "incremental UTF-8
+  decoder made no progress", and it maps to a plain `OSError`; the wrapper
+  emits a bounded `decoder_stalled` error event before returning it.
 - `Io(io::Error)` — an operating-system I/O failure (transparent wrapper).
 
 Conversion to a Python exception happens in exactly one place,
@@ -6457,18 +6462,22 @@ evidence and real OS effects lives in
 `CloseLog` in `rust/cuprum-native-io/src/fd_ownership_model.rs` counts modelled
 closes for the bounded model, and its accessor is
 `const fn closes(self) -> u32`. Both details of that signature follow from the
-workspace's Rust 1.87.0 toolchain rather than from an ownership decision.
+Rust 1.87 floor under which it was written rather than from an ownership
+decision.
 
 The workspace denies `missing_const_for_fn`, so an accessor with no reason to
 run at runtime must be `const`. `Cell::get` is not const-stable on 1.87; the
 compiler reports that `Cell::<T>::get` is not yet stable as a const fn.
 `Cell::into_inner` is const-stable, and it consumes the cell, so reaching it
 requires taking `self` by value. The consuming receiver is therefore what keeps
-the accessor `const` on that toolchain. It is not a new ownership rule:
-`CloseLog` stays `pub(crate)` inside a `#[cfg(any(test, kani))]` module, and
-each caller reads the log once as its final use, so the model's unit tests and
-`fd_ownership_kani_proofs.rs` keep their existing call sites. This remains an
-internal test-and-proof helper rather than a supported API.
+the accessor `const` on that toolchain. Rust 1.88 makes `Cell::get`
+const-stable, so the consuming shape is now a conservative carry-over; it
+remains valid and keeps every existing call site unchanged. It is not a new
+ownership rule: `CloseLog` stays `pub(crate)` inside a
+`#[cfg(any(test, kani))]` module, and each caller reads the log once as its
+final use, so the model's unit tests and `fd_ownership_kani_proofs.rs` keep
+their existing call sites. This remains an internal test-and-proof helper
+rather than a supported API.
 
 The pump helpers `step` and `apply_write` in
 `rust/cuprum-streams/src/pump_machine.rs` take `const fn` for the same lint
@@ -6527,31 +6536,32 @@ status, bounds, excluded targets, and trusted assumptions are recorded in
 available or compatible is a blocker rather than a passing skip.
 
 The final native Kani boundary run passed 7 harnesses with 0 failures in
-`/tmp/issue379-round27-kani-native.log`; the safe-policy/decoder run has 12
-harnesses. The native ownership proofs enumerate two exits; the repeated-borrow
-harness restricts borrows to three and uses `#[kani::unwind(4)]`. Production
-progress proofs use symbolic `usize` count/capacity and `u64`
-total/remaining/written values. Safe pump proofs use symbolic `PumpState`,
-`usize` read lengths, and `u64` write counts; the three-step proof uses
-`#[kani::unwind(4)]`. UTF-8 proofs combine fixed three- and four-byte payloads
-with symbolic three-byte payloads, with unwind bound 5 for the fixed-payload,
-error-step, and bounded-pending harnesses, and 4 for the final prefix harness.
-Three symbolic bytes keep CBMC's model of `run_utf8_validation` tractable while
-still producing every incomplete-tail length the decoder retains; a four-byte
-symbolic payload exhausted the solver's memory. The error-step harness proves
-that a definite error advances the scan by at least one byte and never past the
-remaining slice, while the bounded-pending harness proves that non-final
-decoding retains at most one incomplete sequence and final decoding retains
-none. These are bounded results, not an unbounded proof and not a complexity
-proof; the native scaling regression in
-`rust/cuprum-streams/src/utf8_scaling_tests.rs` protects the linear-time
-contract. The pinned `make boundary-miri` target runs separate Miri invocations
-for `cuprum-native-io` and `cuprum-streams`. The observed results were 13
-native tests passed with zero ignored and 79 stream tests passed with zero
-ignored. Miri interprets the stream crate's pure fallback read/write progress
-and short-I/O policy, deterministic retry/error classification, UTF-8 decoder
-chunk handling, progress accounting, and the `with_owned_writer` normal/error
-drop crossing through an in-memory writer. No Miri UB check is disabled.
+`/tmp/issue379-round27-kani-native.log`. The current safe-policy set is the six
+pump-machine harnesses in
+`rust/cuprum-streams/src/pump_machine_kani_proofs.rs`. The six decoder
+harnesses in the deleted `utf8_kani_proofs.rs` were historical evidence for
+Cuprum's former custom decoder and are not proofs of `encoding_rs`. The native
+ownership proofs enumerate two exits; the repeated-borrow harness restricts
+borrows to three and uses `#[kani::unwind(4)]`. Production progress proofs use
+symbolic `usize` count/capacity and `u64` total/remaining/written values. Safe
+pump proofs use symbolic `PumpState`, `usize` read lengths, and `u64` write
+counts; the three-step proof uses `#[kani::unwind(4)]`. These are bounded
+results, not an unbounded proof and not a complexity proof; the native scaling
+regression in `rust/cuprum-streams/src/utf8_scaling_tests.rs` protects the
+linear-time contract. Its timing excludes the input copy the old decoder
+required: the input slice is passed directly and the output `String` is created
+outside the timed region. The pinned `make boundary-miri` target runs separate
+Miri invocations for `cuprum-native-io` and `cuprum-streams`. The observed
+results were 13 native tests passed with zero ignored and 94 stream tests
+passed with zero ignored on the current tree. Miri interprets the stream
+crate's pure fallback read/write progress and short-I/O policy, deterministic
+retry/error classification, the `encoding_rs` decoder-wrapper chunk handling,
+progress accounting, and the `with_owned_writer` normal/error drop crossing
+through an in-memory writer. The stream invocation compiles with SSE target
+features disabled so `encoding_rs` selects its scalar UTF-8 validation: Miri
+cannot execute the `cpuid` inline assembly in the SIMD dispatch. This selects a
+different validation routine in the same decoder, disables no
+undefined-behaviour check, and passes no `-Zmiri-*` flag.
 
 The stream run compiles out tests requiring real pipes or descriptors:
 `consume_snapshot_tests`'s four fixed decoder tests and two property tests; the
@@ -7188,21 +7198,50 @@ Property tests use [proptest](https://docs.rs/proptest/latest/proptest/) as a
 development dependency. Prefer generated payloads and small helper functions
 that expose pure behaviour. The UTF-8 decoder tests generate arbitrary byte
 vectors and chunk split points, then compare the decoded output with
-`String::from_utf8_lossy` as the oracle.
+`String::from_utf8_lossy` as the oracle. Named rows pin CPython's
+`errors="replace"` output for the replacement categories, including BOMs, and
+`tests/helpers/consume_boundary_incremental.py` checks CPython's incremental
+decoder against its whole-payload decoder at every one-split partition.
 
-The UTF-8 decoder does a bounded amount of work per byte in each buffered read:
-it scans with a moving offset, never re-validates bytes it has already
-consumed, and compacts only the at-most-three-byte incomplete tail. That
-matters because `rust_consume_stream` decodes lower-trust bytes, so a chunk of
-invalid UTF-8 is adversarial input rather than a programming error.
-`rust/cuprum-streams/src/utf8_scaling_tests.rs` guards the contract by
-comparing the minimum decode time for 32 KiB and 256 KiB malformed workloads;
-it is compiled out under Miri and Kani, where wall-clock measurement is
+The decoder engine is `encoding_rs` 0.8.44, used with its default `alloc`
+feature; `simd-accel` and `serde` stay off. Cuprum's wrapper creates it with
+`new_decoder_without_bom_handling` so a leading BOM is preserved as U+FEFF,
+matching Python's `utf-8` codec rather than `utf-8-sig`. The dependency's
+internal unsafe is trusted third-party code; Cuprum's wrapper remains inside the
+`#![forbid(unsafe_code)]` crate.
+
+The `encoding_rs` engine does a bounded amount of work per byte in each
+buffered read: it decodes each byte at most once per call and retains only the
+incomplete tail. The wrapper must not reintroduce a rescan or copy the whole
+read per retry. That matters because `rust_consume_stream` decodes lower-trust
+bytes, so a chunk of invalid UTF-8 is adversarial input rather than a
+programming error. `rust/cuprum-streams/src/utf8_scaling_tests.rs` guards the
+contract by comparing the minimum decode time for 32 KiB and 256 KiB malformed
+workloads; its timing excludes the input copy the previous decoder required,
+and it is compiled out under Miri and Kani, where wall-clock measurement is
 meaningless. The all-invalid case in
 `benchmarks/test_stream_microbenchmarks.py` measures end-to-end pipe throughput
 at 64 KiB, 256 KiB, and 1 MiB with `buffer_size` equal to the payload size; it
 is opt-in with `CUPRUM_RUN_BENCHMARKS=1` and runs through
 `make benchmark-micro`.
+
+The wrapper is `Utf8ReplacementDecoder` in `rust/cuprum-streams/src/utf8.rs`;
+`ReservationCap` selects how much output space a call may expose. Each call
+sizes a reusable output scratch from `max_utf8_buffer_length`, decodes into it
+with `decode_to_utf8`, and appends only the produced UTF-8 after
+`buffer::reserve_string` accepts the reservation. `buffer::reserve_bytes`
+allocates the scratch fallibly. An `OutputFull` result retries with the
+unconsumed input; `classify_decode` treats an `OutputFull` that read and wrote
+nothing as a stall, and `report_stall` emits the bounded diagnostic before
+`PumpError::DecoderStalled` is returned. `finish` consumes the decoder, so EOF
+finalization happens exactly once.
+
+The capped retry tests use the test-only `consume_with_reader_capped` entry
+point and `ScriptedReader::with_buffer_size`; production reaches the decoder
+through `consume_with_reader`, which uses `ReservationCap::UNLIMITED`. The
+tracing capture tests drive a forced zero-progress step through the real
+decoder loop, while the direct `report_stall` test pins the event's field
+formatting.
 
 When a property fails, proptest writes the shrunk case to a seed file under
 `rust/cuprum-rust/proptest-regressions/`. Commit that file: it re-runs the
@@ -7228,8 +7267,8 @@ pulls in none of insta's optional format integrations. Prefer insta where the
 valuable assertion is the *exact* output text rather than a property of it —
 `consume_snapshot_tests.rs` pins the UTF-8 replacement output of the
 `consume_stream_files` read loop this way, so a regression in the loop, the
-bounds-checked slicing, or the `final_chunk` handling surfaces as a concrete
-text diff rather than a boolean failure.
+bounds-checked slicing, or the finalization at EOF surfaces as a concrete text
+diff rather than a boolean failure.
 
 These Rust-side cases are not the only coverage of these categories, and it is
 worth knowing why they carry the load. `TestRustConsumeStream` in
@@ -7356,7 +7395,7 @@ present in the environment. CI's `extension-tests` and
 the extension identically. The Makefile keeps only a pointer to this section
 rather than repeating the reasoning.
 
-The Windows job provisions Python 3.13, `uv`, Rust 1.87.0, and GNU Make before
+The Windows job provisions Python 3.13, `uv`, Rust 1.88.0, and GNU Make before
 it runs those targets in Git Bash. To reproduce it from a Windows checkout,
 make those tools available in Git Bash, let `setup-uv` (or an equivalent
 installation) add `uv` to PATH, then run `make develop` and
@@ -7611,7 +7650,7 @@ keeps its explicit crate-level prohibition, which the boundary contract checks.
 The
 [ADR-011 addendum](adrs/adr-0011-audited-rust-boundaries.md#addendum-2026-09-20-lint-baseline-and-target-discovery)
 records why that source-level contract complements the shared lint tables. The
-Rust 1.87.0 maintenance toolchain provides `clippy` and `rust-analyzer`;
+Rust 1.88.0 maintenance toolchain provides `clippy` and `rust-analyzer`;
 `RUSTFMT_TOOLCHAIN=nightly-2026-05-28` provides `rustfmt`. Linux debug Rustdoc,
 Clippy, and doctests use the separately pinned dev-fast configuration, while
 MSRV, coverage, release, verification, and Whitaker retain their prescribed
@@ -7634,11 +7673,11 @@ assertions remain mandatory.
 ### Rustfmt fixture compatibility
 
 The formatter maintenance pin is `nightly-2026-05-28`; Continuous Integration
-(CI) provisions it before restoring the supported Rust 1.87.0 project
+(CI) provisions it before restoring the supported Rust 1.88.0 project
 toolchain. The formatter profile's `fn_single_line` option formats some
-`rstest` fixtures into a form that triggers `unused_braces` when Rust 1.87.0
-compiles the configured profile. This is a formatter and `rstest` compatibility
-constraint, not a lint-policy exception.
+`rstest` fixtures into a form that triggers `unused_braces` when the stable
+project compiler builds the configured profile. This is a formatter and
+`rstest` compatibility constraint, not a lint-policy exception.
 
 Exactly four fixtures carry a direct `#[rustfmt::skip]` while that combination
 remains incompatible:
@@ -7649,10 +7688,10 @@ remains incompatible:
 - `rust/cuprum-streams/src/splice/tests.rs`: `pipe`
 
 Remove each skip only when the pinned formatter formats the source first and
-Rust 1.87.0 then compiles the formatted `rstest` fixture with warnings denied,
-reporting no `unused_braces` diagnostic. Do not add another skip merely to
-preserve a formatter shape. Reproduce the incompatibility with the pinned
-toolchains first, then update the exact approved set in
+the stable project compiler then compiles the formatted `rstest` fixture with
+warnings denied, reporting no `unused_braces` diagnostic. Do not add another
+skip merely to preserve a formatter shape. Reproduce the incompatibility with
+the pinned toolchains first, then update the exact approved set in
 `cuprum/unittests/test_rust_formatter_toolchain.py`. That source contract is
 the mutation proof: it scans every Rust source file and fails unless every skip
 directly precedes one of the approved `rstest` fixtures. The scan blanks
@@ -7809,7 +7848,7 @@ exactly the requested one.
 The 0.5.1 floor belongs to the action rather than to Cuprum. The recipes above
 need `mdtablefix` 0.6.0 or later, so a lower pin is outside what `make fmt` and
 `make check-fmt` support here, and 0.6.1 is the version CI actually installs.
-Cuprum's project toolchain remains Rust 1.87.0.
+Cuprum's project toolchain remains Rust 1.88.0.
 
 Install the pinned prebuilt version locally with `cargo-binstall` so formatter
 output matches CI:
@@ -9202,7 +9241,7 @@ Every compile-fail doctest must:
 
 - name the error code it expects. Only nightly rustdoc, which the dev-fast
   route of `make test` uses, checks it. Stable rustdoc, including the pinned
-  1.87.0 that CI uses, accepts any code and passes the case for any compile
+  1.88.0 that CI uses, accepts any code and passes the case for any compile
   error; and
 - share its doc comment with a positive control, a doctest of the same shape
   without the violation that must compile, and have that control import

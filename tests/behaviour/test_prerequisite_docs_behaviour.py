@@ -110,11 +110,15 @@ def when_read_troubleshooting_guidance(troubleshooting_section: str) -> str:
 # -- Then steps (prerequisites) ------------------------------------------------
 
 
-@then("it mentions Rust 1.87 or later")
+@then("it mentions Rust 1.88 or later")
 def then_mentions_rust_version(read_prerequisites: str) -> None:
-    """Assert the guide mentions the correct Rust version."""
-    assert "1.87" in read_prerequisites, (
-        f"expected '1.87' to be present in read_prerequisites: {read_prerequisites!r}"
+    """Assert the guide states the required minimum Rust version."""
+    normalized = read_prerequisites.casefold()
+    assert "rust 1.88 or later" in normalized, (
+        f"expected 'Rust 1.88 or later' in read_prerequisites: {read_prerequisites!r}"
+    )
+    assert "rust 1.87" not in normalized, (
+        f"the guide must not retain the stale Rust 1.87 minimum: {read_prerequisites!r}"
     )
 
 

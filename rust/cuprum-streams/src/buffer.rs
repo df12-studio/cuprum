@@ -25,21 +25,52 @@ const PLATFORM: &str = "windows";
 /// a core dump.
 pub(crate) fn allocate_buffer(len: usize) -> Result<Vec<u8>, PumpError> {
     let mut buffer = Vec::new();
-    if buffer.try_reserve_exact(len).is_err() {
-        // Only the requested size is reported, and only as a power-of-two
-        // bucket: no allocator internals, no identifiers, and no payload.
-        tracing::error!(
-            error_category = ALLOCATION_FAILED_CATEGORY,
-            buffer_size = BufferBucket::of(len).bytes(),
-            platform = PLATFORM,
-            "scratch buffer allocation refused",
-        );
-        return Err(PumpError::BufferAllocationFailed);
-    }
+    reserve_bytes(&mut buffer, len)?;
     // The reservation above already guarantees the capacity, so growing to
     // `len` here cannot reallocate and cannot reach the aborting path.
     buffer.resize(len, 0_u8);
     Ok(buffer)
+}
+
+/// Reserve `additional` bytes of capacity on a byte buffer.
+///
+/// # Errors
+/// Returns [`PumpError::BufferAllocationFailed`] when the reservation is
+/// refused or overflows the addressable capacity, with the same bounded event
+/// as [`allocate_buffer`].
+pub(crate) fn reserve_bytes(buffer: &mut Vec<u8>, additional: usize) -> Result<(), PumpError> {
+    if buffer.try_reserve_exact(additional).is_err() {
+        report_allocation_failure(additional);
+        return Err(PumpError::BufferAllocationFailed);
+    }
+    Ok(())
+}
+
+/// Reserve `additional` bytes of output capacity on `output`.
+///
+/// # Errors
+/// Returns [`PumpError::BufferAllocationFailed`] when the reservation is
+/// refused or overflows the addressable capacity. The refusal is reported
+/// through the same bounded event as a scratch-buffer failure, so an embedding
+/// interpreter receives a typed error rather than an allocator abort.
+pub(crate) fn reserve_string(output: &mut String, additional: usize) -> Result<(), PumpError> {
+    if output.try_reserve(additional).is_err() {
+        report_allocation_failure(additional);
+        return Err(PumpError::BufferAllocationFailed);
+    }
+    Ok(())
+}
+
+/// Report a refused allocation with a bounded category and size bucket.
+fn report_allocation_failure(requested: usize) {
+    // Only the requested size is reported, and only as a power-of-two bucket:
+    // no allocator internals, no identifiers, and no payload.
+    tracing::error!(
+        error_category = ALLOCATION_FAILED_CATEGORY,
+        buffer_size = BufferBucket::of(requested).bytes(),
+        platform = PLATFORM,
+        "scratch buffer allocation refused",
+    );
 }
 
 /// Stable category reported by the allocation-failure error event.
@@ -72,7 +103,7 @@ impl BufferBucket {
 mod tests {
     //! Allocation coverage: usable buffers and, crucially, a failure that
     //! returns instead of aborting the test process.
-    use super::allocate_buffer;
+    use super::{allocate_buffer, reserve_string};
     use crate::PumpError;
 
     #[test]
@@ -94,6 +125,19 @@ mod tests {
         assert!(
             matches!(result, Err(PumpError::BufferAllocationFailed)),
             "an unallocatable buffer must report, not abort",
+        );
+    }
+
+    #[test]
+    fn an_impossible_output_reservation_reports_rather_than_aborting() {
+        // The capacity overflow exercises the same `try_reserve` refusal the
+        // decoder's fallible append must propagate; a regression to
+        // `push_str` without reservation would abort instead.
+        let mut output = String::new();
+        let result = reserve_string(&mut output, usize::MAX);
+        assert!(
+            matches!(result, Err(PumpError::BufferAllocationFailed)),
+            "an unallocatable output append must report, not abort",
         );
     }
 }

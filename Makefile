@@ -16,11 +16,12 @@ TOOLS = $(MDLINT) $(YAMLLINT) $(ACTIONLINT) uv
 VENV_TOOLS = pytest ruff
 RUST_DIR ?= rust
 CARGO ?= cargo
-# Rust 1.87.0 is Cuprum's published compatibility floor: the pipe constructor
-# calls `std::io::pipe`, which stabilized in that release. The floor moved from
-# 1.85.0 only for that reason; the stable toolchain remains the required route
-# for release, coverage, Whitaker, and the explicit `make msrv-check` run.
-MSRV_TOOLCHAIN ?= 1.87.0
+# Rust 1.88.0 is Cuprum's published compatibility floor. It was 1.87.0 for the
+# `std::io::pipe` constructor; `encoding_rs` 0.8.44, which now owns incremental
+# UTF-8 replacement decoding, declares Rust 1.88 in its own manifest. The
+# stable toolchain remains the required route for release, coverage, Whitaker,
+# and the explicit `make msrv-check` run.
+MSRV_TOOLCHAIN ?= 1.88.0
 # A separately selected stable toolchain exercises Cargo's cache-friendly
 # warning policy without changing the published source compatibility floor.
 override MODERN_STABLE_TOOLCHAIN := 1.99.1
@@ -246,6 +247,7 @@ EXTENSION_TEST_TARGETS ?= cuprum/unittests/test_rust_streams.py \
   cuprum/unittests/test_extension_requirement_guard.py \
   cuprum/unittests/test_pipeline_post_exit_deadline.py \
   tests/helpers/test_consume_boundary_oracle.py \
+  tests/helpers/test_consume_boundary_pipe.py \
   tests/behaviour/test_rust_streams_behaviour.py \
   tests/behaviour/test_rust_streams_errors_behaviour.py \
   tests/behaviour/test_streams_rs_adapter_contract_behaviour.py \
@@ -882,7 +884,7 @@ test-boundary-parity: ## Check consume parity through the compiled Python extens
 	cargo_status=$$?; \
 	cat "$$log_file"; \
 	if [ "$$cargo_status" -ne 0 ]; then exit "$$cargo_status"; fi; \
-	if ! grep -Eq '^running 30 tests?$$' "$$log_file"; then printf '%s\n' 'boundary parity target did not select all 30 ignored tests' >&2; exit 1; fi
+	if ! grep -Eq '^running 40 tests?$$' "$$log_file"; then printf '%s\n' 'boundary parity target did not select all 40 ignored tests' >&2; exit 1; fi
 
 test-dev-fast-contract: build uv $(VENV_TOOLS) ## Validate dev-fast routing and adapter contracts
 	$(PYTEST) -v cuprum/unittests/test_dev_fast_contract.py cuprum/unittests/test_dev_fast_adapter.py cuprum/unittests/test_dev_fast_prerequisites.py tests/test_ci_dev_fast_action.py
@@ -920,6 +922,12 @@ PROVER_TOOLS_RUN = uv tool run --python 3.14 \
 	run make from the repository root)) prover-tools
 VERUS_INSTALL_DIR ?= $(HOME)/.local/share/cuprum-verus-0.2026.09.06.8dea4a2
 MIRI_TOOLCHAIN = nightly-2026-08-07
+# Miri cannot execute the `cpuid` inline assembly that `encoding_rs` uses to
+# dispatch to its SIMD UTF-8 validation. Build the stream tests for the scalar
+# decoder instead, so Miri interprets the same decoding logic without an
+# unsupported operation. This disables no undefined-behaviour check and passes
+# no `-Zmiri-*` flag.
+MIRI_STREAM_RUSTFLAGS = -C target-feature=-sse,-sse2,-sse3,-ssse3,-sse4.1,-sse4.2,-avx,-avx2
 KANI_VERSION = 0.67.0
 KANI_LIBRARY_PATH = $(HOME)/.kani/kani-$(KANI_VERSION)/toolchain/lib:$(HOME)/.kani/kani-$(KANI_VERSION)/lib
 
@@ -949,7 +957,7 @@ boundary-kani: ## Check bounded native ownership and existing policy proofs
 
 boundary-miri: ## Interpret native resource and Miri-compatible stream paths
 	cd $(RUST_DIR) && $(CARGO) +$(MIRI_TOOLCHAIN) miri test --package cuprum-native-io --lib
-	cd $(RUST_DIR) && $(CARGO) +$(MIRI_TOOLCHAIN) miri test --package cuprum-streams --lib
+	cd $(RUST_DIR) && RUSTFLAGS="$(MIRI_STREAM_RUSTFLAGS)" $(CARGO) +$(MIRI_TOOLCHAIN) miri test --package cuprum-streams --lib
 
 boundary-test: ## Run isolated native integration and verification-tool contracts
 	cd $(RUST_DIR) && $(CARGO) test --package cuprum-native-io --lib

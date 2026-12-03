@@ -121,7 +121,7 @@ pub(crate) fn fd_is_open(raw: PlatformFd) -> io::Result<bool> {
     let mut flags = 0;
     // SAFETY: GetHandleInformation validates the opaque handle and writes
     // flags only through the live output pointer. No ownership is acquired.
-    if unsafe { GetHandleInformation(raw as _, &mut flags) } != 0 {
+    if unsafe { GetHandleInformation(raw as _, &raw mut flags) } != 0 {
         return Ok(true);
     }
     let error = io::Error::last_os_error();
@@ -153,7 +153,7 @@ pub(crate) fn handle_is_inheritable(raw: PlatformFd) -> io::Result<bool> {
     let mut flags = 0;
     // SAFETY: GetHandleInformation validates the opaque handle and writes
     // flags only through the live output pointer. No ownership is acquired.
-    if unsafe { GetHandleInformation(raw as _, &mut flags) } == 0 {
+    if unsafe { GetHandleInformation(raw as _, &raw mut flags) } == 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(flags & HANDLE_FLAG_INHERIT != 0)

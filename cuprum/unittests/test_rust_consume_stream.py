@@ -5,6 +5,10 @@ ownership, and error behaviour. The pump entry point is covered separately in
 ``test_rust_streams.py``, and the exact `errno` the conversion must preserve is
 pinned in ``test_rust_errno.py``.
 
+The exact read schedule and the decoder's output-full retries are proved at the
+deterministic Rust seam in ``cuprum-streams``; these cases exercise the real
+PyO3/native boundary with whatever schedule a pipe yields.
+
 Example
 -------
 pytest cuprum/unittests/test_rust_consume_stream.py
@@ -37,13 +41,20 @@ _MAX_PAYLOAD_BYTES = 4096
 
 # Mixing encoded text with raw byte runs generates well-formed multibyte
 # sequences, lone continuation bytes, and truncated sequences in one strategy.
-_DECODE_PAYLOADS = st.lists(
-    st.one_of(
-        st.text(max_size=8).map(lambda chunk: chunk.encode("utf-8")),
-        st.binary(max_size=8),
+_DECODE_PAYLOADS = st.one_of(
+    st.lists(
+        st.one_of(
+            st.text(max_size=8).map(lambda chunk: chunk.encode("utf-8")),
+            st.binary(max_size=8),
+        ),
+        max_size=16,
+    ).map(lambda chunks: b"".join(chunks)[:_MAX_PAYLOAD_BYTES]),
+    # A leading BOM must survive as U+FEFF, matching Python's ``utf-8`` codec
+    # rather than the BOM-stripping ``utf-8-sig`` codec.
+    st.binary(max_size=_MAX_PAYLOAD_BYTES).map(
+        lambda body: b"\xef\xbb\xbf" + body[: _MAX_PAYLOAD_BYTES - 3]
     ),
-    max_size=16,
-).map(lambda chunks: b"".join(chunks)[:_MAX_PAYLOAD_BYTES])
+)
 
 # Small buffers force multibyte sequences to straddle read boundaries; ``None``
 # exercises the default buffer size.
@@ -70,17 +81,24 @@ _CONSUME_SETTINGS = settings(
 _MALFORMED_VECTORS: tuple[tuple[str, bytes], ...] = (
     ("overlong_two_byte", b"\xc0\x80"),
     ("overlong_three_byte", b"\xe0\x80\x80"),
+    ("overlong_four_byte", b"\xf0\x80\x80\x80"),
     ("surrogate", b"\xed\xa0\x80"),
+    ("surrogate_upper_bound", b"\xed\xbf\xbf"),
     ("above_max_scalar", b"\xf4\x90\x80\x80"),
     ("lone_continuation", b"\x80\x80\x80"),
+    ("lead_then_ascii", b"\xc2\x7f"),
     ("invalid_run", b"\xff" * 4096),
     ("alternating_ascii_invalid", b"a\xff" * 512),
-    ("truncated_two_byte_eof", b"ok\xe2"),
+    ("truncated_two_byte_eof", b"ok\xc2"),
+    ("truncated_three_byte_lead_eof", b"ok\xe2"),
     ("truncated_three_byte_eof", b"ok\xe2\x82"),
     ("truncated_four_byte_eof", b"ok\xf0\x9f\x98"),
     ("valid_two_byte", b"na\xc3\xafve"),
     ("valid_three_byte", b"snow \xe2\x98\x83"),
     ("valid_four_byte", b"grin \xf0\x9f\x98\x80"),
+    ("leading_bom", b"\xef\xbb\xbfhello"),
+    ("midstream_bom", b"abc\xef\xbb\xbfdef"),
+    ("bom_only", b"\xef\xbb\xbf"),
 )
 
 #: Buffer sizes spanning single-byte reads, multibyte straddles, and buffers

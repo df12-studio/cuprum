@@ -198,8 +198,9 @@ def then_large_captures_match_python(
 ) -> None:
     """Assert each native capture matches Python's independent replacement."""
     expected = large_malformed_payload.decode("utf-8", errors="replace")
-    assert len(large_capture_evidence.native_captures) == 6, (
-        "wrapper, direct-native, and subprocess consumers must all run"
+    assert len(large_capture_evidence.native_captures) == 7, (
+        "wrapper, direct-native, generated-buffer, and subprocess consumers "
+        "must all run for a megabyte-scale payload"
     )
     assert all(
         capture == expected for capture in large_capture_evidence.native_captures

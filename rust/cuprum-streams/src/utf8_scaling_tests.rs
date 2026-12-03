@@ -2,17 +2,20 @@
 //!
 //! `rust_consume_stream` exposes the decoder to lower-trust bytes, so a
 //! malformed chunk is adversarial input rather than a programming error. The
-//! decoder must therefore do a bounded amount of work per byte: it scans with
-//! a moving offset and compacts only the at-most-three-byte incomplete tail.
-//! An implementation that re-validated and drained the whole remainder per
-//! replacement would grow quadratically, turning one buffered read of invalid
-//! UTF-8 into a CPU-exhaustion vector.
+//! `encoding_rs` engine decodes each byte at most once per call and retains
+//! only the incomplete tail; the wrapper must not reintroduce a rescan or copy
+//! the whole read per retry. An implementation that re-validated the remaining
+//! buffer per replacement would grow quadratically, turning one buffered read
+//! of invalid UTF-8 into a CPU-exhaustion vector.
 //!
 //! Timing is never exact, so these tests compare the *minimum* of several
 //! repeats and allow a generous ratio bound. Near-linear decoding of eight
 //! times the input stays far below that bound, while the quadratic regression
-//! this guards against would exceed it by a wide margin. These tests compile
-//! out under Miri and Kani, where wall-clock measurement is meaningless.
+//! this guards against would exceed it by a wide margin. The input slice is
+//! passed directly and the empty output `String` is created outside the timed
+//! region, so the measurement excludes the input copy the previous decoder
+//! required. These tests compile out under Miri and Kani, where wall-clock
+//! measurement is meaningless.
 
 use std::time::{Duration, Instant};
 
@@ -22,7 +25,7 @@ use crate::{
     BufferSize,
     consume_tests::{ScriptedReader, Step},
     consume_with_reader,
-    utf8::{FinalChunk, decode_utf8_replace},
+    utf8::{ReservationCap, Utf8ReplacementDecoder},
 };
 
 /// Small input size, in bytes.
@@ -74,23 +77,27 @@ impl Workload {
 
 /// Decode `input` once as a final chunk and return the measured duration.
 ///
-/// The lossy-decoding and pending assertions run after the clock stops so
-/// they cannot flatter or penalize the measurement.
+/// The lossy-decoding assertion runs after the clock stops so it cannot
+/// flatter or penalize the measurement.
 fn decode_once(input: &[u8]) -> Duration {
-    let mut pending = input.to_vec();
     let mut output = String::new();
+    let mut decoder = match Utf8ReplacementDecoder::new(ReservationCap::UNLIMITED) {
+        Ok(decoder) => decoder,
+        Err(error) => panic!("scaling scratch must allocate: {error}"),
+    };
     let start = Instant::now();
-    decode_utf8_replace(&mut pending, &mut output, FinalChunk::new(true));
+    if let Err(error) = decoder.decode(input, &mut output) {
+        panic!("scaling input must decode: {error}");
+    }
+    if let Err(error) = decoder.finish(&mut output) {
+        panic!("scaling input must finalize: {error}");
+    }
     let elapsed = start.elapsed();
 
     assert_eq!(
         output,
         String::from_utf8_lossy(input).into_owned(),
         "decoded output must match lossy decoding"
-    );
-    assert!(
-        pending.is_empty(),
-        "final chunk must retain no pending bytes"
     );
     elapsed
 }
@@ -102,24 +109,85 @@ fn minimum_elapsed(input: &[u8]) -> Duration {
     })
 }
 
+/// Assert that measuring `workload` at both sizes stays within the ratio bound.
+fn assert_near_linear(workload: Workload, measure: fn(&[u8]) -> Duration, failure: &str) {
+    let small = workload.build(SMALL_INPUT);
+    let large = workload.build(LARGE_INPUT);
+
+    let small_elapsed = measure(&small).max(FLOOR);
+    let large_elapsed = measure(&large);
+    let bound = small_elapsed.saturating_mul(MAX_RATIO);
+
+    assert!(
+        large_elapsed <= bound,
+        "{workload:?}: {LARGE_INPUT} bytes took {large_elapsed:?} against a {SMALL_INPUT}-byte \
+         baseline of {small_elapsed:?} (bound {MAX_RATIO}x); {failure}"
+    );
+}
+
 #[rstest]
 #[case::all_invalid(Workload::AllInvalid)]
 #[case::alternating_ascii(Workload::AlternatingAscii)]
 #[case::truncated_three_byte(Workload::TruncatedThreeByte)]
 #[case::lone_continuation(Workload::LoneContinuation)]
 fn malformed_input_decodes_in_near_linear_time(#[case] workload: Workload) {
-    let small = workload.build(SMALL_INPUT);
-    let large = workload.build(LARGE_INPUT);
+    assert_near_linear(
+        workload,
+        minimum_elapsed,
+        "the decoder may have regressed to quadratic work",
+    );
+}
 
-    let small_elapsed = minimum_elapsed(&small).max(FLOOR);
-    let large_elapsed = minimum_elapsed(&large);
-    let bound = small_elapsed.saturating_mul(MAX_RATIO);
+/// Decode `payload` one byte per call into a pre-sized output.
+///
+/// The output is reserved before the clock starts so allocator growth is not
+/// attributed to the decoder.
+fn decode_in_single_bytes(payload: &[u8]) -> Duration {
+    let mut decoder = match Utf8ReplacementDecoder::new(ReservationCap::UNLIMITED) {
+        Ok(decoder) => decoder,
+        Err(error) => panic!("scaling scratch must allocate: {error}"),
+    };
+    let mut output = String::with_capacity(payload.len().saturating_mul(3));
+    let start = Instant::now();
+    for byte in payload {
+        if let Err(error) = decoder.decode(std::slice::from_ref(byte), &mut output) {
+            panic!("single-byte input must decode: {error}");
+        }
+    }
+    if let Err(error) = decoder.finish(&mut output) {
+        panic!("single-byte input must finalize: {error}");
+    }
+    let elapsed = start.elapsed();
 
-    assert!(
-        large_elapsed <= bound,
-        "{workload:?}: decoding {LARGE_INPUT} bytes took {large_elapsed:?} against a \
-         {SMALL_INPUT}-byte baseline of {small_elapsed:?} (bound {MAX_RATIO}x); the decoder may \
-         have regressed to quadratic work"
+    assert_eq!(
+        output,
+        String::from_utf8_lossy(payload).into_owned(),
+        "single-byte decoding must match the lossy oracle"
+    );
+    elapsed
+}
+
+/// Minimum of [`REPEATS`] single-byte decode timings for `payload`.
+fn minimum_single_byte_elapsed(payload: &[u8]) -> Duration {
+    (1..REPEATS).fold(decode_in_single_bytes(payload), |minimum, _| {
+        minimum.min(decode_in_single_bytes(payload))
+    })
+}
+
+/// Repeated one-byte decoder calls must not make page work quadratic.
+///
+/// `decode_to_string` exposes all spare `String` capacity to `encoding_rs`'s
+/// per-page initialization, so short reads would repeatedly prepare an
+/// ever-larger range. The wrapper's bounded output scratch keeps each call's
+/// page work constant.
+#[rstest]
+#[case::all_invalid(Workload::AllInvalid)]
+#[case::alternating_ascii(Workload::AlternatingAscii)]
+fn repeated_single_byte_reads_decode_in_near_linear_time(#[case] workload: Workload) {
+    assert_near_linear(
+        workload,
+        minimum_single_byte_elapsed,
+        "the output scratch may have regressed to quadratic page work",
     );
 }
 
@@ -133,7 +201,8 @@ fn malformed_input_decodes_in_near_linear_time(#[case] workload: Workload) {
 fn consume_with_reader_decodes_one_large_malformed_read() {
     let payload = Workload::AllInvalid.build(LARGE_INPUT);
     let expected = String::from_utf8_lossy(&payload).into_owned();
-    let mut reader = ScriptedReader::new([Step::Bytes(payload.clone())]);
+    let mut reader =
+        ScriptedReader::with_buffer_size([Step::Bytes(payload.clone())], payload.len());
 
     let output = consume_with_reader(
         |buffer| reader.read(buffer),
@@ -143,4 +212,9 @@ fn consume_with_reader_decodes_one_large_malformed_read() {
     .expect("one buffered read of invalid UTF-8 must decode");
 
     assert_eq!(output, expected);
+    assert_eq!(
+        reader.calls(),
+        2,
+        "the loop must issue one payload read and one EOF read"
+    );
 }

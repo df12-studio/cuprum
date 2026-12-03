@@ -10,6 +10,74 @@ use rstest::rstest;
 use tracing::{Level, callsite::Callsite};
 
 use super::{Captured, capture};
+use crate::{
+    PumpError,
+    utf8::{ReservationCap, Utf8ReplacementDecoder},
+};
+
+#[test]
+fn a_decoder_stall_reports_a_bounded_error_event() {
+    let captured = capture(Level::ERROR, || {
+        crate::utf8::report_stall(7, 11, true);
+    });
+
+    assert!(
+        captured.event_matches(
+            Level::ERROR,
+            "UTF-8 decoder made no progress",
+            &[
+                ("error_category", "decoder_stalled"),
+                ("input_bytes", "7"),
+                ("output_bytes", "11"),
+                ("last", "true"),
+            ],
+        ),
+        "the stall must emit its stable category and bounded sizes"
+    );
+    assert_eq!(
+        captured.event_count(Level::ERROR, "UTF-8 decoder made no progress"),
+        1,
+        "the stall must emit exactly one diagnostic per occurrence"
+    );
+}
+
+#[test]
+fn a_decoder_stall_through_the_loop_reports_one_event() {
+    let mut decoder = match Utf8ReplacementDecoder::new(ReservationCap::UNLIMITED) {
+        Ok(decoder) => decoder,
+        Err(error) => panic!("test scratch must allocate: {error}"),
+    };
+    decoder.force_stall_once();
+    let mut output = String::new();
+    let captured = capture(Level::ERROR, || {
+        let error = decoder
+            .decode(b"abc", &mut output)
+            .expect_err("a forced zero-progress decoder step must fail");
+        assert!(
+            matches!(error, PumpError::DecoderStalled),
+            "the decoder loop must surface the typed stall, got {error:?}"
+        );
+    });
+
+    assert!(
+        captured.event_matches(
+            Level::ERROR,
+            "UTF-8 decoder made no progress",
+            &[
+                ("error_category", "decoder_stalled"),
+                ("input_bytes", "3"),
+                ("output_bytes", "0"),
+                ("last", "false"),
+            ],
+        ),
+        "the loop must emit the stall's stable category and bounded sizes"
+    );
+    assert_eq!(
+        captured.event_count(Level::ERROR, "UTF-8 decoder made no progress"),
+        1,
+        "the loop must emit exactly one diagnostic per stalled decode"
+    );
+}
 
 /// Emit one known event and return what the harness captured.
 fn captured_probe() -> Captured {
