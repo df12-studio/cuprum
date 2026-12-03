@@ -2,7 +2,7 @@
 
 The HTTP layer bounds compressed bytes only; these limits bound the expanded
 output that the streaming reader may produce, both per member and across the
-whole archive.
+whole archive. ``ExpansionBudget`` enforces the ceilings while streaming.
 """
 
 from __future__ import annotations
@@ -54,3 +54,46 @@ class ArchiveLimits:
     max_member_bytes: int = _MAX_EXPANDED_MEMBER_BYTES
     max_total_bytes: int = _MAX_EXPANDED_ARCHIVE_BYTES
     max_members: int = _MAX_ARCHIVE_MEMBERS
+
+
+@dc.dataclass(slots=True)
+class ExpansionBudget:
+    """Track observed expansion against the configured ceilings."""
+
+    limits: ArchiveLimits
+    total_bytes: int = 0
+
+    def consume(
+        self,
+        *,
+        member_name: str,
+        member_bytes: int,
+        chunk_bytes: int,
+    ) -> None:
+        """Charge one chunk, raising on a per-member or aggregate overrun.
+
+        Parameters
+        ----------
+        member_name : str
+            Member name used in the rejection message.
+        member_bytes : int
+            Expanded bytes written so far for the member, including this chunk.
+        chunk_bytes : int
+            Bytes in the chunk being charged.
+
+        Raises
+        ------
+        ValueError
+            If the member or archive exceeds its expanded-byte ceiling. The
+            counters are not advanced when this raises.
+        """
+        if member_bytes > self.limits.max_member_bytes:
+            msg = (
+                f"archive member {member_name!r} exceeds "
+                f"{self.limits.max_member_bytes} expanded bytes"
+            )
+            raise ValueError(msg)
+        if self.total_bytes + chunk_bytes > self.limits.max_total_bytes:
+            msg = f"archive expanded size exceeds {self.limits.max_total_bytes} bytes"
+            raise ValueError(msg)
+        self.total_bytes += chunk_bytes

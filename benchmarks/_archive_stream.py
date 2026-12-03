@@ -14,7 +14,7 @@ import zipfile
 import zlib
 
 if typ.TYPE_CHECKING:
-    from benchmarks._archive_limits import ArchiveLimits
+    from benchmarks._archive_limits import ExpansionBudget
 
     class _Decompressor(typ.Protocol):
         """Minimal structural type for ``zlib.decompressobj``."""
@@ -71,35 +71,20 @@ def _new_decompressor(wbits: int) -> _Decompressor:
     return zlib.decompressobj(wbits)
 
 
-@dc.dataclass(slots=True)
-class ExpansionBudget:
-    """Track observed expansion against the configured ceilings."""
-
-    limits: ArchiveLimits
-    total_bytes: int = 0
-
-    def consume(
-        self,
-        *,
-        member_name: str,
-        member_bytes: int,
-        chunk_bytes: int,
-    ) -> None:
-        """Charge one chunk, raising on a per-member or aggregate overrun."""
-        if member_bytes > self.limits.max_member_bytes:
-            msg = (
-                f"archive member {member_name!r} exceeds "
-                f"{self.limits.max_member_bytes} expanded bytes"
-            )
-            raise ValueError(msg)
-        if self.total_bytes + chunk_bytes > self.limits.max_total_bytes:
-            msg = f"archive expanded size exceeds {self.limits.max_total_bytes} bytes"
-            raise ValueError(msg)
-        self.total_bytes += chunk_bytes
-
-
 def require_supported_compression(member: zipfile.ZipInfo) -> None:
-    """Reject encrypted or patched members and methods without a bounded reader."""
+    """Reject encrypted or patched members and methods without a bounded reader.
+
+    Parameters
+    ----------
+    member : zipfile.ZipInfo
+        Central-directory record to validate.
+
+    Raises
+    ------
+    ValueError
+        If the member is encrypted, uses a patched-data flag, or declares a
+        compression method without a bounded reader.
+    """
     if member.flag_bits & _UNSUPPORTED_FLAGS:
         msg = (
             f"archive member {member.filename!r} is encrypted or uses an "
@@ -362,12 +347,9 @@ def stream_member_to_disk(
     Raises
     ------
     ValueError
-        If the member exceeds its per-member or aggregate expanded-byte
-        budget.
+        If the member exceeds its expanded-byte budget.
     zipfile.BadZipFile
-        If the expansion misses or exceeds the declared size, the CRC does
-        not match, the STORED sizes are inconsistent, or the DEFLATE stream
-        is invalid, truncated, or followed by unread bytes.
+        If the size, CRC, or DEFLATE stream does not match the declaration.
     """  # ruff: ignore[docstring-extraneous-exception] - helpers raise these for the public contract.
     write = _MemberWrite(member=member, sink=sink, budget=budget)
     if member.compress_type == zipfile.ZIP_STORED:

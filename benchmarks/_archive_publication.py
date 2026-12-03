@@ -77,10 +77,11 @@ def _require_file_destination(destination: pth.Path) -> None:
 
 
 def _copy_destination(destination: pth.Path, backup: pth.Path) -> None:
-    """Copy *destination* to *backup* with bounded memory."""
+    """Copy *destination* to *backup* with bounded memory and metadata."""
     try:
         with destination.open("rb") as source, backup.open("wb") as sink:
             shutil.copyfileobj(source, sink, length=_COPY_CHUNK_BYTES)
+        shutil.copystat(destination, backup)
     except OSError as exc:
         msg = f"cannot preserve existing destination {destination}: copy failed"
         raise ValueError(msg) from exc
@@ -195,7 +196,23 @@ def _windows_output_lock(output_root: pth.Path) -> cabc.Iterator[None]:
 
 @contextmanager
 def exclusive_output_lock(output_root: pth.Path) -> cabc.Iterator[None]:
-    """Hold an exclusive lock for publication into *output_root*."""
+    """Hold an exclusive lock for publication into *output_root*.
+
+    Parameters
+    ----------
+    output_root : pathlib.Path
+        Resolved output directory whose publication is serialized.
+
+    Yields
+    ------
+    None
+        While the exclusive lock is held.
+
+    Raises
+    ------
+    ValueError
+        If another extraction already holds the lock.
+    """  # ruff: ignore[docstring-extraneous-exception] - helper raises for the public contract.
     if fcntl is not None:
         with _posix_output_lock(output_root):
             yield
@@ -327,7 +344,27 @@ def publish_staged_outputs(
     staging_dir: pth.Path,
     output_root: pth.Path,
 ) -> None:
-    """Replace each destination, rolling back if publication fails."""
+    """Replace each destination, rolling back if publication fails.
+
+    Parameters
+    ----------
+    outputs : collections.abc.Mapping[pathlib.Path, pathlib.Path]
+        Staged payload paths keyed by their final destinations.
+    staging_dir : pathlib.Path
+        Staging directory containing the payload and backup directories.
+    output_root : pathlib.Path
+        Resolved output directory receiving the published files.
+
+    Raises
+    ------
+    OSError
+        Re-raised after every published destination is rolled back.
+    KeyboardInterrupt
+        Re-raised after rollback completes.
+    RollbackIncompleteError
+        If rollback cannot restore a destination; the staging directory, its
+        backups, and their manifest are retained for manual recovery.
+    """  # ruff: ignore[docstring-extraneous-exception] - helpers raise these for the public contract.
     backups = _backup_existing_outputs(
         outputs,
         staging_dir=staging_dir,

@@ -19,14 +19,13 @@ import typing as typ
 import zipfile
 from contextlib import contextmanager
 
-from benchmarks._archive_limits import ArchiveLimits
+from benchmarks._archive_limits import ArchiveLimits, ExpansionBudget
 from benchmarks._archive_publication import (
     RollbackIncompleteError,
     exclusive_output_lock,
     publish_staged_outputs,
 )
 from benchmarks._archive_stream import (
-    ExpansionBudget,
     member_data,
     require_supported_compression,
     stream_member_to_disk,

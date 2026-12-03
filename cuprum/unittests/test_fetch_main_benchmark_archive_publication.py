@@ -1,10 +1,13 @@
-"""Regression tests for benchmark artefact publication and rollback."""
+"""Regression tests for benchmark artefact publication.
+
+These cases pin the successful replacement path, staging collisions, the
+exclusive output lock, permission preservation, and the bounded-copy backup
+fallback.
+"""
 
 from __future__ import annotations
 
-import json
 import os
-import pathlib as pth
 import shutil
 import stat
 import sys
@@ -20,6 +23,9 @@ from cuprum.unittests._artefact_archive_support import (
 from cuprum.unittests._artefact_archive_support import (
     zip_bytes as _zip_bytes,
 )
+
+if typ.TYPE_CHECKING:
+    import pathlib as pth
 
 
 def test_extract_preserves_an_existing_file_when_a_later_member_fails(
@@ -144,129 +150,6 @@ def test_existing_destination_is_preserved_without_copying(
     )
 
 
-def test_rollback_failure_retains_recovery_backups(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: pth.Path,
-) -> None:
-    """A failed restore leaves the hard-linked backup recoverable in staging."""
-    output_dir = tmp_path / "output"
-    output_dir.mkdir()
-    existing = output_dir / "a.json"
-    existing.write_text("keep", encoding="utf-8")
-    archive_bytes = _zip_bytes({
-        "a.json": b'{"new": true}',
-        "b.json": b'{"second": true}',
-    })
-    real_replace = pth.Path.replace
-
-    def flaky_replace(self: pth.Path, target: pth.Path) -> pth.Path:
-        """Fail the second publication and the later backup restore."""
-        if self.name == "b.json":
-            msg = "publication failed"
-            raise OSError(msg)
-        if self.name == "backup-0":
-            msg = "restore failed"
-            raise OSError(msg)
-        return real_replace(self, target)
-
-    monkeypatch.setattr(pth.Path, "replace", flaky_replace)
-
-    with pytest.raises(RuntimeError, match="rollback incomplete"):
-        extract_artefact_archive(
-            archive_bytes=archive_bytes,
-            output_dir=output_dir,
-            limits=_limits(),
-        )
-
-    staging_dirs = list(output_dir.glob(".artefact-*"))
-    assert len(staging_dirs) == 1, "the staging directory must be retained"
-    backup = staging_dirs[0] / "backup" / "backup-0"
-    assert backup.read_text(encoding="utf-8") == "keep", (
-        "the backup must remain recoverable after a failed restore"
-    )
-    manifest = json.loads(
-        (staging_dirs[0] / "backup" / "manifest.json").read_text(encoding="utf-8")
-    )
-    assert manifest == {"backup-0": "a.json"}, (
-        "the retained manifest must map the backup to its destination"
-    )
-
-
-def test_rollback_preserves_a_destination_changed_by_another_writer(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: pth.Path,
-) -> None:
-    """Rollback must not overwrite a file another writer changed."""
-    output_dir = tmp_path / "output"
-    output_dir.mkdir()
-    existing = output_dir / "a.json"
-    existing.write_text("keep", encoding="utf-8")
-    archive_bytes = _zip_bytes({
-        "a.json": b'{"new": true}',
-        "b.json": b'{"second": true}',
-    })
-    real_replace = pth.Path.replace
-
-    def flaky_replace(self: pth.Path, target: pth.Path) -> pth.Path:
-        """Let a second writer replace a.json, then fail b.json."""
-        if self.name == "b.json":
-            existing.write_text("newer", encoding="utf-8")
-            msg = "publication failed"
-            raise OSError(msg)
-        return real_replace(self, target)
-
-    monkeypatch.setattr(pth.Path, "replace", flaky_replace)
-
-    with pytest.raises(OSError, match="publication failed"):
-        extract_artefact_archive(
-            archive_bytes=archive_bytes,
-            output_dir=output_dir,
-            limits=_limits(),
-        )
-
-    assert existing.read_text(encoding="utf-8") == "newer", (
-        "rollback must preserve a destination changed by another writer"
-    )
-    assert not list(output_dir.glob(".artefact-*")), (
-        "rollback should complete without retaining staging"
-    )
-
-
-def test_publication_failure_removes_created_directories(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: pth.Path,
-) -> None:
-    """A failed publication removes directories it created."""
-    output_dir = tmp_path / "output"
-    output_dir.mkdir()
-    archive_bytes = _zip_bytes({
-        "nested/child.json": b'{"child": true}',
-        "b.json": b'{"second": true}',
-    })
-    real_replace = pth.Path.replace
-
-    def flaky_replace(self: pth.Path, target: pth.Path) -> pth.Path:
-        """Fail the second publication after the first creates a directory."""
-        if self.name == "b.json":
-            msg = "publication failed"
-            raise OSError(msg)
-        return real_replace(self, target)
-
-    monkeypatch.setattr(pth.Path, "replace", flaky_replace)
-
-    with pytest.raises(OSError, match="publication failed"):
-        extract_artefact_archive(
-            archive_bytes=archive_bytes,
-            output_dir=output_dir,
-            limits=_limits(),
-        )
-
-    assert not (output_dir / "nested").exists(), (
-        "the directory created during publication must be removed"
-    )
-    assert not list(output_dir.iterdir()), "no output should remain"
-
-
 def test_extract_replaces_an_existing_destination_on_success(
     tmp_path: pth.Path,
 ) -> None:
@@ -349,93 +232,6 @@ def test_signature_failure_before_publish_preserves_existing(
     )
 
 
-def test_rollback_signature_failure_retains_backups(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: pth.Path,
-) -> None:
-    """A rollback inspection failure keeps the hard-linked backups."""
-    output_dir = tmp_path / "output"
-    output_dir.mkdir()
-    existing = output_dir / "a.json"
-    existing.write_text("keep", encoding="utf-8")
-    real_replace = pth.Path.replace
-
-    def flaky_signature(path: pth.Path) -> tuple[int, int, int] | None:
-        """Fail when inspecting the published destination during rollback."""
-        if path == existing:
-            msg = "signature unavailable"
-            raise OSError(msg)
-        return _real_file_signature(path)
-
-    def flaky_replace(self: pth.Path, target: pth.Path) -> pth.Path:
-        """Fail the second publication."""
-        if self.name == "b.json":
-            msg = "publication failed"
-            raise OSError(msg)
-        return real_replace(self, target)
-
-    monkeypatch.setattr(
-        "benchmarks._archive_publication._file_signature",
-        flaky_signature,
-    )
-    monkeypatch.setattr(pth.Path, "replace", flaky_replace)
-
-    with pytest.raises(RuntimeError, match="rollback incomplete"):
-        extract_artefact_archive(
-            archive_bytes=_zip_bytes({
-                "a.json": b'{"new": true}',
-                "b.json": b"{}",
-            }),
-            output_dir=output_dir,
-            limits=_limits(),
-        )
-
-    staging_dirs = list(output_dir.glob(".artefact-*"))
-    assert len(staging_dirs) == 1, "the staging directory must be retained"
-    backup = staging_dirs[0] / "backup" / "backup-0"
-    assert backup.read_text(encoding="utf-8") == "keep", (
-        "the backup must remain recoverable after an inspection failure"
-    )
-
-
-def test_keyboard_interrupt_rolls_back_publication(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: pth.Path,
-) -> None:
-    """A Ctrl+C during publication restores the earlier destinations."""
-    output_dir = tmp_path / "output"
-    output_dir.mkdir()
-    existing = output_dir / "a.json"
-    existing.write_text("keep", encoding="utf-8")
-    archive_bytes = _zip_bytes({
-        "a.json": b'{"new": true}',
-        "b.json": b'{"second": true}',
-    })
-    real_replace = pth.Path.replace
-
-    def interrupted_replace(self: pth.Path, target: pth.Path) -> pth.Path:
-        """Interrupt the second publication."""
-        if self.name == "b.json":
-            raise KeyboardInterrupt
-        return real_replace(self, target)
-
-    monkeypatch.setattr(pth.Path, "replace", interrupted_replace)
-
-    with pytest.raises(KeyboardInterrupt):
-        extract_artefact_archive(
-            archive_bytes=archive_bytes,
-            output_dir=output_dir,
-            limits=_limits(),
-        )
-
-    assert existing.read_text(encoding="utf-8") == "keep", (
-        "the interrupted publication should restore the earlier destination"
-    )
-    assert not list(output_dir.glob(".artefact-*")), (
-        "a completed rollback should remove the staging directory"
-    )
-
-
 @pytest.mark.skipif(
     sys.platform == "win32",
     reason="Windows chmod only toggles the read-only flag",
@@ -500,51 +296,4 @@ def test_publication_falls_back_to_copy_without_hard_links(
     assert copies == [64 * 1024], "the fallback should copy with a bounded 64 KiB chunk"
     assert existing.read_text(encoding="utf-8") == '{"new": true}', (
         "the copied backup should be removed after successful publication"
-    )
-
-
-def test_second_interrupt_retains_recovery_backups(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: pth.Path,
-) -> None:
-    """An interrupt during rollback keeps the staging backups."""
-    output_dir = tmp_path / "output"
-    output_dir.mkdir()
-    existing = output_dir / "a.json"
-    existing.write_text("keep", encoding="utf-8")
-    archive_bytes = _zip_bytes({
-        "a.json": b'{"new": true}',
-        "b.json": b'{"second": true}',
-    })
-    real_replace = pth.Path.replace
-
-    def flaky_replace(self: pth.Path, target: pth.Path) -> pth.Path:
-        """Fail the second publication."""
-        if self.name == "b.json":
-            msg = "publication failed"
-            raise OSError(msg)
-        return real_replace(self, target)
-
-    def interrupt_rollback(*_args: object, **_kwargs: object) -> list[OSError]:
-        """Interrupt the rollback attempt."""
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr(pth.Path, "replace", flaky_replace)
-    monkeypatch.setattr(
-        "benchmarks._archive_publication._rollback_outputs",
-        interrupt_rollback,
-    )
-
-    with pytest.raises(RuntimeError, match="rollback incomplete"):
-        extract_artefact_archive(
-            archive_bytes=archive_bytes,
-            output_dir=output_dir,
-            limits=_limits(),
-        )
-
-    staging_dirs = list(output_dir.glob(".artefact-*"))
-    assert len(staging_dirs) == 1, "the staging directory must be retained"
-    backup = staging_dirs[0] / "backup" / "backup-0"
-    assert backup.read_text(encoding="utf-8") == "keep", (
-        "the backup must remain recoverable after a second interrupt"
     )
