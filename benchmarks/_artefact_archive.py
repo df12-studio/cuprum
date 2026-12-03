@@ -12,6 +12,7 @@ so a rejected archive leaves existing outputs untouched.
 from __future__ import annotations
 
 import io
+import os
 import pathlib as pth
 import shutil
 import tempfile
@@ -230,35 +231,80 @@ def _stage_artefact_members(
     return outputs
 
 
+class _RollbackIncompleteError(RuntimeError):
+    """Publication rollback could not restore every destination."""
+
+    def __init__(self, staging_dir: pth.Path) -> None:
+        """Record the staging directory holding the retained backups."""
+        self.staging_dir = staging_dir
+        super().__init__(f"rollback incomplete; backups retained in {staging_dir}")
+
+
+def _require_file_destination(destination: pth.Path) -> None:
+    """Reject a destination that is an existing directory."""
+    if destination.is_dir():
+        msg = f"extraction destination is a directory: {destination}"
+        raise ValueError(msg)
+
+
+def _link_destination(destination: pth.Path, backup: pth.Path) -> None:
+    """Hard-link *destination* to *backup*, rejecting an unlinkable target."""
+    try:
+        os.link(destination, backup)
+    except OSError as exc:
+        msg = f"cannot preserve existing destination {destination}: hard link failed"
+        raise ValueError(msg) from exc
+
+
 def _backup_existing_outputs(
     outputs: cabc.Mapping[pth.Path, pth.Path],
     *,
     staging_dir: pth.Path,
 ) -> dict[pth.Path, pth.Path]:
-    """Copy existing destinations into staging and reject directory targets."""
+    """Hard-link existing destinations into staging; reject directory targets."""
     backup_dir = staging_dir / "backup"
     backup_dir.mkdir()
     backups: dict[pth.Path, pth.Path] = {}
     for index, destination in enumerate(outputs):
-        if destination.is_dir():
-            msg = f"extraction destination is a directory: {destination}"
-            raise ValueError(msg)
+        _require_file_destination(destination)
         if destination.exists():
             backup = backup_dir / f"backup-{index}"
-            shutil.copy2(destination, backup)
+            _link_destination(destination, backup)
             backups[destination] = backup
     return backups
+
+
+def _collect_unlink_failure(destination: pth.Path, failures: list[OSError]) -> None:
+    """Unlink *destination*, recording a failure instead of raising."""
+    try:
+        destination.unlink(missing_ok=True)
+    except OSError as exc:
+        failures.append(exc)
+
+
+def _restore_backup(
+    destination: pth.Path,
+    backup: pth.Path,
+    failures: list[OSError],
+) -> None:
+    """Restore *backup* to *destination*, recording a failure instead of raising."""
+    try:
+        backup.replace(destination)
+    except OSError as exc:
+        failures.append(exc)
 
 
 def _rollback_outputs(
     published: cabc.Sequence[pth.Path],
     backups: cabc.Mapping[pth.Path, pth.Path],
-) -> None:
-    """Remove newly published files and restore the saved destinations."""
+) -> list[OSError]:
+    """Remove published files, restore backups, and return any failures."""
+    failures: list[OSError] = []
     for destination in reversed(published):
-        destination.unlink(missing_ok=True)
+        _collect_unlink_failure(destination, failures)
     for destination, backup in backups.items():
-        shutil.copy2(backup, destination)
+        _restore_backup(destination, backup, failures)
+    return failures
 
 
 def _publish_staged_outputs(
@@ -274,8 +320,9 @@ def _publish_staged_outputs(
             destination.parent.mkdir(parents=True, exist_ok=True)
             staged.replace(destination)
             published.append(destination)
-    except OSError:
-        _rollback_outputs(published, backups)
+    except OSError as exc:
+        if _rollback_outputs(published, backups):
+            raise _RollbackIncompleteError(staging_dir) from exc
         raise
 
 
@@ -309,12 +356,16 @@ def extract_artefact_archive(
         every member has been extracted and validated.
     zipfile.BadZipFile
         If *archive_bytes* is not a valid ZIP archive. Nothing is published.
+    _RollbackIncompleteError
+        If publication rollback cannot restore an existing destination. The
+        staging directory retains recoverable backups.
     """  # ruff: ignore[docstring-extraneous-exception] - helpers raise these for the public contract.
     _require_directory_entry_count(archive_bytes, max_members=limits.max_members)
     output_dir.mkdir(parents=True, exist_ok=True)
     output_root = output_dir.resolve()
     staging_dir = pth.Path(tempfile.mkdtemp(dir=output_dir, prefix=".artefact-"))
     outputs: dict[pth.Path, pth.Path] = {}
+    preserve_staging = False
     try:
         outputs = _stage_artefact_members(
             archive_bytes,
@@ -323,6 +374,10 @@ def extract_artefact_archive(
             limits=limits,
         )
         _publish_staged_outputs(outputs, staging_dir=staging_dir)
+    except _RollbackIncompleteError:
+        preserve_staging = True
+        raise
     finally:
-        shutil.rmtree(staging_dir, ignore_errors=True)
+        if not preserve_staging:
+            shutil.rmtree(staging_dir, ignore_errors=True)
     return tuple(outputs)

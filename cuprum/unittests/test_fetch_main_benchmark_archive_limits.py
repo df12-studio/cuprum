@@ -8,9 +8,10 @@ limit across members, a member-count limit, and cleanup of partial outputs.
 from __future__ import annotations
 
 import dataclasses as dc
+import os
+import pathlib as pth
 import typing as typ
 import zipfile
-import zlib
 
 import pytest
 
@@ -18,64 +19,20 @@ from benchmarks._artefact_archive import ArchiveLimits, extract_artefact_archive
 from cuprum.unittests._artefact_archive_support import (
     archive_limits as _limits,
 )
-from cuprum.unittests._artefact_archive_support import deflate_boundary_archive
+from cuprum.unittests._artefact_archive_support import assert_extraction_rejected
 from cuprum.unittests._artefact_archive_support import (
     zip_bytes as _zip_bytes,
 )
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    import pathlib as pth
-
-
-def _patch_declared_size(
-    archive_bytes: bytes,
-    *,
-    filename: bytes,
-    declared_size: int,
-    declared_crc: int,
-) -> bytes:
-    """Rewrite one member's declared size and CRC in both ZIP headers."""
-    patched = bytearray(archive_bytes)
-    central = patched.find(b"PK\x01\x02")
-    assert central >= 0, "fixture should contain a central directory record"
-    name_start = central + 46
-    assert bytes(patched[name_start : name_start + len(filename)]) == filename
-    patched[central + 16 : central + 20] = declared_crc.to_bytes(4, "little")
-    patched[central + 24 : central + 28] = declared_size.to_bytes(4, "little")
-    local = int.from_bytes(patched[central + 42 : central + 46], "little")
-    assert bytes(patched[local : local + 4]) == b"PK\x03\x04"
-    patched[local + 14 : local + 18] = declared_crc.to_bytes(4, "little")
-    patched[local + 22 : local + 26] = declared_size.to_bytes(4, "little")
-    return bytes(patched)
-
-
-def _assert_extraction_rejected(
-    tmp_path: pth.Path,
-    archive_bytes: bytes,
-    *,
-    limits: ArchiveLimits,
-    match: str,
-    error: type[Exception] = ValueError,
-) -> None:
-    """Assert extraction rejects the archive and publishes nothing."""
-    output_dir = tmp_path / "output"
-    with pytest.raises(error, match=match):
-        extract_artefact_archive(
-            archive_bytes=archive_bytes,
-            output_dir=output_dir,
-            limits=limits,
-        )
-    assert not output_dir.exists() or not list(output_dir.iterdir()), (
-        "no output should be published"
-    )
 
 
 def test_extract_rejects_member_declaring_more_than_member_budget(
     tmp_path: pth.Path,
 ) -> None:
     """A member whose declared expansion exceeds its ceiling is rejected."""
-    _assert_extraction_rejected(
+    assert_extraction_rejected(
         tmp_path,
         _zip_bytes({"baseline.json": b"a" * 4096}),
         limits=ArchiveLimits(
@@ -91,7 +48,7 @@ def test_extract_rejects_declared_total_above_archive_budget(
     tmp_path: pth.Path,
 ) -> None:
     """Members individually under budget are rejected once they sum over it."""
-    _assert_extraction_rejected(
+    assert_extraction_rejected(
         tmp_path,
         _zip_bytes({
             "first.json": b"a" * 800,
@@ -297,7 +254,7 @@ def test_extract_rejects_compression_without_a_bounded_read(
     compression: int,
 ) -> None:
     """Methods that can decompress unbounded output are rejected up front."""
-    _assert_extraction_rejected(
+    assert_extraction_rejected(
         tmp_path,
         _zip_bytes(
             {"compressed.json": b"a" * 4096},
@@ -309,198 +266,6 @@ def test_extract_rejects_compression_without_a_bounded_read(
             max_members=10,
         ),
         match="unsupported compression method",
-    )
-
-
-def test_extract_rejects_an_understated_real_member(
-    tmp_path: pth.Path,
-) -> None:
-    """A member that expands past its declaration is rejected."""
-    content = b"a" * (64 * 1024)
-    archive_bytes = _zip_bytes({"understated.json": content})
-    assert len(archive_bytes) < 4096, "fixture should be a small archive"
-    declared_size = 1024
-    archive_bytes = _patch_declared_size(
-        archive_bytes,
-        filename=b"understated.json",
-        declared_size=declared_size,
-        declared_crc=zlib.crc32(content[:declared_size]),
-    )
-
-    _assert_extraction_rejected(
-        tmp_path,
-        archive_bytes,
-        limits=_limits(max_member_bytes=4096, max_total_bytes=8192),
-        match="expands beyond",
-        error=zipfile.BadZipFile,
-    )
-
-
-def _central_record(archive_bytes: bytearray) -> int:
-    """Return the first central-directory record's offset."""
-    central = archive_bytes.find(b"PK\x01\x02")
-    assert central >= 0, "fixture should contain a central directory record"
-    return central
-
-
-def _truncate_deflate(archive_bytes: bytearray) -> None:
-    """Shorten the declared compressed size to truncate the stream."""
-    central = _central_record(archive_bytes)
-    archive_bytes[central + 20 : central + 24] = (4).to_bytes(4, "little")
-
-
-def _corrupt_crc(archive_bytes: bytearray) -> None:
-    """Replace the member CRC with a mismatching value."""
-    central = _central_record(archive_bytes)
-    archive_bytes[central + 16 : central + 20] = (0).to_bytes(4, "little")
-    local = int.from_bytes(archive_bytes[central + 42 : central + 46], "little")
-    archive_bytes[local + 14 : local + 18] = (0).to_bytes(4, "little")
-
-
-def _mismatch_stored_sizes(archive_bytes: bytearray) -> None:
-    """Declare a STORED member smaller than its data."""
-    central = _central_record(archive_bytes)
-    archive_bytes[central + 24 : central + 28] = (1024).to_bytes(4, "little")
-
-
-def _mark_encrypted(archive_bytes: bytearray) -> None:
-    """Set the encryption flag in both headers."""
-    central = _central_record(archive_bytes)
-    archive_bytes[central + 8 : central + 10] = (1).to_bytes(2, "little")
-    local = int.from_bytes(archive_bytes[central + 42 : central + 46], "little")
-    archive_bytes[local + 6 : local + 8] = (1).to_bytes(2, "little")
-
-
-def _corrupt_stored_payload(archive_bytes: bytearray) -> None:
-    """Flip a STORED payload byte without changing the declared sizes."""
-    central = _central_record(archive_bytes)
-    local = int.from_bytes(archive_bytes[central + 42 : central + 46], "little")
-    name_length = int.from_bytes(archive_bytes[local + 26 : local + 28], "little")
-    extra_length = int.from_bytes(archive_bytes[local + 28 : local + 30], "little")
-    data_start = local + 30 + name_length + extra_length
-    archive_bytes[data_start] ^= 0xFF
-
-
-def _mismatch_local_name(archive_bytes: bytearray) -> None:
-    """Change the local filename without touching the central directory."""
-    central = _central_record(archive_bytes)
-    local = int.from_bytes(archive_bytes[central + 42 : central + 46], "little")
-    archive_bytes[local + 30] = ord("b")
-
-
-@dc.dataclass(frozen=True, slots=True)
-class _MalformedMember:
-    """Describe one malformed-member fixture and its expected rejection."""
-
-    compression: int
-    mutate: cabc.Callable[[bytearray], None]
-    match: str
-    error: type[Exception]
-
-
-@pytest.mark.parametrize(
-    "case",
-    [
-        pytest.param(
-            _MalformedMember(
-                compression=zipfile.ZIP_DEFLATED,
-                mutate=_truncate_deflate,
-                match="truncated",
-                error=zipfile.BadZipFile,
-            ),
-            id="truncated-deflate",
-        ),
-        pytest.param(
-            _MalformedMember(
-                compression=zipfile.ZIP_DEFLATED,
-                mutate=_corrupt_crc,
-                match="bad CRC",
-                error=zipfile.BadZipFile,
-            ),
-            id="bad-crc",
-        ),
-        pytest.param(
-            _MalformedMember(
-                compression=zipfile.ZIP_STORED,
-                mutate=_mismatch_stored_sizes,
-                match="inconsistent STORED",
-                error=zipfile.BadZipFile,
-            ),
-            id="stored-size-mismatch",
-        ),
-        pytest.param(
-            _MalformedMember(
-                compression=zipfile.ZIP_STORED,
-                mutate=_corrupt_stored_payload,
-                match="bad CRC",
-                error=zipfile.BadZipFile,
-            ),
-            id="stored-corrupt-payload",
-        ),
-        pytest.param(
-            _MalformedMember(
-                compression=zipfile.ZIP_DEFLATED,
-                mutate=_mismatch_local_name,
-                match="mismatched local name",
-                error=zipfile.BadZipFile,
-            ),
-            id="local-name-mismatch",
-        ),
-        pytest.param(
-            _MalformedMember(
-                compression=zipfile.ZIP_DEFLATED,
-                mutate=_mark_encrypted,
-                match="encrypted",
-                error=ValueError,
-            ),
-            id="encrypted",
-        ),
-    ],
-)
-def test_extract_rejects_malformed_members(
-    tmp_path: pth.Path,
-    case: _MalformedMember,
-) -> None:
-    """A structurally invalid member is rejected before publication."""
-    archive_bytes = bytearray(
-        _zip_bytes({"member.json": b"a" * 4096}, compression=case.compression)
-    )
-    case.mutate(archive_bytes)
-
-    _assert_extraction_rejected(
-        tmp_path,
-        bytes(archive_bytes),
-        limits=_limits(max_member_bytes=8192, max_total_bytes=8192),
-        match=case.match,
-        error=case.error,
-    )
-
-
-def test_extract_accepts_a_stream_ending_at_the_chunk_boundary(
-    tmp_path: pth.Path,
-) -> None:
-    """A DEFLATE stream ending exactly on the chunk boundary is accepted."""
-    extracted = extract_artefact_archive(
-        archive_bytes=deflate_boundary_archive(),
-        output_dir=tmp_path / "output",
-        limits=_limits(max_member_bytes=70_000, max_total_bytes=70_000),
-    )
-
-    assert [path.stat().st_size for path in extracted] == [65_531], (
-        "the boundary-sized member should publish its declared bytes"
-    )
-
-
-def test_extract_rejects_trailing_bytes_after_the_chunk_boundary(
-    tmp_path: pth.Path,
-) -> None:
-    """Unread compressed bytes after a boundary-ending stream are rejected."""
-    _assert_extraction_rejected(
-        tmp_path,
-        deflate_boundary_archive(trailing_bytes=b"\x00"),
-        limits=_limits(max_member_bytes=70_000, max_total_bytes=70_000),
-        match="trailing",
-        error=zipfile.BadZipFile,
     )
 
 
@@ -646,6 +411,84 @@ def test_staging_payloads_do_not_collide_with_backups(
         "the archived payload must not be replaced by the backup copy"
     )
     assert [path.name for path in extracted] == ["a.json", ".backup-0"]
+
+
+def test_existing_destination_is_preserved_without_copying(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """Backups hard-link the existing destination instead of copying it."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    existing = output_dir / "a.json"
+    existing.write_text("keep", encoding="utf-8")
+    archive_bytes = _zip_bytes({"a.json": b'{"new": true}'})
+    linked: list[tuple[str, str]] = []
+    real_link = os.link
+
+    def record_link(
+        source: os.PathLike[str] | str,
+        target: os.PathLike[str] | str,
+        *,
+        follow_symlinks: bool = True,
+    ) -> None:
+        """Record the hard link and delegate to the real implementation."""
+        linked.append((str(source), str(target)))
+        real_link(source, target, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr("benchmarks._artefact_archive.os.link", record_link)
+
+    extract_artefact_archive(
+        archive_bytes=archive_bytes,
+        output_dir=output_dir,
+        limits=_limits(),
+    )
+
+    assert [source for source, _ in linked] == [str(existing)], (
+        "the existing file should be preserved by a hard link"
+    )
+
+
+def test_rollback_failure_retains_recovery_backups(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """A failed restore leaves the hard-linked backup recoverable in staging."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    existing = output_dir / "a.json"
+    existing.write_text("keep", encoding="utf-8")
+    archive_bytes = _zip_bytes({
+        "a.json": b'{"new": true}',
+        "b.json": b'{"second": true}',
+    })
+    real_replace = pth.Path.replace
+
+    def flaky_replace(self: pth.Path, target: pth.Path) -> pth.Path:
+        """Fail the second publication and the later backup restore."""
+        if self.name == "b.json":
+            msg = "publication failed"
+            raise OSError(msg)
+        if self.name == "backup-0":
+            msg = "restore failed"
+            raise OSError(msg)
+        return real_replace(self, target)
+
+    monkeypatch.setattr(pth.Path, "replace", flaky_replace)
+
+    with pytest.raises(RuntimeError, match="rollback incomplete"):
+        extract_artefact_archive(
+            archive_bytes=archive_bytes,
+            output_dir=output_dir,
+            limits=_limits(),
+        )
+
+    staging_dirs = list(output_dir.glob(".artefact-*"))
+    assert len(staging_dirs) == 1, "the staging directory must be retained"
+    backup = staging_dirs[0] / "backup" / "backup-0"
+    assert backup.read_text(encoding="utf-8") == "keep", (
+        "the backup must remain recoverable after a failed restore"
+    )
 
 
 def test_extract_replaces_an_existing_destination_on_success(

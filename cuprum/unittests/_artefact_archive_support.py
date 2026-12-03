@@ -8,10 +8,13 @@ import typing as typ
 import zipfile
 import zlib
 
-from benchmarks._artefact_archive import ArchiveLimits
+import pytest
+
+from benchmarks._artefact_archive import ArchiveLimits, extract_artefact_archive
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    import pathlib as pth
 
 
 def zip_bytes(
@@ -45,32 +48,52 @@ def archive_limits(
     )
 
 
+def assert_extraction_rejected(
+    tmp_path: pth.Path,
+    archive_bytes: bytes,
+    *,
+    limits: ArchiveLimits,
+    match: str,
+    error: type[Exception] = ValueError,
+) -> None:
+    """Assert extraction rejects the archive and publishes nothing."""
+    output_dir = tmp_path / "output"
+    with pytest.raises(error, match=match):
+        extract_artefact_archive(
+            archive_bytes=archive_bytes,
+            output_dir=output_dir,
+            limits=limits,
+        )
+    assert not output_dir.exists() or not list(output_dir.iterdir()), (
+        "no output should be published"
+    )
+
+
 _BOUNDARY_PAYLOAD_BYTES = 65_531
 _BOUNDARY_COMPRESSED_BYTES = 65_536
 
 
-def deflate_boundary_archive(*, trailing_bytes: bytes = b"") -> bytes:
-    """Build a ZIP whose DEFLATE stream ends exactly on a 64 KiB boundary."""
-    content = b"a" * _BOUNDARY_PAYLOAD_BYTES
-    stored_block = (
-        b"\x01" + struct.pack("<HH", len(content), 0xFFFF ^ len(content)) + content
-    )
-    assert len(stored_block) == _BOUNDARY_COMPRESSED_BYTES, "boundary fixture"
-    name = b"boundary.json"
-    compressed = stored_block + trailing_bytes
-    checksum = zlib.crc32(content)
+def deflate_member_archive(
+    *,
+    name: bytes,
+    compressed: bytes,
+    content_size: int,
+    checksum: int,
+) -> bytes:
+    """Build a single-member DEFLATE ZIP with exactly the supplied bytes."""
+    method = zipfile.ZIP_DEFLATED
     local = (
         struct.pack(
             "<IHHHHHIIIHH",
             0x04034B50,
             20,
             0,
-            8,
+            method,
             0,
             0,
             checksum,
             len(compressed),
-            len(content),
+            content_size,
             len(name),
             0,
         )
@@ -83,12 +106,12 @@ def deflate_boundary_archive(*, trailing_bytes: bytes = b"") -> bytes:
             20,
             20,
             0,
-            8,
+            method,
             0,
             0,
             checksum,
             len(compressed),
-            len(content),
+            content_size,
             len(name),
             0,
             0,
@@ -111,3 +134,28 @@ def deflate_boundary_archive(*, trailing_bytes: bytes = b"") -> bytes:
         0,
     )
     return local + compressed + central + eocd
+
+
+def deflate_boundary_archive(*, trailing_bytes: bytes = b"") -> bytes:
+    """Build a ZIP whose DEFLATE stream ends exactly on a 64 KiB boundary."""
+    content = b"a" * _BOUNDARY_PAYLOAD_BYTES
+    stored_block = (
+        b"\x01" + struct.pack("<HH", len(content), 0xFFFF ^ len(content)) + content
+    )
+    assert len(stored_block) == _BOUNDARY_COMPRESSED_BYTES, "boundary fixture"
+    return deflate_member_archive(
+        name=b"boundary.json",
+        compressed=stored_block + trailing_bytes,
+        content_size=len(content),
+        checksum=zlib.crc32(content),
+    )
+
+
+def invalid_deflate_archive() -> bytes:
+    """Build a ZIP whose DEFLATE payload is not a valid stream."""
+    return deflate_member_archive(
+        name=b"invalid.json",
+        compressed=b"\xff\xff\xff\xff",
+        content_size=4,
+        checksum=0,
+    )

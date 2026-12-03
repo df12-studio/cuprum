@@ -64,7 +64,32 @@ _DEFLATE_WBITS = -zlib.MAX_WBITS
 
 @dc.dataclass(frozen=True, slots=True)
 class ArchiveLimits:
-    """Expanded-size and member-count ceilings for artefact extraction."""
+    """Expanded-size and member-count ceilings for artefact extraction.
+
+    Attributes
+    ----------
+    max_member_bytes : int
+        Largest expanded size permitted for a single archive member, in bytes.
+    max_total_bytes : int
+        Largest total expanded size permitted across the archive, in bytes.
+    max_members : int
+        Largest number of archive entries permitted.
+
+    Examples
+    --------
+    >>> import io
+    >>> import pathlib
+    >>> import zipfile
+    >>> from benchmarks._artefact_archive import extract_artefact_archive
+    >>> buffer = io.BytesIO()
+    >>> with zipfile.ZipFile(buffer, "w") as archive:
+    ...     _ = archive.writestr("baseline.json", "{}")
+    >>> extract_artefact_archive(
+    ...     archive_bytes=buffer.getvalue(),
+    ...     output_dir=pathlib.Path("baseline"),
+    ...     limits=ArchiveLimits(max_member_bytes=1024, max_members=4),
+    ... )
+    """
 
     max_member_bytes: int = _MAX_EXPANDED_MEMBER_BYTES
     max_total_bytes: int = _MAX_EXPANDED_ARCHIVE_BYTES
@@ -152,6 +177,15 @@ class _MemberWrite:
             msg = f"archive member {self.member.filename!r} has a bad CRC"
             raise zipfile.BadZipFile(msg)
 
+    def max_next_chunk(self) -> int:
+        """Return the largest output that can still be accepted, plus one."""
+        remaining = min(
+            self.member.file_size - self.written,
+            self.budget.limits.max_member_bytes - self.written,
+            self.budget.limits.max_total_bytes - self.budget.total_bytes,
+        )
+        return max(remaining, 0) + 1
+
 
 def _decode_local_name(data: bytes, flags: int) -> str:
     """Decode a local-header name with the ZIP general-purpose rules."""
@@ -203,16 +237,35 @@ def _stream_stored_member(compressed: memoryview, write: _MemberWrite) -> None:
         write.write(bytes(compressed[offset : offset + _STREAM_CHUNK_BYTES]))
 
 
+def _decompress(
+    decompressor: _Decompressor,
+    data: bytes | memoryview,
+    limit: int,
+    member: zipfile.ZipInfo,
+) -> bytes:
+    """Decompress one bounded step, translating zlib failures."""
+    try:
+        return decompressor.decompress(data, limit)
+    except zlib.error as exc:
+        msg = f"archive member {member.filename!r} has invalid DEFLATE data"
+        raise zipfile.BadZipFile(msg) from exc
+
+
 def _drain_deflate(
     decompressor: _Decompressor,
     pending: bytes | memoryview,
     write: _MemberWrite,
 ) -> None:
-    """Drain one bounded input chunk into the member sink."""
+    """Drain one bounded input chunk, including buffered output."""
     while pending and not decompressor.eof:
-        output = decompressor.decompress(pending, _STREAM_CHUNK_BYTES)
+        limit = write.max_next_chunk()
+        output = _decompress(decompressor, pending, limit, write.member)
         pending = decompressor.unconsumed_tail
         write.write(output)
+        while len(output) == limit and not decompressor.eof:
+            limit = write.max_next_chunk()
+            output = _decompress(decompressor, b"", limit, write.member)
+            write.write(output)
 
 
 def _require_deflate_complete(

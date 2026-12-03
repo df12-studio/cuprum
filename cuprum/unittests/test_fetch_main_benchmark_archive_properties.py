@@ -137,7 +137,9 @@ def test_failed_archive_preserves_existing_outputs_property(
                 limits=archive_limits(),
             )
 
-        assert existing.read_text(encoding="utf-8") == "keep"
+        assert existing.read_text(encoding="utf-8") == "keep", (
+            "a failed archive must leave the existing content unchanged"
+        )
         assert [path.name for path in output_dir.iterdir()] == ["part-0.json"], (
             "staging must be removed and existing outputs preserved"
         )
