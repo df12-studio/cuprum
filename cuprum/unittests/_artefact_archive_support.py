@@ -159,3 +159,16 @@ def invalid_deflate_archive() -> bytes:
         content_size=4,
         checksum=0,
     )
+
+
+def high_ratio_output_boundary_archive(*, trailing_bytes: bytes = b"") -> bytes:
+    """Build a high-ratio ZIP expanding to 64 KiB plus one output byte."""
+    content = b"a" * (64 * 1024 + 1)
+    compressor = zlib.compressobj(9, zlib.DEFLATED, -zlib.MAX_WBITS)
+    compressed = compressor.compress(content) + compressor.flush()
+    return deflate_member_archive(
+        name=b"output-boundary.json",
+        compressed=compressed + trailing_bytes,
+        content_size=len(content),
+        checksum=zlib.crc32(content),
+    )

@@ -12,12 +12,18 @@ so a rejected archive leaves existing outputs untouched.
 from __future__ import annotations
 
 import io
+import os
 import pathlib as pth
 import shutil
 import tempfile
 import typing as typ
 import zipfile
 from contextlib import contextmanager
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows has no fcntl
+    fcntl = None
 
 from benchmarks._archive_publication import (
     _publish_staged_outputs,
@@ -207,6 +213,25 @@ def _require_declared_expanded_size(
 
 
 @contextmanager
+def _exclusive_output_lock(output_root: pth.Path) -> cabc.Iterator[None]:
+    """Hold an exclusive advisory lock for publication into *output_root*."""
+    if fcntl is None:  # pragma: no cover - Windows has no fcntl
+        yield
+        return
+    directory_fd = os.open(output_root, os.O_RDONLY)
+    try:
+        try:
+            fcntl.flock(directory_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            msg = f"another extraction is publishing into {output_root}"
+            raise ValueError(msg) from exc
+        yield
+    finally:
+        fcntl.flock(directory_fd, fcntl.LOCK_UN)
+        os.close(directory_fd)
+
+
+@contextmanager
 def _staging_directory(output_dir: pth.Path) -> cabc.Iterator[pth.Path]:
     """Create a staging directory, retaining it after an incomplete rollback."""
     staging_dir = pth.Path(tempfile.mkdtemp(dir=output_dir, prefix=".artefact-"))
@@ -320,7 +345,10 @@ def extract_artefact_archive(
     _require_directory_entry_count(archive_bytes, max_members=limits.max_members)
     output_dir.mkdir(parents=True, exist_ok=True)
     output_root = output_dir.resolve()
-    with _staging_directory(output_dir) as staging_dir:
+    with (
+        _exclusive_output_lock(output_root),
+        _staging_directory(output_dir) as staging_dir,
+    ):
         outputs = _stage_artefact_members(
             archive_bytes,
             staging_dir=staging_dir,

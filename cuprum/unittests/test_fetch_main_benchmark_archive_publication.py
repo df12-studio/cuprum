@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import pathlib as pth
 
 import pytest
 
-from benchmarks._artefact_archive import ArchiveLimits, extract_artefact_archive
+from benchmarks._archive_publication import _file_signature as _real_file_signature
+from benchmarks._artefact_archive import extract_artefact_archive
 from cuprum.unittests._artefact_archive_support import (
     archive_limits as _limits,
 )
@@ -34,11 +36,7 @@ def test_extract_preserves_an_existing_file_when_a_later_member_fails(
         extract_artefact_archive(
             archive_bytes=archive_bytes,
             output_dir=output_dir,
-            limits=ArchiveLimits(
-                max_member_bytes=1024,
-                max_total_bytes=4096,
-                max_members=10,
-            ),
+            limits=_limits(),
         )
 
     assert existing.read_text(encoding="utf-8") == '{"keep": true}', (
@@ -65,11 +63,7 @@ def test_publication_failure_preserves_existing_file(tmp_path: pth.Path) -> None
         extract_artefact_archive(
             archive_bytes=archive_bytes,
             output_dir=output_dir,
-            limits=ArchiveLimits(
-                max_member_bytes=1024,
-                max_total_bytes=4096,
-                max_members=10,
-            ),
+            limits=_limits(),
         )
 
     assert existing.read_text(encoding="utf-8") == "keep", (
@@ -106,7 +100,9 @@ def test_staging_payloads_do_not_collide_with_backups(
     assert (output_dir / ".backup-0").read_bytes() == b"archived", (
         "the archived payload must not be replaced by the backup copy"
     )
-    assert [path.name for path in extracted] == ["a.json", ".backup-0"]
+    assert [path.name for path in extracted] == ["a.json", ".backup-0"], (
+        "extraction should report the published destinations in archive order"
+    )
 
 
 def test_existing_destination_is_preserved_without_copying(
@@ -278,11 +274,7 @@ def test_extract_replaces_an_existing_destination_on_success(
     extracted = extract_artefact_archive(
         archive_bytes=archive_bytes,
         output_dir=output_dir,
-        limits=ArchiveLimits(
-            max_member_bytes=1024,
-            max_total_bytes=4096,
-            max_members=10,
-        ),
+        limits=_limits(),
     )
 
     assert [path.name for path in extracted] == ["main-plan.json"], (
@@ -290,4 +282,110 @@ def test_extract_replaces_an_existing_destination_on_success(
     )
     assert existing.read_text(encoding="utf-8") == '{"new": true}', (
         "the staged file should replace the existing destination"
+    )
+
+
+def test_concurrent_publication_is_rejected(tmp_path: pth.Path) -> None:
+    """An exclusive output lock rejects a second publisher."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    directory_fd = os.open(output_dir, os.O_RDONLY)
+    try:
+        fcntl.flock(directory_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with pytest.raises(ValueError, match="another extraction is publishing"):
+            extract_artefact_archive(
+                archive_bytes=_zip_bytes({"a.json": b"{}"}),
+                output_dir=output_dir,
+                limits=_limits(),
+            )
+    finally:
+        fcntl.flock(directory_fd, fcntl.LOCK_UN)
+        os.close(directory_fd)
+
+    assert not list(output_dir.iterdir()), "the rejected run must publish nothing"
+
+
+def test_signature_failure_before_publish_preserves_existing(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """A staged-signature failure aborts before replacing the destination."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    existing = output_dir / "a.json"
+    existing.write_text("keep", encoding="utf-8")
+
+    def flaky_signature(path: pth.Path) -> tuple[int, int, int] | None:
+        """Fail when inspecting the staged payload."""
+        if path.parent.name == "payload":
+            msg = "signature unavailable"
+            raise OSError(msg)
+        return _real_file_signature(path)
+
+    monkeypatch.setattr(
+        "benchmarks._archive_publication._file_signature",
+        flaky_signature,
+    )
+
+    with pytest.raises(OSError, match="signature unavailable"):
+        extract_artefact_archive(
+            archive_bytes=_zip_bytes({"a.json": b'{"new": true}'}),
+            output_dir=output_dir,
+            limits=_limits(),
+        )
+
+    assert existing.read_text(encoding="utf-8") == "keep", (
+        "a failed staged-signature lookup must leave the existing file untouched"
+    )
+    assert [path.name for path in output_dir.iterdir()] == ["a.json"], (
+        "the staging directory must be removed"
+    )
+
+
+def test_rollback_signature_failure_retains_backups(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """A rollback inspection failure keeps the hard-linked backups."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    existing = output_dir / "a.json"
+    existing.write_text("keep", encoding="utf-8")
+    real_replace = pth.Path.replace
+
+    def flaky_signature(path: pth.Path) -> tuple[int, int, int] | None:
+        """Fail when inspecting the published destination during rollback."""
+        if path == existing:
+            msg = "signature unavailable"
+            raise OSError(msg)
+        return _real_file_signature(path)
+
+    def flaky_replace(self: pth.Path, target: pth.Path) -> pth.Path:
+        """Fail the second publication."""
+        if self.name == "b.json":
+            msg = "publication failed"
+            raise OSError(msg)
+        return real_replace(self, target)
+
+    monkeypatch.setattr(
+        "benchmarks._archive_publication._file_signature",
+        flaky_signature,
+    )
+    monkeypatch.setattr(pth.Path, "replace", flaky_replace)
+
+    with pytest.raises(RuntimeError, match="rollback incomplete"):
+        extract_artefact_archive(
+            archive_bytes=_zip_bytes({
+                "a.json": b'{"new": true}',
+                "b.json": b"{}",
+            }),
+            output_dir=output_dir,
+            limits=_limits(),
+        )
+
+    staging_dirs = list(output_dir.glob(".artefact-*"))
+    assert len(staging_dirs) == 1, "the staging directory must be retained"
+    backup = staging_dirs[0] / "backup" / "backup-0"
+    assert backup.read_text(encoding="utf-8") == "keep", (
+        "the backup must remain recoverable after an inspection failure"
     )

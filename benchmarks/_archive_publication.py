@@ -113,7 +113,12 @@ def _rollback_outputs(
     """Remove this run's files, restore backups, and return any failures."""
     failures: list[OSError] = []
     for destination, signature in reversed(list(published.items())):
-        if _file_signature(destination) != signature:
+        try:
+            current_signature = _file_signature(destination)
+        except OSError as exc:
+            failures.append(exc)
+            continue
+        if current_signature != signature:
             msg = f"{destination} changed during publication"
             failures.append(OSError(msg))
             continue
@@ -171,8 +176,9 @@ def _publish_staged_outputs(
                 _missing_directories(destination.parent, output_root=output_root)
             )
             destination.parent.mkdir(parents=True, exist_ok=True)
+            signature = _file_signature(staged)
             staged.replace(destination)
-            published[destination] = _file_signature(destination)
+            published[destination] = signature
     except OSError as exc:
         failures = _rollback_outputs(published, backups)
         _remove_created_directories(created)

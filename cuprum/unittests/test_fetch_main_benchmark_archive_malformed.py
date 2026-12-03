@@ -21,6 +21,7 @@ from cuprum.unittests._artefact_archive_support import (
 from cuprum.unittests._artefact_archive_support import (
     assert_extraction_rejected,
     deflate_boundary_archive,
+    high_ratio_output_boundary_archive,
     invalid_deflate_archive,
 )
 from cuprum.unittests._artefact_archive_support import zip_bytes as _zip_bytes
@@ -295,6 +296,40 @@ def test_extract_rejects_trailing_bytes_after_the_chunk_boundary(
         tmp_path,
         deflate_boundary_archive(trailing_bytes=b"\x00"),
         limits=_limits(max_member_bytes=70_000, max_total_bytes=70_000),
+        match="trailing",
+        error=zipfile.BadZipFile,
+    )
+
+
+def test_extract_accepts_output_one_byte_over_the_chunk_boundary(
+    tmp_path: pth.Path,
+) -> None:
+    """A member of 64 KiB plus one output byte is not truncated."""
+    extracted = extract_artefact_archive(
+        archive_bytes=high_ratio_output_boundary_archive(),
+        output_dir=tmp_path / "output",
+        limits=_limits(
+            max_member_bytes=128 * 1024,
+            max_total_bytes=128 * 1024,
+        ),
+    )
+
+    assert [path.stat().st_size for path in extracted] == [64 * 1024 + 1], (
+        "the member should publish all 64 KiB plus one output byte"
+    )
+
+
+def test_extract_rejects_trailing_bytes_after_a_high_ratio_stream(
+    tmp_path: pth.Path,
+) -> None:
+    """Trailing compressed bytes after a high-ratio stream are rejected."""
+    assert_extraction_rejected(
+        tmp_path,
+        high_ratio_output_boundary_archive(trailing_bytes=b"\x00"),
+        limits=_limits(
+            max_member_bytes=128 * 1024,
+            max_total_bytes=128 * 1024,
+        ),
         match="trailing",
         error=zipfile.BadZipFile,
     )
