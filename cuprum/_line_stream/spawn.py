@@ -57,27 +57,6 @@ __all__ = [
 ]
 
 
-"""Start, build, and on failure unwind one ``SafeCmd.lines()`` run.
-Part of the ``cuprum._line_stream`` package. This module owns the pieces that
-exist before the run is handed back to its caller: spawning the child, the stdin
-writer, the stream consumers, the chained line hooks that feed both the caller's
-callback and the queue, and the teardown of a run that failed before it could be
-returned.
-:func:`_start_line_stream_run` is here rather than in the coordinator because
-its whole job is to *reach* the hand-back boundary. Everything that boundary
-needs is built here, and :func:`_abandon_unstarted_run` reclaims exactly what a
-failure in that window had managed to start.
-"""
-if typ.TYPE_CHECKING:
-    import collections.abc as cabc
-
-    from cuprum._capture_types import CaptureSink
-    from cuprum._line_stream.line_queue import _LineQueueItem
-    from cuprum._subprocess_execution import _SubprocessExecution
-    from cuprum.lines import LineEvent, _LineHookFn
-__all__ = []
-
-
 @dc.dataclass(frozen=True, slots=True)
 class _LineStreamSetup:
     """Share the queue, telemetry and settlement boundary for one run."""

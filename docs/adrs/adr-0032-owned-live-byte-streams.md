@@ -52,8 +52,9 @@ owns.
   boundaries.
 - Each stream reaches end-of-file independently of the other stream and of the
   process's exit.
-- Reader closure, settlement, timeout, cancellation, and drain failure all
-  settle owned readers and writers and reap the child.
+- Settlement, timeout, cancellation, and drain failure settle owned readers
+  and writers and reap the child. Closing one reader is narrower: it releases
+  only that reader and does not stop the child, the other stream, or capture.
 - The live queue has an explicit byte bound, and any loss is reported with a
   terminal status rather than silently shortening the stream.
 - Existing text capture, echo, line observation, and byte-result contracts are
@@ -156,10 +157,12 @@ EOF it observed before the failure.
 At settlement the byte owner releases both queues *before* it waits for the
 child: blocked `put`s wake and stop waiting, a chunk that still fits is
 enqueued, and only the remainder is discarded rather than blocking teardown,
-while capture continues. A public stop — `terminate()`, `kill()`, or the
-context exit — performs the same release before it signals the child, so a
-shutdown trailer written from a signal handler is not blocked behind a full
-queue; the capture keeps it and the live reader may truncate. Releasing first
+while capture continues under the configured policy. A public stop —
+`terminate()`, `kill()`, or the context exit — performs the same release before
+it signals the child, so a shutdown trailer written from a signal handler is
+not blocked behind a full queue. Capture retains that trailer only when it is
+enabled and its policy keeps it — a full capture keeps every byte, a bounded
+policy keeps only its tail — and the live reader may truncate. Releasing first
 is what keeps a stalled consumer from holding the child open and making the
 wait itself deadlock. A reader whose clean EOF arrives during the
 reconciliation window publishes `EOF` only if nothing was discarded; a reader
@@ -203,8 +206,9 @@ presentation.
 
 - A consumer that stops reading applies backpressure to the child. This is the
   price of losslessness while live, and is documented.
-- Settlement can discard live-only bytes that did not fit the queue; those
-  bytes remain in capture, and the reader status says so.
+- Settlement can discard live-only bytes that did not fit the queue. They
+  remain in capture only when it is enabled and its retention policy keeps
+  them; the reader status reports the truncation either way.
 - A byte run holds up to two queue bounds plus the capture policy's retention,
   so a caller must choose a bound deliberately.
 
