@@ -299,7 +299,7 @@ def test_extract_removes_partial_outputs_after_a_write_failure(
     })
     output_dir = tmp_path / "output"
 
-    with pytest.raises(IsADirectoryError, match="directory"):
+    with pytest.raises(OSError, match=r"directory|denied"):
         extract_artefact_archive(
             archive_bytes=archive_bytes,
             output_dir=output_dir,

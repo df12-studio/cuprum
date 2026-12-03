@@ -51,6 +51,15 @@ def _open_zip(source: typ.IO[bytes]) -> zipfile.ZipFile:
     return zipfile.ZipFile(source)
 
 
+class _NullSink:
+    """Discard member bytes while still validating them."""
+
+    @staticmethod
+    def write(chunk: bytes) -> int:
+        """Discard *chunk* and report its length."""
+        return len(chunk)
+
+
 _DEFAULT_ARCHIVE_LIMITS = ArchiveLimits()
 
 
@@ -277,6 +286,7 @@ def _stage_artefact_members(
                 ),
             )
             if member.is_dir():
+                stream_member_to_disk(compressed, member, _NullSink(), budget)
                 continue
             destination = _artefact_member_path(
                 output_dir=output_root,

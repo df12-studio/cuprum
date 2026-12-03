@@ -42,6 +42,13 @@ if typ.TYPE_CHECKING:
             """Return at most *max_length* decompressed bytes."""
             ...
 
+    class _BinarySink(typ.Protocol):
+        """Minimal writable binary sink accepted by the streamer."""
+
+        def write(self, chunk: bytes, /) -> int:
+            """Write *chunk* and return the number of bytes written."""
+            ...
+
 
 _STREAM_CHUNK_BYTES = 64 * 1024
 # GitHub caps the compressed artefact download at 64 MiB. A benchmark baseline
@@ -156,7 +163,7 @@ class _MemberWrite:
     """Write a member's decompressed bytes while enforcing its declaration."""
 
     member: zipfile.ZipInfo
-    sink: typ.IO[bytes]
+    sink: _BinarySink
     budget: _ExpansionBudget
     written: int = 0
     crc: int = 0
@@ -375,7 +382,7 @@ def _stream_deflate_member(compressed: memoryview, write: _MemberWrite) -> None:
 def stream_member_to_disk(
     compressed: memoryview,
     member: zipfile.ZipInfo,
-    sink: typ.IO[bytes],
+    sink: _BinarySink,
     budget: _ExpansionBudget,
 ) -> None:
     """Stream one archive member's compressed data into *sink*.

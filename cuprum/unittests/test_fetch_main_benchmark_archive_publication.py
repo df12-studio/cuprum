@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import pathlib as pth
+import shutil
 import stat
+import sys
+import typing as typ
 
 import pytest
 
@@ -291,6 +293,7 @@ def test_extract_replaces_an_existing_destination_on_success(
 
 def test_concurrent_publication_is_rejected(tmp_path: pth.Path) -> None:
     """An exclusive output lock rejects a second publisher."""
+    fcntl = pytest.importorskip("fcntl")
     output_dir = tmp_path / "output"
     output_dir.mkdir()
     directory_fd = os.open(output_dir, os.O_RDONLY)
@@ -433,6 +436,10 @@ def test_keyboard_interrupt_rolls_back_publication(
     )
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Windows chmod only toggles the read-only flag",
+)
 def test_refresh_preserves_existing_permissions(tmp_path: pth.Path) -> None:
     """A refreshed baseline keeps its restricted permission bits."""
     output_dir = tmp_path / "output"
@@ -449,4 +456,95 @@ def test_refresh_preserves_existing_permissions(tmp_path: pth.Path) -> None:
 
     assert stat.S_IMODE(existing.stat().st_mode) == 0o600, (
         "publication should preserve the existing destination's permissions"
+    )
+
+
+def test_publication_falls_back_to_copy_without_hard_links(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """A filesystem without hard links still backs up existing files."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    existing = output_dir / "a.json"
+    existing.write_text("keep", encoding="utf-8")
+    copies: list[int] = []
+    real_copy = shutil.copyfileobj
+
+    def fail_link(*_args: object, **_kwargs: object) -> None:
+        """Report that hard links are unsupported."""
+        msg = "hard links unsupported"
+        raise OSError(msg)
+
+    def record_copy(
+        source: typ.IO[bytes],
+        sink: typ.IO[bytes],
+        length: int = 0,
+    ) -> None:
+        """Record the chunk bound and delegate to the real copy."""
+        copies.append(length)
+        real_copy(source, sink, length)
+
+    monkeypatch.setattr("benchmarks._archive_publication.os.link", fail_link)
+    monkeypatch.setattr(
+        "benchmarks._archive_publication.shutil.copyfileobj",
+        record_copy,
+    )
+
+    extract_artefact_archive(
+        archive_bytes=_zip_bytes({"a.json": b'{"new": true}'}),
+        output_dir=output_dir,
+        limits=_limits(),
+    )
+
+    assert copies == [64 * 1024], "the fallback should copy with a bounded 64 KiB chunk"
+    assert existing.read_text(encoding="utf-8") == '{"new": true}', (
+        "the copied backup should be removed after successful publication"
+    )
+
+
+def test_second_interrupt_retains_recovery_backups(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """An interrupt during rollback keeps the staging backups."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    existing = output_dir / "a.json"
+    existing.write_text("keep", encoding="utf-8")
+    archive_bytes = _zip_bytes({
+        "a.json": b'{"new": true}',
+        "b.json": b'{"second": true}',
+    })
+    real_replace = pth.Path.replace
+
+    def flaky_replace(self: pth.Path, target: pth.Path) -> pth.Path:
+        """Fail the second publication."""
+        if self.name == "b.json":
+            msg = "publication failed"
+            raise OSError(msg)
+        return real_replace(self, target)
+
+    def interrupt_rollback(*_args: object, **_kwargs: object) -> list[OSError]:
+        """Interrupt the rollback attempt."""
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(pth.Path, "replace", flaky_replace)
+    monkeypatch.setattr(
+        "benchmarks._archive_publication._rollback_outputs",
+        interrupt_rollback,
+    )
+
+    with pytest.raises(RuntimeError, match="rollback incomplete"):
+        extract_artefact_archive(
+            archive_bytes=archive_bytes,
+            output_dir=output_dir,
+            limits=_limits(),
+        )
+
+    staging_dirs = list(output_dir.glob(".artefact-*"))
+    assert len(staging_dirs) == 1, "the staging directory must be retained"
+    backup = staging_dirs[0] / "backup" / "backup-0"
+    assert backup.read_text(encoding="utf-8") == "keep", (
+        "the backup must remain recoverable after a second interrupt"
     )
