@@ -670,31 +670,34 @@ rest of the job and is not a per-harness peak.
 
 #### Current 13-identity dispatch
 
-The current dispatch, `47118085439` on 3 December 2026, ran at commit
-`3de047a84` against the 13-identity inventory. Its `extended (kani)` job
-completed in 2m2s; the verification step ran 13:52:26Z–13:52:56Z (30s). All 13
-identities passed with empty accounting, and every harness reported a zero
-`oom_kill` delta. The memory-heavy UTF-8 decoder proofs are no longer present.
-The run used the GitHub-hosted `ubuntu-latest` label and the installer's
-`ubuntu2404` image argument. The five-second sampler took no sample for any
-harness because every proof finished first; `n/a` records that absence rather
-than a zero.
+The current measurement runs, `47137505016` and `47138570802` on
+3 December 2026, ran at commit `231f39259` with `KANI_SAMPLE_INTERVAL=0.1`. All
+13 identities passed in both runs with empty accounting and zero `oom_kill`
+deltas. Run `47137505016`'s verification step took 29 s (job 1m59s); run
+`47138570802`'s took 25 s (job 1m36s). Both used the GitHub-hosted
+`ubuntu-26.04` image (release `20261129.15`) and the installer's `ubuntu2404`
+archive-cache label. The 0.1-second sampler recorded a process-group RSS peak
+and minimum host availability for every harness in both runs; the values are
+consistent within runner noise. Periodic samples can still miss a spike between
+samples. The earlier 13-identity dispatch `47118085439` used the five-second
+default and recorded no samples; these two runs supersede it.
 
-| Harness                                                                                | Status | Duration | Peak RSS | Min available | oom_kill |
-| -------------------------------------------------------------------------------------- | ------ | -------- | -------- | ------------- | -------- |
-| `cuprum-native-io::fd_ownership_kani_proofs::an_unsuppressed_owning_handle_closes`     | passed | 2.81 s   | n/a MiB  | n/a MiB       | 0        |
-| `cuprum-native-io::fd_ownership_kani_proofs::consume_borrows_its_only_reader`          | passed | 0.51 s   | n/a MiB  | n/a MiB       | 0        |
-| `cuprum-native-io::fd_ownership_kani_proofs::pump_borrows_reader_and_consumes_writer`  | passed | 0.56 s   | n/a MiB  | n/a MiB       | 0        |
-| `cuprum-native-io::fd_ownership_kani_proofs::repeated_borrows_never_close_the_reader`  | passed | 0.63 s   | n/a MiB  | n/a MiB       | 0        |
-| `cuprum-native-io::kani_proofs::counts_stay_in_bounds`                                 | passed | 0.48 s   | n/a MiB  | n/a MiB       | 0        |
-| `cuprum-native-io::kani_proofs::production_scope_preserves_reader_and_drops_writer`    | passed | 0.53 s   | n/a MiB  | n/a MiB       | 0        |
-| `cuprum-native-io::kani_proofs::progress_is_exact_or_rejected`                         | passed | 1.54 s   | n/a MiB  | n/a MiB       | 0        |
-| `cuprum-streams::pump_machine::kani_proofs::closed_writer_drains_without_writing`      | passed | 3.73 s   | n/a MiB  | n/a MiB       | 0        |
-| `cuprum-streams::pump_machine::kani_proofs::eof_never_writes`                          | passed | 0.69 s   | n/a MiB  | n/a MiB       | 0        |
-| `cuprum-streams::pump_machine::kani_proofs::loop_stops_exactly_on_eof`                 | passed | 0.69 s   | n/a MiB  | n/a MiB       | 0        |
-| `cuprum-streams::pump_machine::kani_proofs::total_is_monotonic_across_a_step`          | passed | 0.70 s   | n/a MiB  | n/a MiB       | 0        |
-| `cuprum-streams::pump_machine::kani_proofs::total_stays_monotonic_over_three_steps`    | passed | 0.93 s   | n/a MiB  | n/a MiB       | 0        |
-| `cuprum-streams::pump_machine::kani_proofs::write_counts_bytes_and_latches_by_variant` | passed | 0.85 s   | n/a MiB  | n/a MiB       | 0        |
+| Harness                                                                                | Run 47137505016 (0.1 s)                     | Run 47138570802 (0.1 s)                     |
+| -------------------------------------------------------------------------------------- | ------------------------------------------- | ------------------------------------------- |
+| `cuprum-native-io::fd_ownership_kani_proofs::an_unsuppressed_owning_handle_closes`     | passed, 3.09 s, 270 MiB peak, 14669 MiB min | passed, 4.17 s, 269 MiB peak, 14455 MiB min |
+| `cuprum-native-io::fd_ownership_kani_proofs::consume_borrows_its_only_reader`          | passed, 0.47 s, 189 MiB peak, 14723 MiB min | passed, 0.30 s, 90 MiB peak, 14507 MiB min  |
+| `cuprum-native-io::fd_ownership_kani_proofs::pump_borrows_reader_and_consumes_writer`  | passed, 0.52 s, 201 MiB peak, 14745 MiB min | passed, 0.32 s, 138 MiB peak, 14511 MiB min |
+| `cuprum-native-io::fd_ownership_kani_proofs::repeated_borrows_never_close_the_reader`  | passed, 1.18 s, 193 MiB peak, 14778 MiB min | passed, 0.35 s, 126 MiB peak, 14517 MiB min |
+| `cuprum-native-io::kani_proofs::counts_stay_in_bounds`                                 | passed, 0.54 s, 187 MiB peak, 14810 MiB min | passed, 0.28 s, 139 MiB peak, 14551 MiB min |
+| `cuprum-native-io::kani_proofs::production_scope_preserves_reader_and_drops_writer`    | passed, 0.50 s, 197 MiB peak, 14825 MiB min | passed, 0.31 s, 139 MiB peak, 14569 MiB min |
+| `cuprum-native-io::kani_proofs::progress_is_exact_or_rejected`                         | passed, 0.74 s, 197 MiB peak, 14864 MiB min | passed, 0.45 s, 130 MiB peak, 14577 MiB min |
+| `cuprum-streams::pump_machine::kani_proofs::closed_writer_drains_without_writing`      | passed, 3.48 s, 806 MiB peak, 14699 MiB min | passed, 2.12 s, 826 MiB peak, 14478 MiB min |
+| `cuprum-streams::pump_machine::kani_proofs::eof_never_writes`                          | passed, 0.66 s, 221 MiB peak, 14771 MiB min | passed, 0.41 s, 223 MiB peak, 14607 MiB min |
+| `cuprum-streams::pump_machine::kani_proofs::loop_stops_exactly_on_eof`                 | passed, 0.65 s, 219 MiB peak, 14810 MiB min | passed, 0.40 s, 222 MiB peak, 14611 MiB min |
+| `cuprum-streams::pump_machine::kani_proofs::total_is_monotonic_across_a_step`          | passed, 0.64 s, 221 MiB peak, 14784 MiB min | passed, 0.40 s, 223 MiB peak, 14635 MiB min |
+| `cuprum-streams::pump_machine::kani_proofs::total_stays_monotonic_over_three_steps`    | passed, 0.87 s, 222 MiB peak, 14763 MiB min | passed, 0.53 s, 223 MiB peak, 14625 MiB min |
+| `cuprum-streams::pump_machine::kani_proofs::write_counts_bytes_and_latches_by_variant` | passed, 0.77 s, 218 MiB peak, 14771 MiB min | passed, 0.47 s, 223 MiB peak, 14626 MiB min |
+
 
 Evidence lands under `rust/target/boundary-verification/` and is archived by
 the workflow:
