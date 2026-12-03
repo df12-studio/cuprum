@@ -17,6 +17,7 @@ import shutil
 import tempfile
 import typing as typ
 import zipfile
+from contextlib import contextmanager
 
 from benchmarks._archive_publication import (
     _publish_staged_outputs,
@@ -205,6 +206,21 @@ def _require_declared_expanded_size(
         raise ValueError(msg)
 
 
+@contextmanager
+def _staging_directory(output_dir: pth.Path) -> cabc.Iterator[pth.Path]:
+    """Create a staging directory, retaining it after an incomplete rollback."""
+    staging_dir = pth.Path(tempfile.mkdtemp(dir=output_dir, prefix=".artefact-"))
+    retained = False
+    try:
+        yield staging_dir
+    except _RollbackIncompleteError:
+        retained = True
+        raise
+    finally:
+        if not retained:
+            shutil.rmtree(staging_dir, ignore_errors=True)
+
+
 def _central_directory_start(archive_bytes: bytes) -> int:
     """Return the offset where the central directory begins."""
     eocd_offset = _locate_eocd(archive_bytes)
@@ -242,8 +258,8 @@ def _stage_artefact_members(
     with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
         members = archive.infolist()
         _require_archive_member_count(members, limits=limits)
+        _require_declared_expanded_size(members, limits=limits)
         file_members = _file_members(members)
-        _require_declared_expanded_size(file_members, limits=limits)
         budget = _ExpansionBudget(limits=limits)
         for member in file_members:
             destination = _artefact_member_path(
@@ -304,10 +320,7 @@ def extract_artefact_archive(
     _require_directory_entry_count(archive_bytes, max_members=limits.max_members)
     output_dir.mkdir(parents=True, exist_ok=True)
     output_root = output_dir.resolve()
-    staging_dir = pth.Path(tempfile.mkdtemp(dir=output_dir, prefix=".artefact-"))
-    outputs: dict[pth.Path, pth.Path] = {}
-    preserve_staging = False
-    try:
+    with _staging_directory(output_dir) as staging_dir:
         outputs = _stage_artefact_members(
             archive_bytes,
             staging_dir=staging_dir,
@@ -319,10 +332,4 @@ def extract_artefact_archive(
             staging_dir=staging_dir,
             output_root=output_root,
         )
-    except _RollbackIncompleteError:
-        preserve_staging = True
-        raise
-    finally:
-        if not preserve_staging:
-            shutil.rmtree(staging_dir, ignore_errors=True)
     return tuple(outputs)

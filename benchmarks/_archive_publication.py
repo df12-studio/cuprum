@@ -94,16 +94,33 @@ def _restore_backup(
         failures.append(exc)
 
 
+type _FileSignature = tuple[int, int, int]
+
+
+def _file_signature(path: pth.Path) -> _FileSignature | None:
+    """Return a stable identity for *path*, or ``None`` when it is absent."""
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return None
+    return (stat.st_ino, stat.st_size, stat.st_mtime_ns)
+
+
 def _rollback_outputs(
-    published: cabc.Sequence[pth.Path],
+    published: cabc.Mapping[pth.Path, _FileSignature | None],
     backups: cabc.Mapping[pth.Path, pth.Path],
 ) -> list[OSError]:
-    """Remove published files, restore backups, and return any failures."""
+    """Remove this run's files, restore backups, and return any failures."""
     failures: list[OSError] = []
-    for destination in reversed(published):
-        _collect_unlink_failure(destination, failures)
-    for destination, backup in backups.items():
-        _restore_backup(destination, backup, failures)
+    for destination, signature in reversed(list(published.items())):
+        if _file_signature(destination) != signature:
+            msg = f"{destination} changed during publication"
+            failures.append(OSError(msg))
+            continue
+        if destination in backups:
+            _restore_backup(destination, backups[destination], failures)
+        else:
+            _collect_unlink_failure(destination, failures)
     return failures
 
 
@@ -146,7 +163,7 @@ def _publish_staged_outputs(
         staging_dir=staging_dir,
         output_root=output_root,
     )
-    published: list[pth.Path] = []
+    published: dict[pth.Path, _FileSignature | None] = {}
     created: set[pth.Path] = set()
     try:
         for destination, staged in outputs.items():
@@ -155,7 +172,7 @@ def _publish_staged_outputs(
             )
             destination.parent.mkdir(parents=True, exist_ok=True)
             staged.replace(destination)
-            published.append(destination)
+            published[destination] = _file_signature(destination)
     except OSError as exc:
         failures = _rollback_outputs(published, backups)
         _remove_created_directories(created)

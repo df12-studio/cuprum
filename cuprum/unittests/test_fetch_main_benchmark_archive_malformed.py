@@ -139,6 +139,15 @@ def _clear_local_utf8_flag(archive_bytes: bytearray) -> None:
     archive_bytes[local + 6 : local + 8] = (0).to_bytes(2, "little")
 
 
+def _set_compressed_patch_flag(archive_bytes: bytearray) -> None:
+    """Set the compressed-patched-data flag in both headers."""
+    central = _central_record(archive_bytes)
+    local = int.from_bytes(archive_bytes[central + 42 : central + 46], "little")
+    for offset in (central + 8, local + 6):
+        flags = int.from_bytes(archive_bytes[offset : offset + 2], "little")
+        archive_bytes[offset : offset + 2] = (flags | 0x20).to_bytes(2, "little")
+
+
 def _mismatch_local_method(archive_bytes: bytearray) -> None:
     """Declare a different compression method in the local header."""
     central = _central_record(archive_bytes)
@@ -223,6 +232,15 @@ class _MalformedMember:
                 error=zipfile.BadZipFile,
             ),
             id="local-method-mismatch",
+        ),
+        pytest.param(
+            _MalformedMember(
+                compression=zipfile.ZIP_DEFLATED,
+                mutate=_set_compressed_patch_flag,
+                match="encrypted or uses",
+                error=ValueError,
+            ),
+            id="compressed-patch-flag",
         ),
         pytest.param(
             _MalformedMember(
@@ -336,8 +354,8 @@ def test_extract_caps_each_deflate_output_chunk(
         "the high-ratio member should publish its declared bytes"
     )
     assert limits, "the decompressor should have been called"
-    assert max(limits) <= 64 * 1024, (
-        "each decompression call must request at most one 64 KiB chunk"
+    assert all(0 < limit <= 64 * 1024 for limit in limits), (
+        "each decompression call must request between 1 byte and one 64 KiB chunk"
     )
 
 

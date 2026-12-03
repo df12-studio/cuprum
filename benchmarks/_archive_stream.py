@@ -58,6 +58,9 @@ _SUPPORTED_COMPRESSION_METHODS = frozenset({
 _LOCAL_HEADER_SIGNATURE = b"PK\x03\x04"
 _LOCAL_HEADER_BYTES = 30
 _ENCRYPTED_FLAG = 0x1
+_COMPRESSED_PATCH_FLAG = 0x20
+_STRONG_ENCRYPTION_FLAG = 0x40
+_UNSUPPORTED_FLAGS = _ENCRYPTED_FLAG | _COMPRESSED_PATCH_FLAG | _STRONG_ENCRYPTION_FLAG
 _UTF8_NAME_FLAG = 0x800
 _DEFLATE_WBITS = -zlib.MAX_WBITS
 
@@ -79,16 +82,20 @@ class ArchiveLimits:
     --------
     >>> import io
     >>> import pathlib
+    >>> import tempfile
     >>> import zipfile
     >>> from benchmarks._artefact_archive import extract_artefact_archive
     >>> buffer = io.BytesIO()
     >>> with zipfile.ZipFile(buffer, "w") as archive:
     ...     _ = archive.writestr("baseline.json", "{}")
-    >>> extract_artefact_archive(
-    ...     archive_bytes=buffer.getvalue(),
-    ...     output_dir=pathlib.Path("baseline"),
-    ...     limits=ArchiveLimits(max_member_bytes=1024, max_members=4),
-    ... )
+    >>> with tempfile.TemporaryDirectory() as tmp:
+    ...     extracted = extract_artefact_archive(
+    ...         archive_bytes=buffer.getvalue(),
+    ...         output_dir=pathlib.Path(tmp),
+    ...         limits=ArchiveLimits(max_member_bytes=1024, max_members=4),
+    ...     )
+    >>> [path.name for path in extracted]
+    ['baseline.json']
     """
 
     max_member_bytes: int = _MAX_EXPANDED_MEMBER_BYTES
@@ -124,9 +131,12 @@ class _ExpansionBudget:
 
 
 def _require_supported_compression(member: zipfile.ZipInfo) -> None:
-    """Reject encrypted members and methods without a bounded reader."""
-    if member.flag_bits & _ENCRYPTED_FLAG:
-        msg = f"archive member {member.filename!r} is encrypted"
+    """Reject encrypted or patched members and methods without a bounded reader."""
+    if member.flag_bits & _UNSUPPORTED_FLAGS:
+        msg = (
+            f"archive member {member.filename!r} is encrypted or uses an "
+            "unsupported patched-data flag"
+        )
         raise ValueError(msg)
     if member.compress_type not in _SUPPORTED_COMPRESSION_METHODS:
         msg = (
@@ -288,7 +298,8 @@ def _drain_deflate(
         write.write(output)
         while len(output) == limit and not decompressor.eof:
             limit = write.max_next_chunk()
-            output = _decompress(decompressor, b"", limit, write.member)
+            output = _decompress(decompressor, pending, limit, write.member)
+            pending = decompressor.unconsumed_tail
             write.write(output)
 
 

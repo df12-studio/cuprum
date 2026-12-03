@@ -12,7 +12,7 @@ import tempfile
 import typing as typ
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from benchmarks._artefact_archive import ArchiveLimits, extract_artefact_archive
@@ -59,6 +59,10 @@ def _assert_budget_outcome(
     limit=st.integers(min_value=0, max_value=4096),
 )
 @settings(max_examples=30, deadline=None)
+@example(member_size=0, limit=0)
+@example(member_size=1, limit=0)
+@example(member_size=1024, limit=1024)
+@example(member_size=1025, limit=1024)
 def test_member_budget_property(member_size: int, limit: int) -> None:
     """Extraction accepts a member up to its ceiling and rejects one above it."""
     _assert_budget_outcome(
@@ -77,6 +81,12 @@ def test_member_budget_property(member_size: int, limit: int) -> None:
     reverse=st.booleans(),
 )
 @settings(max_examples=30, deadline=None)
+@example(first=0, second=0, total=0, reverse=False)
+@example(first=1, second=0, total=0, reverse=False)
+@example(first=1, second=1, total=2, reverse=False)
+@example(first=1, second=1, total=2, reverse=True)
+@example(first=1, second=1, total=1, reverse=False)
+@example(first=1, second=1, total=1, reverse=True)
 def test_aggregate_budget_property(
     first: int,
     second: int,
@@ -101,6 +111,10 @@ def test_aggregate_budget_property(
     limit=st.integers(min_value=0, max_value=5),
 )
 @settings(max_examples=20, deadline=None)
+@example(count=0, limit=0)
+@example(count=1, limit=0)
+@example(count=1, limit=1)
+@example(count=2, limit=1)
 def test_member_count_budget_property(count: int, limit: int) -> None:
     """The member-count ceiling accepts exactly the allowed entries."""
     _assert_budget_outcome(
