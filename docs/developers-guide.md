@@ -7716,13 +7716,14 @@ make boundary-kani
 `make boundary-kani` confirms the pinned Kani `0.67.0` installation, discovers
 the proofs in `cuprum-native-io` and `cuprum-streams`, checks the discovered
 identities against `tools/kani/HARNESSES`, and runs each harness under the
-pinned `rust-prover-tools` supervisor. The reviewed inventory holds 19
-identities: seven in `cuprum-native-io` and twelve in `cuprum-streams`. The
-supervisor qualifies `$HOME/.kani/kani-0.67.0` once and derives every exact
-`cargo kani` invocation from it, so the target does not set
-`KANI_LIBRARY_PATH`. A new or renamed proof requires updating
-`tools/kani/HARNESSES`; the static contract test and the pre-run inventory
-check both fail closed until it is reviewed.
+pinned `rust-prover-tools` supervisor. The reviewed inventory holds 13
+identities: seven in `cuprum-native-io` and six in `cuprum-streams`. The six
+UTF-8 decoder harnesses were removed with the `encoding_rs` adoption; the
+safe-policy proof set is the six pump-machine harnesses. The supervisor
+qualifies `$HOME/.kani/kani-0.67.0` once and derives every exact `cargo kani`
+invocation from it, so the target does not set `KANI_LIBRARY_PATH`. A new or
+renamed proof requires updating `tools/kani/HARNESSES`; the static contract
+test and the pre-run inventory check both fail closed until it is reviewed.
 
 The supervisor policy is configurable through Make variables:
 

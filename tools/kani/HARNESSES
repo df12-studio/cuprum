@@ -18,9 +18,3 @@ cuprum-streams::pump_machine::kani_proofs::loop_stops_exactly_on_eof
 cuprum-streams::pump_machine::kani_proofs::total_is_monotonic_across_a_step
 cuprum-streams::pump_machine::kani_proofs::total_stays_monotonic_over_three_steps
 cuprum-streams::pump_machine::kani_proofs::write_counts_bytes_and_latches_by_variant
-cuprum-streams::utf8::kani_proofs::append_valid_prefix_matches_checked_decode
-cuprum-streams::utf8::kani_proofs::pending_state_is_valid_incomplete_utf8
-cuprum-streams::utf8::kani_proofs::pending_tail_stays_bounded_for_symbolic_input
-cuprum-streams::utf8::kani_proofs::single_chunk_matches_from_utf8_lossy
-cuprum-streams::utf8::kani_proofs::two_chunk_boundaries_match_from_utf8_lossy
-cuprum-streams::utf8::kani_proofs::utf8_error_step_stays_in_range_and_advances

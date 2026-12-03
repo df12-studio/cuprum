@@ -2,7 +2,7 @@
 
 Two independent facts make ``tools/kani/HARNESSES`` a coverage contract:
 
-- the reviewed list must name every proof declared in the four ``cfg(kani)``
+- the reviewed list must name every proof declared in the three ``cfg(kani)``
   modules, resolved through the ``#[path]`` declarations that register them;
 - the version-1 inventory printed by ``prover-tools kani harnesses list`` must
   match that list as a multiset.
@@ -46,7 +46,6 @@ PROOF_FILES = frozenset({
     Path("rust/cuprum-native-io/src/fd_ownership_kani_proofs.rs"),
     Path("rust/cuprum-native-io/src/kani_proofs.rs"),
     Path("rust/cuprum-streams/src/pump_machine_kani_proofs.rs"),
-    Path("rust/cuprum-streams/src/utf8_kani_proofs.rs"),
 })
 
 PROOF_FUNCTION = re.compile(
@@ -63,14 +62,14 @@ BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
 
 
 def test_reviewed_inventory_matches_the_proof_sources() -> None:
-    """The reviewed list must name every proof the four modules declare."""
+    """The reviewed list must name every proof the three modules declare."""
     expected = read_expected_identities(HARNESSES)
-    assert len(expected) == 19, (
-        "the reviewed inventory must keep all 19 package-qualified proofs; "
+    assert len(expected) == 13, (
+        "the reviewed inventory must keep all 13 package-qualified proofs; "
         f"found {len(expected)}"
     )
     assert tuple(sorted(expected)) == _source_identities(), (
-        "tools/kani/HARNESSES must name every proof declared in the four "
+        "tools/kani/HARNESSES must name every proof declared in the three "
         "cfg(kani) modules; regenerate it from "
         "`prover-tools kani harnesses list` and review any change"
     )
@@ -237,7 +236,7 @@ def _source_identities() -> tuple[str, ...]:
     modules = _proof_modules()
     relative = {path.relative_to(ROOT) for path in modules}
     assert relative == PROOF_FILES, (
-        "the proof-module scan must reach exactly the four reviewed modules; "
+        "the proof-module scan must reach exactly the three reviewed modules; "
         f"found {sorted(str(path) for path in relative)}"
     )
     identities: list[str] = []

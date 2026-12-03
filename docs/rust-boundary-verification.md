@@ -538,10 +538,10 @@ has received a shutdown signal" while Kani converted SSA. Branch dispatch
 November) ran from 06:28:52Z to 06:41:51Z and died at the same stage. The job's
 `timeout-minutes` is 45, so a job timeout does not explain either failure, and
 Kani installed and began proving, so an installer fault is not indicated. The
-original kill mechanism remains unproven. The first supervised run reproduced
-memory pressure in a named harness, and a bounded harness removed it; no kernel
-OOM was observed. Runner reclamation is not supported by the supervised
-heartbeats.
+original kill mechanism remains unproven. Before the `encoding_rs` replacement,
+the first supervised run reproduced memory pressure in the old fixed UTF-8
+harness; that proof module has since been removed. No kernel OOM was observed,
+and runner reclamation is not supported by the supervised heartbeats.
 
 `make boundary-kani` therefore runs each reviewed harness as its own exact Kani
 invocation through the pinned `rust-prover-tools` supervisor:
@@ -561,13 +561,22 @@ invocation through the pinned `rust-prover-tools` supervisor:
    exposes them as `KANI_HARNESS_TIMEOUT`, `KANI_SAMPLE_INTERVAL`,
    `KANI_HEARTBEAT`, and `KANI_WATCHDOG_MIB`.
 
-The reviewed inventory contains 19 package-qualified identities: seven in
-`cuprum-native-io` and twelve in `cuprum-streams`. A missing identity, a
-renamed proof, or a new proof fails the check before any verification starts.
-The inventory is part of the verification surface: it lives under
-`tools/kani/`, which the extended job's cache key hashes, and the static
-contract test resolves the four `cfg(kani)` modules through their `#[path]`
-registrations so the checked list cannot drift from the proof sources.
+The reviewed inventory contains 13 package-qualified identities: seven in
+`cuprum-native-io` and six in `cuprum-streams`. A missing identity, a renamed
+proof, or a new proof fails the check before any verification starts. The
+inventory is part of the verification surface: it lives under `tools/kani/`,
+which the extended job's cache key hashes, and the static contract test
+resolves the three `cfg(kani)` modules through their `#[path]` registrations so
+the checked list cannot drift from the proof sources. The six UTF-8 decoder
+harnesses were removed with the `encoding_rs` adoption; the safe-policy proof
+set is the six pump-machine harnesses.
+
+#### Historical measurements before the `encoding_rs` replacement
+
+The four dispatches below ran before the `encoding_rs` decoder replaced the
+custom UTF-8 implementation, when the inventory held 19 identities. The six
+UTF-8 decoder harnesses no longer exist. These records are historical evidence
+for that removed proof set, not claims about the current 13-identity inventory.
 
 The first supervised hosted run, `46793561881` on 2 December 2026, checked all
 19 identities. Eighteen passed. The fixed
