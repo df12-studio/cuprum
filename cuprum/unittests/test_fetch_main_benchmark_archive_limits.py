@@ -8,6 +8,7 @@ limit across members, a member-count limit, and cleanup of partial outputs.
 from __future__ import annotations
 
 import dataclasses as dc
+import json
 import os
 import pathlib as pth
 import typing as typ
@@ -225,7 +226,7 @@ def test_extract_rejects_high_ratio_member_before_decompression(
         raise AssertionError(msg)
 
     monkeypatch.setattr(
-        "benchmarks._artefact_archive._stream_member_to_disk",
+        "benchmarks._artefact_archive.stream_member_to_disk",
         fail_stream,
     )
     output_dir = tmp_path / "output"
@@ -436,7 +437,7 @@ def test_existing_destination_is_preserved_without_copying(
         linked.append((str(source), str(target)))
         real_link(source, target, follow_symlinks=follow_symlinks)
 
-    monkeypatch.setattr("benchmarks._artefact_archive.os.link", record_link)
+    monkeypatch.setattr("benchmarks._archive_publication.os.link", record_link)
 
     extract_artefact_archive(
         archive_bytes=archive_bytes,
@@ -489,6 +490,47 @@ def test_rollback_failure_retains_recovery_backups(
     assert backup.read_text(encoding="utf-8") == "keep", (
         "the backup must remain recoverable after a failed restore"
     )
+    manifest = json.loads(
+        (staging_dirs[0] / "backup" / "manifest.json").read_text(encoding="utf-8")
+    )
+    assert manifest == {"backup-0": "a.json"}, (
+        "the retained manifest must map the backup to its destination"
+    )
+
+
+def test_publication_failure_removes_created_directories(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """A failed publication removes directories it created."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    archive_bytes = _zip_bytes({
+        "nested/child.json": b'{"child": true}',
+        "b.json": b'{"second": true}',
+    })
+    real_replace = pth.Path.replace
+
+    def flaky_replace(self: pth.Path, target: pth.Path) -> pth.Path:
+        """Fail the second publication after the first creates a directory."""
+        if self.name == "b.json":
+            msg = "publication failed"
+            raise OSError(msg)
+        return real_replace(self, target)
+
+    monkeypatch.setattr(pth.Path, "replace", flaky_replace)
+
+    with pytest.raises(OSError, match="publication failed"):
+        extract_artefact_archive(
+            archive_bytes=archive_bytes,
+            output_dir=output_dir,
+            limits=_limits(),
+        )
+
+    assert not (output_dir / "nested").exists(), (
+        "the directory created during publication must be removed"
+    )
+    assert not list(output_dir.iterdir()), "no output should remain"
 
 
 def test_extract_replaces_an_existing_destination_on_success(

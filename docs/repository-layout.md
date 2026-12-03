@@ -31,6 +31,9 @@ _Figure 1: Simplified repository tree for contributor orientation._
 | `.github/`               | GitHub Actions workflows, Dependabot configuration, and reusable workflow actions.                                                            |
 | `.rules/`                | Python coding rules referenced by `AGENTS.md` and maintainer guidance.                                                                        |
 | `benchmarks/`            | Benchmark drivers, profiling helpers, deterministic fixtures, and benchmark validation code.                                                  |
+| `benchmarks/_archive_stream.py`      | Bounded STORED/DEFLATE member decompression, declared-size and CRC validation, and zlib-error translation.                         |
+| `benchmarks/_archive_publication.py` | Staged-output publication, hard-link backups, rollback, and retained recovery backups.                                             |
+| `benchmarks/_artefact_archive.py`    | Archive preflight, bounded member staging, and extraction orchestration.                                                           |
 | `cuprum/`                | Python package source for the command catalogue, safe command builders, execution runtime, streams, and Rust backend adapter.                 |
 | `docs/`                  | User, maintainer, design, decision, roadmap, and reference documentation.                                                                     |
 | `docs/execplans/`        | Durable execution plans for non-trivial implementation work.                                                                                  |

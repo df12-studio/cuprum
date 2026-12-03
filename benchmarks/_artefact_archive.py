@@ -12,18 +12,22 @@ so a rejected archive leaves existing outputs untouched.
 from __future__ import annotations
 
 import io
-import os
 import pathlib as pth
 import shutil
 import tempfile
 import typing as typ
 import zipfile
 
+from benchmarks._archive_publication import (
+    _publish_staged_outputs,
+    _RollbackIncompleteError,
+)
 from benchmarks._archive_stream import (
     ArchiveLimits,
     _ExpansionBudget,
     _require_supported_compression,
-    _stream_member_to_disk,
+    member_data,
+    stream_member_to_disk,
 )
 
 if typ.TYPE_CHECKING:
@@ -201,6 +205,28 @@ def _require_declared_expanded_size(
         raise ValueError(msg)
 
 
+def _central_directory_start(archive_bytes: bytes) -> int:
+    """Return the offset where the central directory begins."""
+    eocd_offset = _locate_eocd(archive_bytes)
+    _, start = _directory_bounds(archive_bytes, eocd_offset)
+    return start
+
+
+def _member_data_end(
+    members: cabc.Sequence[zipfile.ZipInfo],
+    member: zipfile.ZipInfo,
+    *,
+    directory_start: int,
+) -> int:
+    """Return the earliest offset where *member*'s data must stop."""
+    later_offsets = [
+        other.header_offset
+        for other in members
+        if other.header_offset > member.header_offset
+    ]
+    return min((directory_start, *later_offsets))
+
+
 def _stage_artefact_members(
     archive_bytes: bytes,
     *,
@@ -211,6 +237,7 @@ def _stage_artefact_members(
     """Extract every member into *staging_dir*, keyed by final destination."""
     payload_dir = staging_dir / "payload"
     payload_dir.mkdir()
+    directory_start = _central_directory_start(archive_bytes)
     outputs: dict[pth.Path, pth.Path] = {}
     with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
         members = archive.infolist()
@@ -225,105 +252,19 @@ def _stage_artefact_members(
             )
             staged = payload_dir / destination.relative_to(output_root)
             staged.parent.mkdir(parents=True, exist_ok=True)
+            compressed = member_data(
+                archive_bytes,
+                member,
+                data_end=_member_data_end(
+                    members,
+                    member,
+                    directory_start=directory_start,
+                ),
+            )
             with staged.open("wb") as sink:
-                _stream_member_to_disk(archive_bytes, member, sink, budget)
+                stream_member_to_disk(compressed, member, sink, budget)
             outputs[destination] = staged
     return outputs
-
-
-class _RollbackIncompleteError(RuntimeError):
-    """Publication rollback could not restore every destination."""
-
-    def __init__(self, staging_dir: pth.Path) -> None:
-        """Record the staging directory holding the retained backups."""
-        self.staging_dir = staging_dir
-        super().__init__(f"rollback incomplete; backups retained in {staging_dir}")
-
-
-def _require_file_destination(destination: pth.Path) -> None:
-    """Reject a destination that is an existing directory."""
-    if destination.is_dir():
-        msg = f"extraction destination is a directory: {destination}"
-        raise ValueError(msg)
-
-
-def _link_destination(destination: pth.Path, backup: pth.Path) -> None:
-    """Hard-link *destination* to *backup*, rejecting an unlinkable target."""
-    try:
-        os.link(destination, backup)
-    except OSError as exc:
-        msg = f"cannot preserve existing destination {destination}: hard link failed"
-        raise ValueError(msg) from exc
-
-
-def _backup_existing_outputs(
-    outputs: cabc.Mapping[pth.Path, pth.Path],
-    *,
-    staging_dir: pth.Path,
-) -> dict[pth.Path, pth.Path]:
-    """Hard-link existing destinations into staging; reject directory targets."""
-    backup_dir = staging_dir / "backup"
-    backup_dir.mkdir()
-    backups: dict[pth.Path, pth.Path] = {}
-    for index, destination in enumerate(outputs):
-        _require_file_destination(destination)
-        if destination.exists():
-            backup = backup_dir / f"backup-{index}"
-            _link_destination(destination, backup)
-            backups[destination] = backup
-    return backups
-
-
-def _collect_unlink_failure(destination: pth.Path, failures: list[OSError]) -> None:
-    """Unlink *destination*, recording a failure instead of raising."""
-    try:
-        destination.unlink(missing_ok=True)
-    except OSError as exc:
-        failures.append(exc)
-
-
-def _restore_backup(
-    destination: pth.Path,
-    backup: pth.Path,
-    failures: list[OSError],
-) -> None:
-    """Restore *backup* to *destination*, recording a failure instead of raising."""
-    try:
-        backup.replace(destination)
-    except OSError as exc:
-        failures.append(exc)
-
-
-def _rollback_outputs(
-    published: cabc.Sequence[pth.Path],
-    backups: cabc.Mapping[pth.Path, pth.Path],
-) -> list[OSError]:
-    """Remove published files, restore backups, and return any failures."""
-    failures: list[OSError] = []
-    for destination in reversed(published):
-        _collect_unlink_failure(destination, failures)
-    for destination, backup in backups.items():
-        _restore_backup(destination, backup, failures)
-    return failures
-
-
-def _publish_staged_outputs(
-    outputs: cabc.Mapping[pth.Path, pth.Path],
-    *,
-    staging_dir: pth.Path,
-) -> None:
-    """Replace each destination, rolling back if publication fails."""
-    backups = _backup_existing_outputs(outputs, staging_dir=staging_dir)
-    published: list[pth.Path] = []
-    try:
-        for destination, staged in outputs.items():
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            staged.replace(destination)
-            published.append(destination)
-    except OSError as exc:
-        if _rollback_outputs(published, backups):
-            raise _RollbackIncompleteError(staging_dir) from exc
-        raise
 
 
 def extract_artefact_archive(
@@ -373,7 +314,11 @@ def extract_artefact_archive(
             output_root=output_root,
             limits=limits,
         )
-        _publish_staged_outputs(outputs, staging_dir=staging_dir)
+        _publish_staged_outputs(
+            outputs,
+            staging_dir=staging_dir,
+            output_root=output_root,
+        )
     except _RollbackIncompleteError:
         preserve_staging = True
         raise

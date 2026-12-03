@@ -184,7 +184,7 @@ class _MemberWrite:
             self.budget.limits.max_member_bytes - self.written,
             self.budget.limits.max_total_bytes - self.budget.total_bytes,
         )
-        return max(remaining, 0) + 1
+        return min(max(remaining, 0) + 1, _STREAM_CHUNK_BYTES)
 
 
 def _decode_local_name(data: bytes, flags: int) -> str:
@@ -206,24 +206,48 @@ def _require_matching_local_name(
     """Reject a local header whose name differs from the central directory."""
     name_start = member.header_offset + _LOCAL_HEADER_BYTES
     local_name = archive_bytes[name_start : name_start + name_length]
-    if _decode_local_name(local_name, member.flag_bits) != member.orig_filename:
+    local_flags = int.from_bytes(
+        archive_bytes[member.header_offset + 6 : member.header_offset + 8],
+        "little",
+    )
+    if _decode_local_name(local_name, local_flags) != member.orig_filename:
         msg = f"archive member {member.filename!r} has a mismatched local name"
         raise zipfile.BadZipFile(msg)
 
 
-def _member_data(archive_bytes: bytes, member: zipfile.ZipInfo) -> memoryview:
+def _require_matching_local_method(
+    archive_bytes: bytes,
+    member: zipfile.ZipInfo,
+) -> None:
+    """Reject a local header whose method differs from the central directory."""
+    local_method = int.from_bytes(
+        archive_bytes[member.header_offset + 8 : member.header_offset + 10],
+        "little",
+    )
+    if local_method != member.compress_type:
+        msg = f"archive member {member.filename!r} has mismatched compression methods"
+        raise zipfile.BadZipFile(msg)
+
+
+def member_data(
+    archive_bytes: bytes,
+    member: zipfile.ZipInfo,
+    *,
+    data_end: int,
+) -> memoryview:
     """Return a bounded view of *member*'s compressed data."""
     header = member.header_offset
     if archive_bytes[header : header + 4] != _LOCAL_HEADER_SIGNATURE:
         msg = f"archive member {member.filename!r} has a malformed local header"
         raise zipfile.BadZipFile(msg)
+    _require_matching_local_method(archive_bytes, member)
     name_length = int.from_bytes(archive_bytes[header + 26 : header + 28], "little")
     extra_length = int.from_bytes(archive_bytes[header + 28 : header + 30], "little")
     _require_matching_local_name(archive_bytes, member, name_length=name_length)
     start = header + _LOCAL_HEADER_BYTES + name_length + extra_length
     end = start + member.compress_size
-    if end > len(archive_bytes):
-        msg = f"archive member {member.filename!r} extends past the archive"
+    if end > data_end:
+        msg = f"archive member {member.filename!r} extends past its member region"
         raise zipfile.BadZipFile(msg)
     return memoryview(archive_bytes)[start:end]
 
@@ -299,15 +323,14 @@ def _stream_deflate_member(compressed: memoryview, write: _MemberWrite) -> None:
     )
 
 
-def _stream_member_to_disk(
-    archive_bytes: bytes,
+def stream_member_to_disk(
+    compressed: memoryview,
     member: zipfile.ZipInfo,
     sink: typ.IO[bytes],
     budget: _ExpansionBudget,
 ) -> None:
-    """Stream one archive member into *sink* under the configured budgets."""
+    """Stream one archive member's compressed data into *sink*."""
     write = _MemberWrite(member=member, sink=sink, budget=budget)
-    compressed = _member_data(archive_bytes, member)
     if member.compress_type == zipfile.ZIP_STORED:
         _stream_stored_member(compressed, write)
     else:

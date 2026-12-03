@@ -4525,23 +4525,17 @@ importing the private modules directly.
 
 Benchmarks (`benchmarks/`):
 
-- `benchmarks/_archive_stream.py` — bounded member decompression for artefact
-  extraction. Only STORED and DEFLATE members are accepted; DEFLATE is expanded
-  with `zlib.decompressobj` using bounded input and output chunks, and a member
-  that expands past its declared size is rejected at the first excess byte. The
-  writer validates the declared size and CRC and charges observed bytes against
-  the per-member and whole-archive budgets. `ArchiveLimits` carries those
-  ceilings and the member-count ceiling.
-- `benchmarks/_artefact_archive.py` — extraction orchestration for downloaded
-  artefact archives. `extract_artefact_archive` rejects member paths that
-  escape the output directory and walks the central directory without
-  allocating a `ZipInfo` per entry, so an archive over the member-count ceiling
-  is rejected before `ZipFile` parses it. Declared expanded sizes are checked
-  before decompression. Members are staged in a temporary directory inside the
-  output directory and published only after every member has been extracted and
-  validated; a publication failure restores existing destinations and removes
-  newly published files, and a rejected archive leaves existing outputs
-  untouched.
+Artefact extraction accepts only STORED and DEFLATE members, rejects ZIP64
+layouts and oversized central directories before constructing `ZipFile`, and
+streams DEFLATE through bounded zlib output chunks. Declared sizes and CRCs are
+validated; understated, truncated, encrypted, and corrupt members are rejected;
+and nothing is published until every member has been staged. Publication
+hard-links existing destinations, replaces them atomically, and rolls back on
+failure. If a restore fails, the staging directory retains the hard-linked
+backups and a manifest mapping each backup to its destination, and the raised
+error reports that directory. Module ownership for these paths is recorded in
+the [repository layout](repository-layout.md).
+
 - `benchmarks/_github_http.py` — authenticated GitHub request construction,
   bounded response reads, retries, and cross-origin redirect policy for
   benchmark baseline discovery and downloads. `_load_bounded_response_bytes`

@@ -132,6 +132,20 @@ def _mismatch_local_name(archive_bytes: bytearray) -> None:
     archive_bytes[local + 30] = ord("b")
 
 
+def _clear_local_utf8_flag(archive_bytes: bytearray) -> None:
+    """Clear the UTF-8 filename flag in the local header only."""
+    central = _central_record(archive_bytes)
+    local = int.from_bytes(archive_bytes[central + 42 : central + 46], "little")
+    archive_bytes[local + 6 : local + 8] = (0).to_bytes(2, "little")
+
+
+def _mismatch_local_method(archive_bytes: bytearray) -> None:
+    """Declare a different compression method in the local header."""
+    central = _central_record(archive_bytes)
+    local = int.from_bytes(archive_bytes[central + 42 : central + 46], "little")
+    archive_bytes[local + 8 : local + 10] = (0).to_bytes(2, "little")
+
+
 @dc.dataclass(frozen=True, slots=True)
 class _MalformedMember:
     """Describe one malformed-member fixture and its expected rejection."""
@@ -140,6 +154,7 @@ class _MalformedMember:
     mutate: cabc.Callable[[bytearray], None]
     match: str
     error: type[Exception]
+    name: str = "member.json"
 
 
 @pytest.mark.parametrize(
@@ -193,6 +208,25 @@ class _MalformedMember:
         pytest.param(
             _MalformedMember(
                 compression=zipfile.ZIP_DEFLATED,
+                mutate=_clear_local_utf8_flag,
+                match="mismatched local name",
+                error=zipfile.BadZipFile,
+                name="café.json",
+            ),
+            id="local-name-encoding-mismatch",
+        ),
+        pytest.param(
+            _MalformedMember(
+                compression=zipfile.ZIP_DEFLATED,
+                mutate=_mismatch_local_method,
+                match="mismatched compression methods",
+                error=zipfile.BadZipFile,
+            ),
+            id="local-method-mismatch",
+        ),
+        pytest.param(
+            _MalformedMember(
+                compression=zipfile.ZIP_DEFLATED,
                 mutate=_mark_encrypted,
                 match="encrypted",
                 error=ValueError,
@@ -207,7 +241,7 @@ def test_extract_rejects_malformed_members(
 ) -> None:
     """A structurally invalid member is rejected before publication."""
     archive_bytes = bytearray(
-        _zip_bytes({"member.json": b"a" * 4096}, compression=case.compression)
+        _zip_bytes({case.name: b"a" * 4096}, compression=case.compression)
     )
     case.mutate(archive_bytes)
 
@@ -255,5 +289,106 @@ def test_extract_rejects_invalid_deflate_data(tmp_path: pth.Path) -> None:
         invalid_deflate_archive(),
         limits=_limits(),
         match="invalid DEFLATE data",
+        error=zipfile.BadZipFile,
+    )
+
+
+def test_extract_caps_each_deflate_output_chunk(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """Each decompression call requests at most one stream chunk."""
+    content = b"a" * (1024 * 1024)
+    archive_bytes = _zip_bytes({"large.json": content})
+    limits: list[int] = []
+    real_decompressobj = zlib.decompressobj
+
+    class _RecordingDecompressor:
+        """Forward to zlib while recording each requested output cap."""
+
+        def __init__(self) -> None:
+            self._inner = real_decompressobj(-zlib.MAX_WBITS)
+
+        def __getattr__(self, name: str) -> object:
+            """Forward attribute reads to the real decompressor."""
+            return getattr(self._inner, name)
+
+        def decompress(self, data: bytes, max_length: int = 0) -> bytes:
+            """Record the cap and decompress the supplied chunk."""
+            limits.append(max_length)
+            return self._inner.decompress(data, max_length)
+
+    monkeypatch.setattr(
+        "benchmarks._archive_stream.zlib.decompressobj",
+        lambda *_args: _RecordingDecompressor(),
+    )
+
+    extracted = extract_artefact_archive(
+        archive_bytes=archive_bytes,
+        output_dir=tmp_path / "output",
+        limits=_limits(
+            max_member_bytes=2 * 1024 * 1024,
+            max_total_bytes=2 * 1024 * 1024,
+        ),
+    )
+
+    assert [path.stat().st_size for path in extracted] == [len(content)], (
+        "the high-ratio member should publish its declared bytes"
+    )
+    assert limits, "the decompressor should have been called"
+    assert max(limits) <= 64 * 1024, (
+        "each decompression call must request at most one 64 KiB chunk"
+    )
+
+
+def test_extract_rejects_member_data_extending_into_the_directory(
+    tmp_path: pth.Path,
+) -> None:
+    """A member range that crosses into the central directory is rejected."""
+    archive_bytes = bytearray(_zip_bytes({"a.json": b"{}"}))
+    central = _central_record(archive_bytes)
+    archive_bytes[central + 20 : central + 24] = central.to_bytes(4, "little")
+
+    assert_extraction_rejected(
+        tmp_path,
+        bytes(archive_bytes),
+        limits=_limits(),
+        match="member region",
+        error=zipfile.BadZipFile,
+    )
+
+
+def test_extract_rejects_member_data_overlapping_the_next_member(
+    tmp_path: pth.Path,
+) -> None:
+    """A member range that crosses the next local header is rejected."""
+    archive_bytes = bytearray(_zip_bytes({"a.json": b"aaaa", "b.json": b"bbbb"}))
+    first_central = _central_record(archive_bytes)
+    first_local = int.from_bytes(
+        archive_bytes[first_central + 42 : first_central + 46],
+        "little",
+    )
+    second_local = archive_bytes.find(b"PK\x03\x04", first_local + 4)
+    assert second_local > first_local, "fixture should hold two local headers"
+    name_length = int.from_bytes(
+        archive_bytes[first_local + 26 : first_local + 28],
+        "little",
+    )
+    extra_length = int.from_bytes(
+        archive_bytes[first_local + 28 : first_local + 30],
+        "little",
+    )
+    data_start = first_local + 30 + name_length + extra_length
+    overlap = second_local - data_start + 1
+    archive_bytes[first_central + 20 : first_central + 24] = overlap.to_bytes(
+        4,
+        "little",
+    )
+
+    assert_extraction_rejected(
+        tmp_path,
+        bytes(archive_bytes),
+        limits=_limits(),
+        match="member region",
         error=zipfile.BadZipFile,
     )
