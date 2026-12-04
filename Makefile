@@ -172,8 +172,10 @@ WINDOWS_TARGET ?= x86_64-pc-windows-msvc
 # .github/workflows/build-wheels.yml builds against.
 WINDOWS_PYTHON_VERSION ?= 3.13
 PYTEST_RUSTFLAGS ?= -C codegen-units=1
-# Keep pytest serial by default: each batch may compile or reuse Rust artefacts,
-# and parallel batches contend on the Cargo build cache with little benefit.
+# Keep pytest serial by default: a session that finds no built extension
+# compiles it, and parallel workers would contend on one Cargo lock to do so.
+# CI runs `make develop` once first and then passes `PYTEST_WORKERS=auto`, and
+# a contributor can do the same after building the extension.
 PYTEST_WORKERS ?= 0
 # The parser half of the workflow integration harness. Deliberately separate
 # from ACT_SCENARIO_TARGETS: this half is pure string handling over recorded
@@ -364,7 +366,7 @@ PYLINT_ENV = PYLINTHOME=$(PYLINT_CACHE)
 DF12_PYLINT_ENV = PYLINTHOME=$(DF12_PYLINT_CACHE)
 PYLINT = $(PYLINT_ENV) $(UV_RUN_ENV) uv tool run --python $(PYLINT_PYTHON) \
   --from 'pylint==$(PYLINT_VERSION)' --with 'astroid==$(ASTROID_VERSION)' \
-  python -m pylint --jobs=1
+  python -m pylint --jobs=0
 TYPOS_CONFIG_BUILDER_VERSION ?= v0.1.3
 TYPOS_CONFIG_BUILDER = $(UV_RUN_ENV) uv tool run --python 3.14 --from \
   "git+https://github.com/leynos/typos-config-builder.git@$(TYPOS_CONFIG_BUILDER_VERSION)" \
