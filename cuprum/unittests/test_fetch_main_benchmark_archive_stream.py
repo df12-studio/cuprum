@@ -215,6 +215,17 @@ def _directory_archive(content: bytes) -> bytes:
     return _zip_bytes({"dir/": content, "file.json": b"{}"})
 
 
+def _point_member_at_a_comment_signature(archive_bytes: bytearray) -> None:
+    """Point the central record at a local signature inside the EOCD comment."""
+    central, _ = _central_and_local(archive_bytes)
+    eocd = archive_bytes.rfind(b"PK\x05\x06")
+    comment_length = int.from_bytes(archive_bytes[eocd + 20 : eocd + 22], "little")
+    archive_bytes[eocd + 20 : eocd + 22] = (comment_length + 4).to_bytes(2, "little")
+    archive_bytes.extend(b"PK\x03\x04")
+    header_offset = len(archive_bytes) - 4
+    archive_bytes[central + 42 : central + 46] = header_offset.to_bytes(4, "little")
+
+
 def _set_local_descriptor_flag(archive_bytes: bytearray) -> None:
     """Set the data-descriptor flag in the local header only."""
     _, local = _central_and_local(archive_bytes)
@@ -248,6 +259,12 @@ def _corrupt_directory_payload(archive_bytes: bytearray) -> None:
             _mismatch_local_crc,
             "mismatched local CRC or sizes",
             id="local-crc",
+        ),
+        pytest.param(
+            _member_archive(),
+            _point_member_at_a_comment_signature,
+            "truncated local header",
+            id="truncated-local-header",
         ),
         pytest.param(
             _member_archive(),

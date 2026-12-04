@@ -252,6 +252,31 @@ def _member_data_end(
     return min((directory_start, *later_offsets))
 
 
+def _staging_member_path(
+    payload_dir: pth.Path,
+    *,
+    relative: pth.Path,
+    member: zipfile.ZipInfo,
+) -> pth.Path:
+    """Return an unused staging path for *member*, rejecting collisions."""
+    staged = payload_dir / relative
+    if staged.exists():
+        msg = (
+            f"archive member {member.filename!r} collides with an "
+            f"earlier member at {relative!s}"
+        )
+        raise ValueError(msg)
+    try:
+        staged.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        msg = (
+            f"archive member {member.filename!r} collides with an "
+            f"earlier member at {relative!s}"
+        )
+        raise ValueError(msg) from exc
+    return staged
+
+
 def _stage_artefact_members(
     archive_bytes: bytes,
     *,
@@ -291,14 +316,11 @@ def _stage_artefact_members(
                 output_dir=output_root,
                 archive_name=member.filename,
             )
-            staged = payload_dir / destination.relative_to(output_root)
-            if staged.exists():
-                msg = (
-                    f"archive member {member.filename!r} collides with an "
-                    f"earlier member at {staged.relative_to(payload_dir)!s}"
-                )
-                raise ValueError(msg)
-            staged.parent.mkdir(parents=True, exist_ok=True)
+            staged = _staging_member_path(
+                payload_dir,
+                relative=destination.relative_to(output_root),
+                member=member,
+            )
             with staged.open("wb") as sink:
                 stream_member_to_disk(compressed, member, sink, budget)
             outputs[destination] = staged

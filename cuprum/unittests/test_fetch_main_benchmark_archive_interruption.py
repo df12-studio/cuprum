@@ -295,3 +295,59 @@ def test_interrupt_between_prepare_and_replace_cleans_up(
     assert [path.name for path in output_dir.iterdir()] == ["a.json"], (
         "prepared payloads and backups must be removed at the phase boundary"
     )
+
+
+def test_unresolved_manifest_failure_still_retains_staging(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """A manifest write failure still raises the incomplete-rollback error."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    archive_bytes = _zip_bytes({
+        "a.json": b'{"new": true}',
+        "b.json": b'{"second": true}',
+    })
+    real_unlink = pth.Path.unlink
+
+    def fail_unlink(self: pth.Path, *, missing_ok: bool = False) -> None:
+        """Refuse to remove the published new output."""
+        if self.name == "a.json":
+            msg = "cannot remove"
+            raise OSError(msg)
+        real_unlink(self, missing_ok=missing_ok)
+
+    def flaky_replace(source: pth.Path, destination: pth.Path) -> None:
+        """Fail the second publication so rollback starts."""
+        if destination.name == "b.json":
+            msg = "publication failed"
+            raise OSError(msg)
+        _real_replace_path(source, destination)
+
+    def fail_manifest(*_args: object, **_kwargs: object) -> None:
+        """Fail the unresolved manifest write."""
+        msg = "no space left"
+        raise OSError(msg)
+
+    monkeypatch.setattr(pth.Path, "unlink", fail_unlink)
+    monkeypatch.setattr(
+        "benchmarks._archive_publication._replace_path",
+        flaky_replace,
+    )
+    monkeypatch.setattr(
+        "benchmarks._archive_publication._write_unresolved_manifest",
+        fail_manifest,
+    )
+
+    with pytest.raises(RuntimeError, match="rollback incomplete"):
+        extract_artefact_archive(
+            archive_bytes=archive_bytes,
+            output_dir=output_dir,
+            limits=_limits(),
+        )
+
+    staging_dirs = list(output_dir.glob(".artefact-*"))
+    assert len(staging_dirs) == 1, "the staging directory must be retained"
+    assert (staging_dirs[0] / "backup" / "manifest.json").exists(), (
+        "the backup manifest must survive a removals-manifest failure"
+    )

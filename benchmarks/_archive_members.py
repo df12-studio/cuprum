@@ -203,6 +203,9 @@ def member_data(
     if archive_bytes[header : header + 4] != _LOCAL_HEADER_SIGNATURE:
         msg = f"archive member {member.filename!r} has a malformed local header"
         raise zipfile.BadZipFile(msg)
+    if header + _LOCAL_HEADER_BYTES > data_end:
+        msg = f"archive member {member.filename!r} has a truncated local header"
+        raise zipfile.BadZipFile(msg)
     local_flags = _require_matching_local_method(archive_bytes, member)
     _require_matching_descriptor_flags(local_flags, member)
     _require_matching_local_fields(archive_bytes, member, local_flags)

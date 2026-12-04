@@ -2,9 +2,8 @@
 
 Payloads and backups are prepared beside each destination, so replacements
 stay atomic on the destination's filesystem; a failure restores the backups.
-If rollback cannot establish ownership, staging retains a manifest mapping
-backups to destinations, and unremovable outputs are recorded for the
-operator.
+If rollback cannot establish ownership, staging retains a manifest and
+records unremovable outputs for the operator.
 """
 
 from __future__ import annotations
@@ -312,7 +311,8 @@ def _recover_publication(
     _remove_prepared_temps(progress.prepared)
     if failures:
         if removals:
-            _write_unresolved_manifest(staging_dir, removals)
+            with suppress(OSError):
+                _write_unresolved_manifest(staging_dir, removals)
         raise RollbackIncompleteError(staging_dir) from cause
     _discard_backups(progress.backups)
     _remove_created_directories(progress.created)

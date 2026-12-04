@@ -299,7 +299,7 @@ def test_extract_removes_partial_outputs_after_a_write_failure(
     })
     output_dir = tmp_path / "output"
 
-    with pytest.raises(OSError, match=r"File exists|directory|denied"):
+    with pytest.raises(ValueError, match="collides with an earlier member"):
         extract_artefact_archive(
             archive_bytes=archive_bytes,
             output_dir=output_dir,
