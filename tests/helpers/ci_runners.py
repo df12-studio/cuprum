@@ -149,10 +149,8 @@ OBSERVATION_STEP = "Record cache observations"
 #: Repository-owned Linux build and test jobs. Every one is developer-blocking
 #: and does real work, which is what buys it a paid runner.
 UBICLOUD_JOBS: typ.Final[cabc.Mapping[str, tuple[str, ...]]] = {
-    "build-wheels.yml": ("verify-wheel-install",),
     "ci.yml": (
         "lint-test",
-        "typecheck-test",
         "extension-tests",
         "modern-stable",
         "coverage",
@@ -168,14 +166,12 @@ UBICLOUD_JOBS: typ.Final[cabc.Mapping[str, tuple[str, ...]]] = {
 #:
 #: `coverage-upload` is absent because `coverage-main.yml` triggers only on a
 #: push to `main` and a dispatch, neither of which a fork can cause. The
-#: `build-wheels.yml` job is present because `ci.yml` calls that workflow on
+#: `build-wheels.yml` job was present because `ci.yml` calls that workflow on
 #: every pull request, so its own `workflow_call` trigger understates its
 #: exposure (weaver: a called workflow's triggers are its callers').
 FORK_REACHABLE_UBICLOUD_JOBS: typ.Final[cabc.Mapping[str, tuple[str, ...]]] = {
-    "build-wheels.yml": ("verify-wheel-install",),
     "ci.yml": (
         "lint-test",
-        "typecheck-test",
         "extension-tests",
         "modern-stable",
         "coverage",
@@ -194,7 +190,11 @@ GITHUB_HOSTED_JOBS: typ.Final[cabc.Mapping[str, tuple[str, ...]]] = {
     # `workflow-harness` gate no required check and stay here, and
     # `rust-boundaries.yml`'s verifier lanes stay by this repository's own
     # decision recorded below.
-    "ci.yml": ("loom-smoke",),
+    "ci.yml": ("loom-smoke", "typecheck-test"),
+    # Hosted by the December spend ruling: it writes no cache and no required
+    # check waits on a metered slot for it. Reached from `ci.yml` on every pull
+    # request and from `release.yml` on a tag.
+    "build-wheels.yml": ("verify-wheel-install",),
     "benchmark-gate-harness.yml": ("workflow-harness",),
     "loom.yml": ("loom",),
     "release.yml": (
@@ -314,9 +314,14 @@ CACHE_WRITERS: typ.Final[cabc.Mapping[str, tuple[tuple[str, str], ...]]] = {
         ("ci.yml", "typecheck-test"),
         ("loom.yml", "loom"),
     ),
-    # The matrix writes its interpreters' archives and `extension-tests` the
-    # 3.13 one, since the matrix has no 3.13 leg.
-    "TOOL_CACHE_KEY": (("ci.yml", "extension-tests"), ("ci.yml", "typecheck-test")),
+    # The matrix writes its hosted interpreters' archives, `extension-tests`
+    # the self-hosted 3.13 one, and `coverage-upload` the self-hosted 3.12 one
+    # the pull-request `coverage` job restores.
+    "TOOL_CACHE_KEY": (
+        ("ci.yml", "extension-tests"),
+        ("ci.yml", "typecheck-test"),
+        ("coverage-main.yml", "coverage-upload"),
+    ),
 }
 #: One writer per rendered family, which is the invariant that actually
 #: matters: five jobs name ``SCCACHE_CACHE_KEY`` and publish five disjoint
@@ -333,26 +338,29 @@ CACHE_WRITERS: typ.Final[cabc.Mapping[str, tuple[tuple[str, str], ...]]] = {
 #: under instrumentation, so neither can share an archive with an unoptimized
 #: build either.
 #:
-#: The matrix has no 3.13 leg: the coverage job runs that interpreter's suite
-#: and `extension-tests` its typechecker, so `extension-tests` owns both the
-#: 3.13 unoptimized compiler family and the 3.13 tool family.
-#:
-#: Only the 3.12 leg is placed on Ubicloud. The 3.14 and 3.15 legs run on the
-#: GitHub-hosted pool on every event, a push to `main` included, so they write
-#: the `github-hosted` lane, which the same legs read on a pull request.
+#: `extension-tests` owns the self-hosted 3.13 unoptimized compiler family and
+#: tool family. The matrix legs 3.13, 3.14 and 3.15 run on the GitHub-hosted
+#: pool on every event, a push to `main` included, so they write the
+#: `github-hosted` lane, which the same legs read on a pull request. The one
+#: Ubicloud Python lane is `coverage` on 3.12, which restores a tool family
+#: that `coverage-upload` writes on `main`.
 CACHE_FAMILY_WRITERS: typ.Final[
     cabc.Mapping[tuple[str, str, tuple[str, ...]], tuple[str, str]]
 ] = {
     ("CARGO_CACHE_KEY", "self-hosted", ()): ("ci.yml", "extension-tests"),
-    ("TOOL_CACHE_KEY", "self-hosted", ("3.12",)): ("ci.yml", "typecheck-test"),
+    ("TOOL_CACHE_KEY", "self-hosted", ("3.12",)): (
+        "coverage-main.yml",
+        "coverage-upload",
+    ),
     ("TOOL_CACHE_KEY", "self-hosted", ("3.13",)): ("ci.yml", "extension-tests"),
+    ("TOOL_CACHE_KEY", "github-hosted", ("3.13",)): ("ci.yml", "typecheck-test"),
     ("TOOL_CACHE_KEY", "github-hosted", ("3.14",)): ("ci.yml", "typecheck-test"),
     ("TOOL_CACHE_KEY", "github-hosted", ("3.15",)): ("ci.yml", "typecheck-test"),
     ("SCCACHE_CACHE_KEY", "self-hosted", ("3.13", "lint")): (
         "ci.yml",
         "lint-test",
     ),
-    ("SCCACHE_CACHE_KEY", "self-hosted", ("3.12", "debug")): (
+    ("SCCACHE_CACHE_KEY", "github-hosted", ("3.13", "debug")): (
         "ci.yml",
         "typecheck-test",
     ),

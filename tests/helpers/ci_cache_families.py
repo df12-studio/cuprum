@@ -127,9 +127,9 @@ def _family_scope(
     )
 
 
-def _lane(workflow_name: str, job_name: str, leg: cabc.Mapping[str, object]) -> str:
-    """Return the lane a leg publishes to; only a pinned leg keeps the owned arm."""
-    label = placement(workflow_name, job_name).label_for(leg)
+def _lane(workflow_name: str, job_name: str) -> str:
+    """Return the cache lane a job publishes its archives to."""
+    label = placement(workflow_name, job_name).owned
     require(
         condition=label is not None,
         message=(
@@ -270,8 +270,7 @@ def writer_families(workflow_name: str, job_name: str) -> set[CacheFamily]:
     default, or when the job publishes one family from more than one save step.
     """
     inputs = _renderer_inputs(workflow_name, job_name)
-    # Held to the declaration even when no save step expands a leg.
-    _lane(workflow_name, job_name, {})
+    lane = _lane(workflow_name, job_name)
     families: set[CacheFamily] = set()
     for step in save_steps(workflow_name, job_name):
         message = f"{workflow_name}:{job_name} save must declare inputs"
@@ -305,7 +304,7 @@ def writer_families(workflow_name: str, job_name: str) -> set[CacheFamily]:
                 leg,
                 _ScopeContext(message, (workflow_name, job_name)),
             )
-            family = CacheFamily(key_name, _lane(workflow_name, job_name, leg), scope)
+            family = CacheFamily(key_name, lane, scope)
             # Rejected here rather than deduplicated by the set. Two save steps
             # in one job that render the same family are the same collision the
             # caller's contract exists to catch, and a set would silently make
@@ -396,4 +395,4 @@ def _reader_family(
         leg,
         _ScopeContext(message, (workflow_name, job_name)),
     )
-    return CacheFamily("SCCACHE_CACHE_KEY", _lane(workflow_name, job_name, leg), scope)
+    return CacheFamily("SCCACHE_CACHE_KEY", _lane(workflow_name, job_name), scope)

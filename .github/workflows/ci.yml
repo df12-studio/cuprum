@@ -474,21 +474,11 @@ jobs:
     # The check name is the interpreter alone, so each leg's context is stable
     # across events and names no runner.
     name: Typecheck and test (Python ${{ matrix.python-version }})
-    # Only the 3.12 leg, which is a required context, is placed on Ubicloud. The
-    # 3.14 and 3.15 legs are not required and run on the GitHub-hosted pool,
-    # which is free on a public repository, on every event including a push to
-    # `main`, so each hosted leg's cache writer is hosted too. A pull request
-    # from a fork cannot obtain an Ubicloud runner, so the 3.12 leg falls back
-    # to a GitHub-hosted label there. Keep the continuation at this indent: a
-    # more-indented continuation in a folded scalar keeps its line break and
-    # puts a newline inside the expression. GitHub evaluates the broken value
-    # regardless, so a green run is not evidence;
-    # `test_placement_expressions_parse_to_one_line` is.
-    runs-on: >-
-      ${{ (matrix.python-version != '3.12'
-      || github.event.pull_request.head.repo.fork
-      || github.event.pull_request.user.login == 'dependabot[bot]')
-      && 'ubuntu-latest' || 'ubicloud-standard-2' }}
+    # Hosted, which is free on a public repository, on every event including a
+    # push to `main`, so each leg's cache writer is hosted too and the lane it
+    # reads on a pull request is the lane it writes. No leg is a required
+    # context: `coverage` is the one Ubicloud Python lane, on 3.12.
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
       MDTABLEFIX_VERSION: '0.6.1'
@@ -497,10 +487,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # No 3.13 leg: the coverage job runs that interpreter's suite, and
-          # `extension-tests` runs its typechecker, so a leg here would only
-          # start a runner to repeat one of them.
-          - python-version: '3.12'
+          - python-version: '3.13'
           - python-version: '3.14'
           # 3.15 is generally available, so it is an ordinary leg that asks
           # for the minor version and takes whichever stable patch is current.
@@ -789,8 +776,8 @@ jobs:
           } >> "${GITHUB_STEP_SUMMARY}"
 
       # One writer per key. This matrix installs the whole tool set (nextest
-      # included) on its interpreters, so it owns their tool archives;
-      # `extension-tests` owns the 3.13 one. Saving only on `main`,
+      # included) on its hosted interpreters, so it owns their tool archives;
+      # `extension-tests` owns the self-hosted 3.13 one. Saving only on `main`,
       # and only after a miss, keeps pull requests from racing each other for a
       # key they are not trusted to publish.
       - name: Save the installed tools
@@ -1096,10 +1083,9 @@ jobs:
       - name: Run extension-gated tests
         run: make test-extension
 
-      # The 3.13 typechecker runs here rather than in a matrix leg of its own.
-      # This job already builds the 3.13 environment, so the typecheck costs
-      # seconds, where the leg cost a runner start and a Makefile-parser
-      # install to run the same command.
+      # The Ubicloud 3.13 typechecker runs here, where the 3.13 environment is
+      # already built, so it costs seconds. The hosted 3.13 matrix leg runs it
+      # again on its own lane, which the required checks do not wait for.
       - name: Run typechecker
         run: make typecheck
 
@@ -1133,7 +1119,8 @@ jobs:
             printf '%s\n' "${fence}"
           } >> "${GITHUB_STEP_SUMMARY}"
 
-      # The 3.13 tool family's writer, since the matrix has no 3.13 leg. The
+      # The self-hosted 3.13 tool family's writer; the matrix's 3.13 leg
+      # writes the hosted one. The
       # same main-only, miss-only guard as the matrix's own save, so pull
       # requests never race for a key they are not trusted to publish.
       - name: Save the installed tools
@@ -1530,7 +1517,6 @@ jobs:
       contents: read
     needs:
       - lint-test
-      - typecheck-test
     env:
       # The shared coverage action kills `cargo` after this many seconds,
       # defaulting to 1,800 and mentioning it nowhere. Written down and
@@ -1563,7 +1549,7 @@ jobs:
       - name: Compute cache keys
         uses: ./.github/actions/cache-keys
         with:
-          python-version: '3.13'
+          python-version: '3.12'
           generation: ${{ env.CACHE_GENERATION }}
           ubuntu-release: ${{ env.UBUNTU_RELEASE }}
           compiler-shape: coverage
@@ -1660,7 +1646,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
         with:
-          python-version: '3.13'
+          python-version: '3.12'
 
       - name: Install uv
         uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
@@ -1706,6 +1692,14 @@ jobs:
 
       - name: Install code
         run: make build
+
+      # The required typecheck, on the interpreter this lane measures. This is
+      # the only Ubicloud Python lane, so the typechecker that gates a merge
+      # runs here rather than in a leg of its own.
+      - name: Run typechecker
+        env:
+          UV_PYTHON: '3.12'
+        run: make typecheck
 
       # Python-only coverage via the shared action. cuprum's repository
       # root has no Cargo.toml (the Rust workspace lives under rust/), so
@@ -2148,7 +2142,6 @@ jobs:
     timeout-minutes: 60
     needs:
       - lint-test
-      - typecheck-test
       - changes
     # Benchmarks are the estate's dominant paid-runner cost, and most CI
     # runs (Dependabot dev-dependency bumps, docs edits) cannot change

@@ -82,15 +82,7 @@ def test_fork_reachable_lanes_fall_back_by_position(
         f"{workflow_name}:{job_name} must select its runner with the fork "
         f"fallback expression, got a {placed.kind} placement"
     )
-    # A pinned placement also reads the matrix key that keeps one leg on the
-    # owned arm; that read is the pin, not a second condition.
-    pin_references = (
-        frozenset({f"matrix.{placed.pin[0]}"}) if placed.pin else frozenset()
-    )
-    assert placed.references - pin_references == frozenset({
-        FORK_FIELD,
-        AUTHOR_FIELD,
-    }), (
+    assert placed.references == frozenset({FORK_FIELD, AUTHOR_FIELD}), (
         f"{workflow_name}:{job_name} must branch on {FORK_FIELD} and "
         f"{AUTHOR_FIELD}, "
         f"got {sorted(placed.references)}"
@@ -236,11 +228,6 @@ def test_job_names_do_not_follow_their_runner(
     """
     placed = placement(workflow_name, job_name)
     shared = references(job(workflow_name, job_name).get("name")) & placed.references
-    if placed.pin is not None:
-        # The pinned key is a per-leg constant, so a name reading it varies by
-        # leg and is stable per event, which is how matrix legs get distinct
-        # contexts. Only the event-dependent fork and author reads are refused.
-        shared -= frozenset({f"matrix.{placed.pin[0]}"})
     if placed.kind == "matrix":
         assert (workflow_name, job_name) in RUNNER_NAMED_JOBS or not shared, (
             f"{workflow_name}:{job_name} spells its runner in its name but is "

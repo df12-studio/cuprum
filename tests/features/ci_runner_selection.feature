@@ -6,16 +6,13 @@ Feature: CI runner selection by event
 
   The property that matters is not that a lane names two labels. It is that a
   fork's pull request never selects a runner a fork cannot obtain, and that an
-  owned event never gives away the paid lane. A lane pinned to one matrix leg
-  keeps only that leg on the paid runner and sends the others to the hosted
-  pool, so on an owned event it selects both labels: the paid runner for the
-  pinned leg and the hosted pool for the rest.
+  owned event never gives away the paid lane.
 
-  Scenario: an owned pull request keeps every reviewed lane's owned legs on the paid runner
+  Scenario: an owned pull request keeps every reviewed lane on the paid runner
     Given the continuous integration workflow
     When a pull request is opened from a branch of this repository
-    Then every reviewed lane selects the Ubicloud runner for its owned legs
-    And the wheel jobs reached through the called workflow select it too
+    Then every reviewed lane selects the Ubicloud runner
+    And the wheel jobs reached through the called workflow select the hosted runner
 
   Scenario: a fork's pull request selects only runners a fork can obtain
     Given the continuous integration workflow
@@ -32,7 +29,7 @@ Feature: CI runner selection by event
   Scenario: a push to the default branch takes the owned arm
     Given the continuous integration workflow
     When a commit is pushed to the default branch
-    Then every reviewed lane selects the Ubicloud runner for its owned legs
+    Then every reviewed lane selects the Ubicloud runner
 
   Scenario: a push does not schedule the pull-request-only lane
     Given the continuous integration workflow
@@ -44,10 +41,10 @@ Feature: CI runner selection by event
     When a pull request is opened from a branch of this repository
     Then the pull-request-only lane is present
 
-  Scenario: a tag push reaches the wheel jobs on the paid runner
+  Scenario: a tag push reaches the wheel jobs on the hosted runner
     Given the release workflow
     When a tag is pushed
-    Then the wheel jobs reached through the called workflow select it too
+    Then the wheel jobs reached through the called workflow select the hosted runner
     And the native wheel matrix keeps its platform runners
 
   Scenario Outline: every selected runner is a schedulable label

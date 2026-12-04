@@ -28,7 +28,6 @@ from tests.helpers.ci_events import (
     TAG_PUSH,
     schedule,
 )
-from tests.helpers.ci_placement import placement
 from tests.helpers.ci_runners import (
     FORK_REACHABLE_UBICLOUD_JOBS,
     GITHUB_LABEL,
@@ -41,7 +40,7 @@ if typ.TYPE_CHECKING:
     from tests.helpers.ci_events import Scheduled
 
 FEATURE = "../features/ci_runner_selection.feature"
-#: The Ubicloud wheel job that only a call can reach. `build-wheels.yml` declares
+#: The hosted wheel job that only a call can reach. `build-wheels.yml` declares
 #: `workflow_call` alone, so its own trigger says nothing about who runs it.
 CALLED_WHEEL_JOBS: typ.Final = ("verify-wheel-install",)
 PLATFORM_LABELS: typ.Final = frozenset({
@@ -146,7 +145,7 @@ def _scheduled(selection: dict[str, object]) -> list[Scheduled]:
     return resolved
 
 
-@then("every reviewed lane selects the Ubicloud runner for its owned legs")
+@then("every reviewed lane selects the Ubicloud runner")
 def _reviewed_lanes_are_paid(selection: dict[str, object]) -> None:
     """Assert each reviewed lane took the Ubicloud arm.
 
@@ -162,15 +161,8 @@ def _reviewed_lanes_are_paid(selection: dict[str, object]) -> None:
         if (workflow_name, job_name) not in resolved:
             continue
         checked += 1
-        # A job pinned to one matrix leg keeps that leg on Ubicloud and sends
-        # every other leg to the hosted pool, so it selects both labels.
-        expected = (
-            tuple(sorted({UBICLOUD_LABEL, GITHUB_LABEL}))
-            if placement(workflow_name, job_name).pin is not None
-            else (UBICLOUD_LABEL,)
-        )
-        assert resolved[workflow_name, job_name] == expected, (
-            f"{workflow_name}:{job_name} must select {expected} on this "
+        assert resolved[workflow_name, job_name] == (UBICLOUD_LABEL,), (
+            f"{workflow_name}:{job_name} must select {UBICLOUD_LABEL} on this "
             f"event, got {resolved[workflow_name, job_name]}"
         )
     assert checked >= MINIMUM_REVIEWED_LANES, (
@@ -180,8 +172,8 @@ def _reviewed_lanes_are_paid(selection: dict[str, object]) -> None:
     )
 
 
-@then("the wheel jobs reached through the called workflow select it too")
-def _called_wheel_jobs_are_paid(selection: dict[str, object]) -> None:
+@then("the wheel jobs reached through the called workflow select the hosted runner")
+def _called_wheel_jobs_are_hosted(selection: dict[str, object]) -> None:
     """Assert the called workflow's wheel jobs were reached and placed."""
     resolved = {item.job: item.labels for item in _scheduled(selection)}
     for job_name in CALLED_WHEEL_JOBS:
@@ -190,8 +182,8 @@ def _called_wheel_jobs_are_paid(selection: dict[str, object]) -> None:
             "build-wheels.yml; a caller that stopped calling it would leave "
             "every rule about its placement true and unexercised"
         )
-        assert resolved[job_name] == (UBICLOUD_LABEL,), (
-            f"{job_name} must select {UBICLOUD_LABEL}, got {resolved[job_name]}"
+        assert resolved[job_name] == (GITHUB_LABEL,), (
+            f"{job_name} must select {GITHUB_LABEL}, got {resolved[job_name]}"
         )
 
 
@@ -284,10 +276,7 @@ def _labels_are_schedulable(selection: dict[str, object]) -> None:
             )
 
 
-@scenario(
-    FEATURE,
-    "an owned pull request keeps every reviewed lane's owned legs on the paid runner",
-)
+@scenario(FEATURE, "an owned pull request keeps every reviewed lane on the paid runner")
 def test_an_owned_pull_request_keeps_the_paid_lane() -> None:
     """An internal pull request uses the runners the repository pays for."""
 
@@ -317,7 +306,7 @@ def test_a_pull_request_runs_the_pull_request_only_lane() -> None:
     """The same guard admits the event it is written for."""
 
 
-@scenario(FEATURE, "a tag push reaches the wheel jobs on the paid runner")
+@scenario(FEATURE, "a tag push reaches the wheel jobs on the hosted runner")
 def test_a_tag_push_reaches_the_wheel_jobs() -> None:
     """The release path resolves through the same called workflow."""
 
