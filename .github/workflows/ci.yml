@@ -817,9 +817,10 @@ jobs:
           marker: save
 
       - name: Save the compiler cache
-        # Each leg compiles against its own interpreter, and the `pyo3` build
-        # script rebuilds for each one even on the stable ABI, so those objects
-        # serve no other leg.
+        # The Rust contracts the Python tests build are compiled against the
+        # leg's own interpreter, and the `pyo3` build script rebuilds for each
+        # interpreter even on the stable ABI, so those objects serve no other
+        # leg.
         # The interpreter is part of the key, so each leg is the sole writer of
         # its own family rather than three legs racing for one.
         #

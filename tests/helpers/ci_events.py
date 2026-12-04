@@ -129,7 +129,8 @@ class Scheduled(typ.NamedTuple):
         The label or labels the event selects. A matrix job selects one per
         leg, and a job pinned to one leg selects the owned label for that leg
         and the hosted label for the rest, as a sorted set rather than a
-        mapping from leg to runner; every other job selects exactly one.
+        mapping from leg to runner; every other job selects exactly one. A
+        fork's or Dependabot's pull request selects only the hosted label.
     """
 
     workflow: str

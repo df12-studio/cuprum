@@ -146,7 +146,7 @@ def _scheduled(selection: dict[str, object]) -> list[Scheduled]:
     return resolved
 
 
-@then("every reviewed lane selects the Ubicloud runner")
+@then("every reviewed lane selects the Ubicloud runner for its owned legs")
 def _reviewed_lanes_are_paid(selection: dict[str, object]) -> None:
     """Assert each reviewed lane took the Ubicloud arm.
 
@@ -284,7 +284,10 @@ def _labels_are_schedulable(selection: dict[str, object]) -> None:
             )
 
 
-@scenario(FEATURE, "an owned pull request keeps every reviewed lane on the paid runner")
+@scenario(
+    FEATURE,
+    "an owned pull request keeps every reviewed lane's owned legs on the paid runner",
+)
 def test_an_owned_pull_request_keeps_the_paid_lane() -> None:
     """An internal pull request uses the runners the repository pays for."""
 

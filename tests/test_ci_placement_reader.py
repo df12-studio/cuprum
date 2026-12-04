@@ -110,34 +110,39 @@ def test_a_sibling_field_is_reported_as_a_different_condition(
     )
 
 
-def test_the_hosted_expression_reads_the_fork_and_author_tests(
+@pytest.mark.parametrize(
+    ("expression", "pin", "references"),
+    [
+        pytest.param(
+            HOSTED_EXPRESSION,
+            None,
+            {reader.FORK_FIELD, reader.AUTHOR_FIELD},
+            id="fork-and-author",
+        ),
+        pytest.param(
+            PINNED_EXPRESSION,
+            ("python-version", "3.12"),
+            {"matrix.python-version", reader.FORK_FIELD, reader.AUTHOR_FIELD},
+            id="pinned-leg",
+        ),
+    ],
+)
+def test_the_hosted_expressions_read_their_conditions_by_position(
     monkeypatch: pytest.MonkeyPatch,
+    expression: str,
+    pin: tuple[str, str] | None,
+    references: set[str],
 ) -> None:
-    """Read the combined fork and Dependabot condition by position."""
-    _declare(monkeypatch, {"runs-on": HOSTED_EXPRESSION, "steps": []})
+    """Read the fork and Dependabot condition, and any leg pin, by position."""
+    _declare(monkeypatch, {"runs-on": expression, "steps": []})
     placed = reader.placement("w.yml", "j")
     assert placed.kind == "fork", f"expected a fork placement, got {placed.kind}"
+    assert placed.pin == pin, f"pin was {placed.pin!r}"
     assert placed.fork == HOSTED, f"hosted arm was {placed.fork!r}"
     assert placed.owned == OWNED, f"owned arm was {placed.owned!r}"
-    assert placed.references == frozenset({reader.FORK_FIELD, reader.AUTHOR_FIELD}), (
+    assert placed.references == frozenset(references), (
         f"references were {sorted(placed.references)}"
     )
-
-
-def test_a_pinned_expression_reads_the_pin_and_both_arms(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Read the leg that keeps the owned arm, apart from the fork conditions."""
-    _declare(monkeypatch, {"runs-on": PINNED_EXPRESSION, "steps": []})
-    placed = reader.placement("w.yml", "j")
-    assert placed.pin == ("python-version", "3.12"), f"pin was {placed.pin!r}"
-    assert placed.fork == HOSTED, f"hosted arm was {placed.fork!r}"
-    assert placed.owned == OWNED, f"owned arm was {placed.owned!r}"
-    assert placed.references == frozenset({
-        "matrix.python-version",
-        reader.FORK_FIELD,
-        reader.AUTHOR_FIELD,
-    }), f"references were {sorted(placed.references)}"
 
 
 def test_only_the_pinned_leg_keeps_the_owned_label(
