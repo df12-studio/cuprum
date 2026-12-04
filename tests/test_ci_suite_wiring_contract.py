@@ -25,7 +25,7 @@ import typing as typ
 
 import pytest
 
-from tests.helpers.ci_leg_gate import flag_holds_on, pull_request_legs
+from tests.helpers.ci_leg_gate import pull_request_legs
 from tests.helpers.ci_leg_matrix import matrix_legs
 from tests.helpers.ci_run_scripts import run_scripts
 from tests.helpers.ci_workflows import steps
@@ -56,9 +56,9 @@ def test_ci_invokes_the_target_that_consumes_the_selector() -> None:
     legs rather than reading the command text alone.
 
     Three things the text cannot tell apart, and this asserts. A step gated on
-    the pre-release leg would appear to run on every pull request while the
-    job-level `LEG_RUNS` flag switched it off on exactly that event; see
-    `tests/helpers/ci_leg_gate.py`. The matrix has no 3.13 leg, because the
+    a matrix key no leg sets would appear to run on every pull request while
+    its guard admitted no leg; see `tests/helpers/ci_leg_gate.py`. The matrix
+    has no 3.13 leg, because the
     coverage job already runs pytest there and `extension-tests` runs its
     typechecker, so every leg a pull request enables runs the suite. That
     equality is the claim: it is what says a selector break in any interpreter
@@ -80,18 +80,12 @@ def test_ci_invokes_the_target_that_consumes_the_selector() -> None:
         "the suite must run on more than one pull-request leg, or a selector "
         f"break in one interpreter is unobserved; got {lanes!r}"
     )
-    # The denominator is the legs the flag leaves enabled for this event, not
-    # every leg the job declares: the experimental leg is never enabled on a
-    # pull request, so counting it would make a guard that excluded a real leg
-    # look as though it covered the rest.
-    enabled = [
-        leg
-        for leg in matrix_legs(CI_SUITE_WORKFLOW, CI_SUITE_JOB)
-        if flag_holds_on(CI_SUITE_WORKFLOW, CI_SUITE_JOB, leg, "pull_request")
-    ]
+    # The denominator is every leg the job declares, so a guard that excluded a
+    # real leg cannot look as though it covered the rest.
+    enabled = matrix_legs(CI_SUITE_WORKFLOW, CI_SUITE_JOB)
     assert admitted == len(enabled), (
         f"the suite step is admitted by {admitted} of the {len(enabled)} legs "
-        "the flag leaves enabled on a pull request. No leg is meant to be "
+        "of the job. No leg is meant to be "
         "excluded, since the coverage job covers only the interpreter the "
         "matrix no longer has, so a selector break on an excluded leg would "
         f"pass unobserved. Got {lanes!r}"
@@ -110,12 +104,12 @@ def test_a_guarded_suite_step_is_not_counted_as_a_pull_request_lane(
     would keep passing while certifying a lane that collects nothing.
 
     The seeded fault drives that difference directly: the suite step is given
-    the pre-release leg's own gate, `matrix.experimental`, which no pull
-    request leg of this job sets. The step still runs `make test-python`, so a
-    text-only reader reports it; the lane check must report nothing. The second
-    half re-gates it on a key a pull-request leg does set, and requires the
-    step back — otherwise the first half would also hold for a reader that had
-    simply stopped finding the command.
+    a gate on `matrix.experimental`, which no leg of this job sets. The step
+    still runs `make test-python`, so a text-only reader reports it; the lane
+    check must report nothing. The second half re-gates it on a key a
+    pull-request leg does set, and requires the step back — otherwise the
+    first half would also hold for a reader that had simply stopped finding
+    the command.
 
     The fault is seeded by replacing the step reader rather than by mutating a
     step it returned. `steps` parses the workflow on every call, so a mutation
@@ -124,11 +118,6 @@ def test_a_guarded_suite_step_is_not_counted_as_a_pull_request_lane(
     reached the code under test.
     """
     real_steps = steps(CI_SUITE_WORKFLOW, CI_SUITE_JOB)
-    # Every step of this job must carry the leg flag, so the fault is seeded as
-    # a full guard rather than a bare matrix clause. A bare `matrix.experimental`
-    # is refused by `ungated` for the right reason — it is not a guard this job
-    # may declare — and seeding it would prove that rule rather than this one.
-    flag = "env.LEG_RUNS == 'true'"
 
     def suite_step_under(matrix_clause: str) -> list[Step]:
         """Return this job's steps with the suite step re-gated."""
@@ -141,7 +130,7 @@ def test_a_guarded_suite_step_is_not_counted_as_a_pull_request_lane(
             for step in faulted
             if script_runs_command(str(step.get("run", "")), CI_SUITE_TARGET)
         )
-        suite["if"] = f"{matrix_clause} && {flag}"
+        suite["if"] = matrix_clause
         return faulted
 
     assert pull_request_legs(CI_SUITE_WORKFLOW, CI_SUITE_JOB, CI_SUITE_TARGET), (
@@ -178,14 +167,12 @@ def test_an_event_guarded_suite_step_is_not_counted_as_a_pull_request_lane(
     pull request.
 
     The seeded fault is the exact guard from that report:
-    ``github.event_name == 'push' && matrix.python-version && env.LEG_RUNS ==
-    'true'``. The matrix half and the leg flag are satisfied on a pull request,
-    so only the event clause decides the answer, and the check must report
-    nothing. The second half re-gates the same step on the pull-request event
-    and requires it back, so the first half cannot hold for a reader that had
-    simply stopped finding the command.
+    ``github.event_name == 'push' && matrix.python-version``. The matrix half is
+    satisfied on a pull request, so only the event clause decides the answer,
+    and the check must report nothing. The second half re-gates the same step on
+    the pull-request event and requires it back, so the first half cannot hold
+    for a reader that had simply stopped finding the command.
     """
-    flag = "env.LEG_RUNS == 'true'"
     real_steps = steps(CI_SUITE_WORKFLOW, CI_SUITE_JOB)
 
     def suite_step_gated_on(event_clause: str) -> list[Step]:
@@ -196,7 +183,7 @@ def test_an_event_guarded_suite_step_is_not_counted_as_a_pull_request_lane(
             for step in faulted
             if script_runs_command(str(step.get("run", "")), CI_SUITE_TARGET)
         )
-        suite["if"] = f"{event_clause} && matrix.python-version && {flag}"
+        suite["if"] = f"{event_clause} && matrix.python-version"
         return faulted
 
     assert pull_request_legs(CI_SUITE_WORKFLOW, CI_SUITE_JOB, CI_SUITE_TARGET), (
@@ -235,7 +222,6 @@ def test_an_unmodellable_context_guard_is_refused_rather_than_trusted(
     spelling above would notice. ``github.ref`` is a context value no leg and
     no event name resolves, so it is the shape the refusal exists for.
     """
-    flag = "env.LEG_RUNS == 'true'"
     real_steps = steps(CI_SUITE_WORKFLOW, CI_SUITE_JOB)
     faulted = typ.cast("list[Step]", [dict(step) for step in real_steps])
     suite = next(
@@ -243,7 +229,7 @@ def test_an_unmodellable_context_guard_is_refused_rather_than_trusted(
         for step in faulted
         if script_runs_command(str(step.get("run", "")), CI_SUITE_TARGET)
     )
-    suite["if"] = f"github.ref == 'refs/heads/main' && {flag}"
+    suite["if"] = "github.ref == 'refs/heads/main'"
     monkeypatch.setattr(
         "tests.helpers.ci_leg_gate.steps", lambda _workflow, _job: faulted
     )

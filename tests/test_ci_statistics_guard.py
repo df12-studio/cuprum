@@ -112,7 +112,7 @@ def test_no_workflow_step_reads_statistics_without_the_fallback_guard() -> None:
         pytest.param(NOT_FALLEN_BACK, True, id="the-guard-alone"),
         pytest.param(f"always() && {NOT_FALLEN_BACK}", True, id="always-and-guard"),
         pytest.param(
-            f"always() && matrix.x && {NOT_FALLEN_BACK} && env.LEG_RUNS == 'true'",
+            f"always() && matrix.x && {NOT_FALLEN_BACK} && github.event_name == 'push'",
             True,
             id="guard-among-other-terms",
         ),

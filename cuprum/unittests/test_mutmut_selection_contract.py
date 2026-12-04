@@ -77,7 +77,6 @@ _SANDBOX_EXCLUDED_MODULES: tuple[str, ...] = (
     "tests/test_ci_recipe_flow_contract.py",
     "tests/test_ci_test_selection_contract.py",
     "tests/integration/test_workflow_integration.py",
-    "tests/integration/test_experimental_leg_integration.py",
     "tests/integration/test_extension_typecheck_integration.py",
 )
 

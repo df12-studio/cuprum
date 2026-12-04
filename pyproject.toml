@@ -446,7 +446,6 @@ pytest_add_cli_args_test_selection = [
     "--deselect=tests/test_ci_selection_guard_controls.py::test_the_exception_mechanism_reports_an_uncovered_module",
     "--deselect=tests/test_distribution_artefacts.py::test_makefile_groups_both_distribution_consumers",
     "--ignore=tests/integration/test_workflow_integration.py",
-    "--ignore=tests/integration/test_experimental_leg_integration.py",
     "--ignore=tests/integration/test_extension_typecheck_integration.py",
 ]
 # mutmut reruns the suite in one process, so Hypothesis sees each class-based

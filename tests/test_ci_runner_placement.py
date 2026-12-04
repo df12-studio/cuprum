@@ -18,8 +18,6 @@ import pytest
 
 from tests.helpers.ci_runners import (
     AUTHOR_FIELD,
-    CONTINUE_ON_ERROR_JOBS,
-    EXPERIMENTAL_LEG_KEY,
     FORK_FIELD,
     FORK_REACHABLE_UBICLOUD_JOBS,
     GITHUB_HOSTED_JOBS,
@@ -84,7 +82,15 @@ def test_fork_reachable_lanes_fall_back_by_position(
         f"{workflow_name}:{job_name} must select its runner with the fork "
         f"fallback expression, got a {placed.kind} placement"
     )
-    assert placed.references == frozenset({FORK_FIELD, AUTHOR_FIELD}), (
+    # A pinned placement also reads the matrix key that keeps one leg on the
+    # owned arm; that read is the pin, not a second condition.
+    pin_references = (
+        frozenset({f"matrix.{placed.pin[0]}"}) if placed.pin else frozenset()
+    )
+    assert placed.references - pin_references == frozenset({
+        FORK_FIELD,
+        AUTHOR_FIELD,
+    }), (
         f"{workflow_name}:{job_name} must branch on {FORK_FIELD} and "
         f"{AUTHOR_FIELD}, "
         f"got {sorted(placed.references)}"
@@ -198,20 +204,12 @@ def test_no_reviewed_lane_is_switched_off(workflow_name: str, job_name: str) -> 
 
 
 @pytest.mark.parametrize(("workflow_name", "job_name"), ALL_CASES)
-def test_only_the_experimental_matrix_leg_may_fail_silently(
-    workflow_name: str, job_name: str
-) -> None:
-    """Keep `continue-on-error` to the leg that is allowed to be broken."""
+def test_no_job_may_fail_silently(workflow_name: str, job_name: str) -> None:
+    """Keep every job able to fail the workflow."""
     declared = job(workflow_name, job_name).get("continue-on-error")
-    if declared is None:
-        return
-    assert (workflow_name, job_name) in CONTINUE_ON_ERROR_JOBS, (
-        f"{workflow_name}:{job_name} tolerates its own failure but is not in "
-        "the manifest; a gate that cannot fail the workflow gates nothing"
-    )
-    assert references(declared) == frozenset({f"matrix.{EXPERIMENTAL_LEG_KEY}"}), (
-        f"{workflow_name}:{job_name} must tolerate failure only on the leg its "
-        f"matrix marks {EXPERIMENTAL_LEG_KEY!r}, got {declared!r}"
+    assert declared is None, (
+        f"{workflow_name}:{job_name} tolerates its own failure ({declared!r}); "
+        "a gate that cannot fail the workflow gates nothing"
     )
 
 
@@ -238,6 +236,11 @@ def test_job_names_do_not_follow_their_runner(
     """
     placed = placement(workflow_name, job_name)
     shared = references(job(workflow_name, job_name).get("name")) & placed.references
+    if placed.pin is not None:
+        # The pinned key is a per-leg constant, so a name reading it varies by
+        # leg and is stable per event, which is how matrix legs get distinct
+        # contexts. Only the event-dependent fork and author reads are refused.
+        shared -= frozenset({f"matrix.{placed.pin[0]}"})
     if placed.kind == "matrix":
         assert (workflow_name, job_name) in RUNNER_NAMED_JOBS or not shared, (
             f"{workflow_name}:{job_name} spells its runner in its name but is "
