@@ -1,11 +1,10 @@
 """Publication and rollback for staged benchmark artefact outputs.
 
-Staged members are published only after every archive member has been
-validated. Payloads and backups are prepared beside each destination, so the
-final replacement stays atomic on the destination's own filesystem; a failure
-restores the backups. If a restore fails, the staging directory retains a
-manifest mapping each backup to its destination, and the backups remain beside
-the destinations for recovery.
+Payloads and backups are prepared beside each destination, so replacements
+stay atomic on the destination's filesystem; a failure restores the backups.
+If rollback cannot establish ownership, staging retains a manifest mapping
+backups to destinations, and unremovable outputs are recorded for the
+operator.
 """
 
 from __future__ import annotations
@@ -41,9 +40,13 @@ class RollbackIncompleteError(RuntimeError):
 
 
 def _require_file_destination(destination: pth.Path) -> None:
-    """Reject a destination that is an existing directory."""
-    if destination.is_dir():
-        msg = f"extraction destination is a directory: {destination}"
+    """Reject an existing destination that is not a regular file."""
+    try:
+        mode = destination.stat().st_mode
+    except FileNotFoundError:
+        return
+    if not stat.S_ISREG(mode):
+        msg = f"extraction destination is not a regular file: {destination}"
         raise ValueError(msg)
 
 
@@ -75,6 +78,9 @@ class _PublishProgress:
 
     prepared: dict[pth.Path, pth.Path] = dc.field(default_factory=dict)
     backups: dict[pth.Path, pth.Path] = dc.field(default_factory=dict)
+    previous: dict[pth.Path, _FileSignature | None] = dc.field(
+        default_factory=dict,
+    )
     published: dict[pth.Path, _FileSignature | None] = dc.field(
         default_factory=dict,
     )
@@ -161,9 +167,23 @@ def _write_backup_manifest(
     )
 
 
+def _write_unresolved_manifest(
+    staging_dir: pth.Path,
+    removals: cabc.Iterable[pth.Path],
+) -> None:
+    """Record published files that rollback could not remove."""
+    manifest = {"removals": sorted(str(destination) for destination in removals)}
+    (staging_dir / "backup" / "unresolved.json").write_text(
+        json.dumps(manifest, indent=2, sort_keys=True),
+        encoding="utf-8",
+    )
+
+
 def _remove_prepared_temps(prepared: cabc.Mapping[pth.Path, pth.Path]) -> None:
     """Remove payload temporaries that were not published."""
     for temporary in prepared.values():
+        with suppress(OSError):
+            temporary.chmod(stat.S_IWRITE | stat.S_IREAD)
         with suppress(OSError):
             temporary.unlink(missing_ok=True)
 
@@ -175,12 +195,17 @@ def _discard_backups(backups: cabc.Mapping[pth.Path, pth.Path]) -> None:
             backup.unlink(missing_ok=True)
 
 
-def _collect_unlink_failure(destination: pth.Path, failures: list[OSError]) -> None:
-    """Unlink *destination*, recording a failure instead of raising."""
+def _collect_unlink_failure(
+    destination: pth.Path,
+    failures: list[OSError],
+    removals: set[pth.Path],
+) -> None:
+    """Unlink *destination*, recording a failure and the pending removal."""
     try:
         destination.unlink(missing_ok=True)
     except OSError as exc:
         failures.append(exc)
+        removals.add(destination)
 
 
 def _replace_path(source: pth.Path, destination: pth.Path) -> None:
@@ -200,11 +225,27 @@ def _restore_backup(
         failures.append(exc)
 
 
+def _undo_owned_output(
+    destination: pth.Path,
+    backups: cabc.Mapping[pth.Path, pth.Path],
+    failures: list[OSError],
+    removals: set[pth.Path],
+) -> None:
+    """Restore the backup or remove a published file this run still owns."""
+    backup = backups.get(destination)
+    if backup is None:
+        _collect_unlink_failure(destination, failures, removals)
+    else:
+        _restore_backup(destination, backup, failures)
+
+
 def _rollback_outputs(
     published: cabc.Mapping[pth.Path, _FileSignature | None],
+    previous: cabc.Mapping[pth.Path, _FileSignature | None],
     backups: cabc.Mapping[pth.Path, pth.Path],
+    removals: set[pth.Path],
 ) -> list[OSError]:
-    """Remove this run's files, restore backups, and return any failures."""
+    """Restore or remove this run's files, recording any failures."""
     failures: list[OSError] = []
     for destination, signature in reversed(list(published.items())):
         try:
@@ -212,14 +253,15 @@ def _rollback_outputs(
         except OSError as exc:
             failures.append(exc)
             continue
-        if current_signature != signature:
-            # The replacement never took effect, or another writer now owns
-            # the path; either way this run has nothing to restore there.
+        if current_signature == signature:
+            _undo_owned_output(destination, backups, failures, removals)
+        elif current_signature == previous.get(destination):
+            # The replacement never took effect, so there is nothing to undo.
             continue
-        if destination in backups:
-            _restore_backup(destination, backups[destination], failures)
-        else:
-            _collect_unlink_failure(destination, failures)
+        elif destination in backups:
+            # Another writer owns the path; keep the backup and report it.
+            msg = f"cannot establish ownership of {destination}; its backup is retained"
+            failures.append(OSError(msg))
     return failures
 
 
@@ -257,12 +299,20 @@ def _recover_publication(
     cause: BaseException,
 ) -> None:
     """Roll back publication, retaining staging when recovery is incomplete."""
+    removals: set[pth.Path] = set()
     try:
-        failures = _rollback_outputs(progress.published, progress.backups)
-    except BaseException:  # ruff: ignore[blind-except] - any interruption must retain staging.
+        failures = _rollback_outputs(
+            progress.published,
+            progress.previous,
+            progress.backups,
+            removals,
+        )
+    except BaseException:  # ruff: ignore[blind-except] - interruptions must retain staging.
         raise RollbackIncompleteError(staging_dir) from cause
     _remove_prepared_temps(progress.prepared)
     if failures:
+        if removals:
+            _write_unresolved_manifest(staging_dir, removals)
         raise RollbackIncompleteError(staging_dir) from cause
     _discard_backups(progress.backups)
     _remove_created_directories(progress.created)
@@ -276,24 +326,20 @@ def _prepare_outputs(
     progress: _PublishProgress,
 ) -> None:
     """Prepare destination-local payloads and backups before publishing."""
-    try:
-        for destination, staged in outputs.items():
-            _require_file_destination(destination)
-            _prepare_payload(
-                destination,
-                staged,
-                output_root=output_root,
-                progress=progress,
-            )
-            _prepare_backup(destination, progress=progress)
-        _write_backup_manifest(
-            progress.backups,
-            staging_dir=staging_dir,
+    for destination, staged in outputs.items():
+        _require_file_destination(destination)
+        _prepare_payload(
+            destination,
+            staged,
             output_root=output_root,
+            progress=progress,
         )
-    except BaseException as exc:
-        _recover_publication(progress, staging_dir=staging_dir, cause=exc)
-        raise
+        _prepare_backup(destination, progress=progress)
+    _write_backup_manifest(
+        progress.backups,
+        staging_dir=staging_dir,
+        output_root=output_root,
+    )
 
 
 def _replace_prepared_output(
@@ -303,22 +349,15 @@ def _replace_prepared_output(
 ) -> None:
     """Atomically replace one destination with its prepared payload."""
     temporary = progress.prepared[destination]
+    progress.previous[destination] = _file_signature(destination)
     progress.published[destination] = _file_signature(temporary)
     _replace_path(temporary, destination)
 
 
-def _replace_prepared_outputs(
-    progress: _PublishProgress,
-    *,
-    staging_dir: pth.Path,
-) -> None:
-    """Replace every destination, rolling back if a replacement fails."""
-    try:
-        for destination in progress.prepared:
-            _replace_prepared_output(destination, progress=progress)
-    except BaseException as exc:
-        _recover_publication(progress, staging_dir=staging_dir, cause=exc)
-        raise
+def _replace_prepared_outputs(progress: _PublishProgress) -> None:
+    """Replace every destination with its prepared payload."""
+    for destination in progress.prepared:
+        _replace_prepared_output(destination, progress=progress)
 
 
 def publish_staged_outputs(
@@ -343,16 +382,19 @@ def publish_staged_outputs(
     BaseException
         Re-raised after every published destination is rolled back.
     RollbackIncompleteError
-        If rollback cannot restore a destination; the staging directory and
-        its manifest are retained, and the backups stay beside their
-        destinations for manual recovery.
+        If rollback cannot restore a destination; staging, its manifest, and
+        the backups remain for manual recovery.
     """  # ruff: ignore[docstring-extraneous-exception] - helpers raise these for the public contract.
     progress = _PublishProgress()
-    _prepare_outputs(
-        outputs,
-        staging_dir=staging_dir,
-        output_root=output_root,
-        progress=progress,
-    )
-    _replace_prepared_outputs(progress, staging_dir=staging_dir)
+    try:
+        _prepare_outputs(
+            outputs,
+            staging_dir=staging_dir,
+            output_root=output_root,
+            progress=progress,
+        )
+        _replace_prepared_outputs(progress)
+    except BaseException as exc:
+        _recover_publication(progress, staging_dir=staging_dir, cause=exc)
+        raise
     _discard_backups(progress.backups)

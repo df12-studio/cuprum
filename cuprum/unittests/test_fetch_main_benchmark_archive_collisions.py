@@ -58,3 +58,13 @@ def test_extract_rejects_case_colliding_member_names(tmp_path: pth.Path) -> None
         limits=_limits(),
         match="collides with an earlier member",
     )
+
+
+def test_extract_rejects_the_reserved_lock_name(tmp_path: pth.Path) -> None:
+    """A member cannot claim the publication lock file's name."""
+    assert_extraction_rejected(
+        tmp_path,
+        _zip_bytes({".cuprum-artefact.lock": b"{}"}),
+        limits=_limits(),
+        match="reserved",
+    )

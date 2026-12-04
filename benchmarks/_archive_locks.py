@@ -1,16 +1,14 @@
 """Exclusive output-directory locking for artefact publication.
 
 POSIX hosts take an advisory ``flock`` on the output directory itself. Windows
-hosts take an OS-managed byte-range lock on a name derived from the resolved
-output path, so the operating system releases it when its owner exits.
+hosts take an OS-managed byte-range lock on a fixed file inside the output
+directory, so every process targeting that directory locks the same file and
+the operating system releases the lock when its owner exits.
 """
 
 from __future__ import annotations
 
-import hashlib
 import os
-import pathlib as pth
-import tempfile
 import typing as typ
 from contextlib import contextmanager, suppress
 
@@ -24,8 +22,12 @@ try:
 except ImportError:  # pragma: no cover - POSIX has no msvcrt
     msvcrt = None
 
+WINDOWS_LOCK_FILENAME = ".cuprum-artefact.lock"
+
+
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    import pathlib as pth
 
     class _FlockModule(typ.Protocol):
         """Minimal structural type for the ``fcntl`` lock API."""
@@ -71,9 +73,8 @@ def _posix_output_lock(output_root: pth.Path) -> cabc.Iterator[None]:
 
 
 def _windows_lock_path(output_root: pth.Path) -> pth.Path:
-    """Return a stable lock path outside the output namespace."""
-    digest = hashlib.sha256(str(output_root).encode("utf-8")).hexdigest()
-    return pth.Path(tempfile.gettempdir()) / f"cuprum-artefact-{digest}.lock"
+    """Return the fixed lock path for *output_root*."""
+    return output_root / WINDOWS_LOCK_FILENAME
 
 
 @contextmanager

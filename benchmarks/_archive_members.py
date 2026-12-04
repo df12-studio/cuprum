@@ -118,6 +118,18 @@ def _require_matching_local_method(
     return local_flags
 
 
+def _require_matching_descriptor_flags(
+    local_flags: int,
+    member: zipfile.ZipInfo,
+) -> None:
+    """Reject a member whose local and central descriptor flags disagree."""
+    if bool(local_flags & _DATA_DESCRIPTOR_FLAG) != bool(
+        member.flag_bits & _DATA_DESCRIPTOR_FLAG
+    ):
+        msg = f"archive member {member.filename!r} has mismatched data-descriptor flags"
+        raise zipfile.BadZipFile(msg)
+
+
 def _require_matching_local_fields(
     archive_bytes: bytes,
     member: zipfile.ZipInfo,
@@ -192,6 +204,7 @@ def member_data(
         msg = f"archive member {member.filename!r} has a malformed local header"
         raise zipfile.BadZipFile(msg)
     local_flags = _require_matching_local_method(archive_bytes, member)
+    _require_matching_descriptor_flags(local_flags, member)
     _require_matching_local_fields(archive_bytes, member, local_flags)
     name_length = int.from_bytes(archive_bytes[header + 26 : header + 28], "little")
     extra_length = int.from_bytes(archive_bytes[header + 28 : header + 30], "little")

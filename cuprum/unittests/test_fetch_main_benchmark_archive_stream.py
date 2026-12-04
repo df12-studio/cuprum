@@ -12,6 +12,8 @@ import zlib
 
 import pytest
 
+from benchmarks._archive_limits import ExpansionBudget
+from benchmarks._archive_stream import _MemberWrite
 from benchmarks._artefact_archive import ArchiveLimits, extract_artefact_archive
 from cuprum.unittests._artefact_archive_support import (
     _member_data_start,
@@ -119,6 +121,7 @@ def test_extract_caps_each_deflate_output_chunk(
         """Forward to zlib while recording each requested output cap."""
 
         def __init__(self) -> None:
+            """Wrap a real decompressor for cap recording."""
             self._inner = real_decompressobj(-zlib.MAX_WBITS)
 
         def __getattr__(self, name: str) -> object:
@@ -212,6 +215,13 @@ def _directory_archive(content: bytes) -> bytes:
     return _zip_bytes({"dir/": content, "file.json": b"{}"})
 
 
+def _set_local_descriptor_flag(archive_bytes: bytearray) -> None:
+    """Set the data-descriptor flag in the local header only."""
+    _, local = _central_and_local(archive_bytes)
+    flags = int.from_bytes(archive_bytes[local + 6 : local + 8], "little")
+    archive_bytes[local + 6 : local + 8] = (flags | 0x8).to_bytes(2, "little")
+
+
 def _corrupt_directory_signature(archive_bytes: bytearray) -> None:
     """Replace the directory member's local signature."""
     _, local = _central_and_local(archive_bytes)
@@ -238,6 +248,12 @@ def _corrupt_directory_payload(archive_bytes: bytearray) -> None:
             _mismatch_local_crc,
             "mismatched local CRC or sizes",
             id="local-crc",
+        ),
+        pytest.param(
+            _member_archive(),
+            _set_local_descriptor_flag,
+            "mismatched data-descriptor flags",
+            id="descriptor-flag-mismatch",
         ),
         pytest.param(
             _directory_archive(b""),
@@ -270,3 +286,61 @@ def test_extract_rejects_inconsistent_member_metadata(
         match=match,
         error=zipfile.BadZipFile,
     )
+
+
+class _PartialSink:
+    """Accept one byte per write and collect the rest."""
+
+    def __init__(self) -> None:
+        """Initialize an empty received-data buffer."""
+        self.data = bytearray()
+
+    def write(self, chunk: bytes) -> int:
+        """Accept one byte and report the count."""
+        accepted = min(1, len(chunk))
+        self.data.extend(chunk[:accepted])
+        return accepted
+
+
+class _StalledSink:
+    """Refuse every write."""
+
+    def write(self, _chunk: bytes) -> int:
+        """Report that no data was accepted."""
+        return 0
+
+
+def _member_for(payload: bytes) -> zipfile.ZipInfo:
+    """Return a member record describing *payload*."""
+    member = zipfile.ZipInfo("member.json")
+    member.file_size = len(payload)
+    member.CRC = zlib.crc32(payload)
+    return member
+
+
+def test_member_write_loops_on_short_sink_writes() -> None:
+    """A sink that accepts partial chunks still receives the whole member."""
+    payload = b"abcd"
+    sink = _PartialSink()
+    write = _MemberWrite(
+        member=_member_for(payload),
+        sink=sink,
+        budget=ExpansionBudget(limits=_limits()),
+    )
+
+    write.write(payload)
+    write.finish()
+
+    assert bytes(sink.data) == payload, "every byte of the chunk should reach the sink"
+
+
+def test_member_write_rejects_a_stalled_sink() -> None:
+    """A sink that accepts no data rejects the member."""
+    write = _MemberWrite(
+        member=_member_for(b"a"),
+        sink=_StalledSink(),
+        budget=ExpansionBudget(limits=_limits()),
+    )
+
+    with pytest.raises(zipfile.BadZipFile, match="accepted no data"):
+        write.write(b"a")

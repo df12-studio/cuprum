@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import io
+import json
+import pathlib as pth
 import struct
 import typing as typ
 import zipfile
@@ -14,7 +16,15 @@ from benchmarks._artefact_archive import ArchiveLimits, extract_artefact_archive
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    import pathlib as pth
+
+
+def _retained_backup(staging_dir: pth.Path) -> tuple[pth.Path, str]:
+    """Return the retained backup path and its recorded destination."""
+    manifest = json.loads(
+        (staging_dir / "backup" / "manifest.json").read_text(encoding="utf-8")
+    )
+    ((backup, destination),) = manifest.items()
+    return pth.Path(backup), destination
 
 
 def _local_header_offset(archive_bytes: bytes | bytearray, central: int) -> int:
@@ -281,6 +291,7 @@ class _UnseekableSink:
     """Collect archive bytes from a stream that cannot seek."""
 
     def __init__(self) -> None:
+        """Initialize an empty buffer and mark the sink open."""
         self._buffer = bytearray()
         self._closed = False
 
@@ -318,7 +329,21 @@ def streamed_member_archive(
     name: str = "streamed.json",
     data: bytes = b'{"streamed": true}',
 ) -> bytes:
-    """Return a ZIP whose deflated member uses a data descriptor."""
+    """Return a ZIP whose deflated member uses a data descriptor.
+
+    Parameters
+    ----------
+    name : str
+        Member name recorded in the archive.
+    data : bytes
+        Uncompressed member contents.
+
+    Returns
+    -------
+    bytes
+        A complete ZIP archive whose DEFLATE member carries a data
+        descriptor.
+    """
     sink = _UnseekableSink()
     with zipfile.ZipFile(sink, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr(name, data)

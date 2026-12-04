@@ -84,7 +84,13 @@ class _MemberWrite:
             member_bytes=new_size,
             chunk_bytes=len(chunk),
         )
-        self.sink.write(chunk)
+        offset = 0
+        while offset < len(chunk):
+            accepted = self.sink.write(chunk[offset:])
+            if accepted <= 0:
+                msg = f"archive member {self.member.filename!r} sink accepted no data"
+                raise zipfile.BadZipFile(msg)
+            offset += accepted
         self.written = new_size
         self.crc = zlib.crc32(chunk, self.crc)
 

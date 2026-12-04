@@ -69,7 +69,7 @@ def test_publication_failure_preserves_existing_file(tmp_path: pth.Path) -> None
         "nested": b"not-a-directory",
     })
 
-    with pytest.raises(ValueError, match="destination is a directory"):
+    with pytest.raises(ValueError, match="not a regular file"):
         extract_artefact_archive(
             archive_bytes=archive_bytes,
             output_dir=output_dir,

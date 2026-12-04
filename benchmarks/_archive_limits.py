@@ -58,7 +58,18 @@ class ArchiveLimits:
 
 @dc.dataclass(slots=True)
 class ExpansionBudget:
-    """Track observed expansion against the configured ceilings."""
+    """Track observed expansion against the configured ceilings.
+
+    Create one counter per extraction and share it across the archive's
+    members; each member's running total is passed to :meth:`consume`.
+
+    Attributes
+    ----------
+    limits : ArchiveLimits
+        Ceilings enforced for the extraction.
+    total_bytes : int
+        Expanded bytes accepted so far across the extraction.
+    """
 
     limits: ArchiveLimits
     total_bytes: int = 0

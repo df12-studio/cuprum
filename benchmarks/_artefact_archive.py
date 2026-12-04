@@ -20,7 +20,7 @@ import zipfile
 from contextlib import contextmanager
 
 from benchmarks._archive_limits import ArchiveLimits, ExpansionBudget
-from benchmarks._archive_locks import exclusive_output_lock
+from benchmarks._archive_locks import WINDOWS_LOCK_FILENAME, exclusive_output_lock
 from benchmarks._archive_members import member_data, require_supported_compression
 from benchmarks._archive_publication import (
     RollbackIncompleteError,
@@ -63,6 +63,9 @@ def _artefact_member_path(*, output_dir: pth.Path, archive_name: str) -> pth.Pat
     """Return the normalized extraction path for an archive member."""
     destination = (output_dir / archive_name).resolve()
     output_root = output_dir.resolve()
+    if destination == output_root / WINDOWS_LOCK_FILENAME:
+        msg = f"archive member path is reserved: {archive_name!r}"
+        raise ValueError(msg)
     # A member must name a file strictly inside the output directory; a name
     # that resolves to the directory itself would open it for writing.
     if output_root not in destination.parents:
