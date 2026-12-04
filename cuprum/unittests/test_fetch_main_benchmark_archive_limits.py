@@ -159,11 +159,15 @@ def _set_zip64_sentinels(archive_bytes: bytearray) -> None:
 
 
 def _set_zip64_locator(archive_bytes: bytearray) -> None:
-    """Zero the conventional fields and place a ZIP64 locator before them."""
+    """Plant a ZIP64 locator pointing at a ZIP64 end record."""
     eocd_offset = archive_bytes.rfind(b"PK\x05\x06")
     assert eocd_offset >= 20, "fixture should carry a trailing end record"
-    archive_bytes[eocd_offset + 12 : eocd_offset + 20] = b"\x00" * 8
-    archive_bytes[eocd_offset - 20 : eocd_offset - 16] = b"PK\x06\x07"
+    central = archive_bytes.find(b"PK\x01\x02")
+    assert central >= 0, "fixture should contain a central directory record"
+    archive_bytes[central : central + 4] = b"PK\x06\x06"
+    locator = eocd_offset - 20
+    archive_bytes[locator : locator + 4] = b"PK\x06\x07"
+    archive_bytes[locator + 8 : locator + 16] = central.to_bytes(8, "little")
 
 
 @pytest.mark.parametrize(

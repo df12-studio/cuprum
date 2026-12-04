@@ -34,6 +34,7 @@ _Figure 1: Simplified repository tree for contributor orientation._
 | `benchmarks/_archive_limits.py`      | Expanded-size and member-count ceilings shared by the streaming reader and the extraction preflight.                                          |
 | `benchmarks/_archive_stream.py`      | Bounded STORED/DEFLATE member decompression, declared-size and CRC validation, and zlib-error translation.                                    |
 | `benchmarks/_archive_locks.py`       | Exclusive output-directory locking for publication on POSIX and Windows hosts.                                                                |
+| `benchmarks/_archive_manifests.py`   | Backup and unresolved-removal manifests for publication recovery.                                                                             |
 | `benchmarks/_archive_members.py`     | Local-header agreement, bounded member ranges, and data-descriptor validation.                                                                |
 | `benchmarks/_archive_publication.py` | Staged-output publication, hard-link backups, rollback, and retained recovery backups.                                                        |
 | `benchmarks/_artefact_archive.py`    | Archive preflight, bounded member staging, and extraction orchestration.                                                                      |

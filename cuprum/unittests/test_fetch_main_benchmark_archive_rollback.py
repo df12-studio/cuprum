@@ -11,6 +11,9 @@ import typing as typ
 
 import pytest
 
+from benchmarks._archive_publication import (
+    RollbackIncompleteError,
+)
 from benchmarks._archive_publication import _file_signature as _real_file_signature
 from benchmarks._archive_publication import _replace_path as _real_replace_path
 from benchmarks._artefact_archive import extract_artefact_archive
@@ -57,7 +60,7 @@ def test_rollback_failure_retains_recovery_backups(
         flaky_replace,
     )
 
-    with pytest.raises(RuntimeError, match="rollback incomplete"):
+    with pytest.raises(RollbackIncompleteError, match="rollback incomplete"):
         extract_artefact_archive(
             archive_bytes=archive_bytes,
             output_dir=output_dir,
@@ -102,7 +105,7 @@ def test_rollback_preserves_a_destination_changed_by_another_writer(
         flaky_replace,
     )
 
-    with pytest.raises(RuntimeError, match="rollback incomplete"):
+    with pytest.raises(RollbackIncompleteError, match="rollback incomplete"):
         extract_artefact_archive(
             archive_bytes=archive_bytes,
             output_dir=output_dir,
@@ -194,7 +197,7 @@ def test_rollback_signature_failure_retains_backups(
         flaky_replace,
     )
 
-    with pytest.raises(RuntimeError, match="rollback incomplete"):
+    with pytest.raises(RollbackIncompleteError, match="rollback incomplete"):
         extract_artefact_archive(
             archive_bytes=_zip_bytes({
                 "a.json": b'{"new": true}',

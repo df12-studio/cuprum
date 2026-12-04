@@ -12,6 +12,7 @@ import zlib
 
 import pytest
 
+from benchmarks._archive_locks import WINDOWS_LOCK_FILENAME
 from benchmarks._artefact_archive import ArchiveLimits, extract_artefact_archive
 
 if typ.TYPE_CHECKING:
@@ -128,9 +129,13 @@ def assert_extraction_rejected(
             output_dir=output_dir,
             limits=limits,
         )
-    assert not output_dir.exists() or not list(output_dir.iterdir()), (
-        "no output should be published"
-    )
+    if output_dir.exists():
+        remaining = [
+            path.name
+            for path in output_dir.iterdir()
+            if path.name != WINDOWS_LOCK_FILENAME
+        ]
+        assert not remaining, "no output should be published"
 
 
 _BOUNDARY_PAYLOAD_BYTES = 65_531

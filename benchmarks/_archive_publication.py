@@ -3,13 +3,12 @@
 Payloads and backups are prepared beside each destination, so replacements
 stay atomic on the destination's filesystem; a failure restores the backups.
 If rollback cannot establish ownership, staging retains a manifest and
-records unremovable outputs for the operator.
+records unresolved outputs for the operator.
 """
 
 from __future__ import annotations
 
 import dataclasses as dc
-import json
 import os
 import pathlib as pth
 import secrets
@@ -17,6 +16,11 @@ import shutil
 import stat
 import typing as typ
 from contextlib import suppress
+
+from benchmarks._archive_manifests import (
+    write_backup_manifest,
+    write_unresolved_manifest,
+)
 
 _COPY_CHUNK_BYTES = 64 * 1024
 _TEMP_ATTEMPTS = 8
@@ -77,6 +81,9 @@ class _PublishProgress:
 
     prepared: dict[pth.Path, pth.Path] = dc.field(default_factory=dict)
     backups: dict[pth.Path, pth.Path] = dc.field(default_factory=dict)
+    expected: dict[pth.Path, _FileSignature | None] = dc.field(
+        default_factory=dict,
+    )
     previous: dict[pth.Path, _FileSignature | None] = dc.field(
         default_factory=dict,
     )
@@ -84,6 +91,15 @@ class _PublishProgress:
         default_factory=dict,
     )
     created: set[pth.Path] = dc.field(default_factory=set)
+
+
+@dc.dataclass(slots=True)
+class _RollbackState:
+    """Collect the outcomes of a rollback attempt."""
+
+    failures: list[OSError] = dc.field(default_factory=list)
+    removals: set[pth.Path] = dc.field(default_factory=set)
+    unknown: set[pth.Path] = dc.field(default_factory=set)
 
 
 def _file_signature(path: pth.Path) -> _FileSignature | None:
@@ -125,6 +141,7 @@ def _prepare_payload(
         _missing_directories(destination.parent, output_root=output_root)
     )
     destination.parent.mkdir(parents=True, exist_ok=True)
+    progress.expected[destination] = _file_signature(destination)
     temporary = _sibling_path(destination, ".payload")
     progress.prepared[destination] = temporary
     existing_mode = _existing_mode(destination)
@@ -147,37 +164,6 @@ def _prepare_backup(destination: pth.Path, *, progress: _PublishProgress) -> Non
     _link_destination(destination, backup)
 
 
-def _write_backup_manifest(
-    backups: cabc.Mapping[pth.Path, pth.Path],
-    *,
-    staging_dir: pth.Path,
-    output_root: pth.Path,
-) -> None:
-    """Record where each recovery backup lives beside its destination."""
-    backup_dir = staging_dir / "backup"
-    backup_dir.mkdir()
-    manifest = {
-        str(backup): str(destination.relative_to(output_root))
-        for destination, backup in backups.items()
-    }
-    (backup_dir / "manifest.json").write_text(
-        json.dumps(manifest, indent=2, sort_keys=True),
-        encoding="utf-8",
-    )
-
-
-def _write_unresolved_manifest(
-    staging_dir: pth.Path,
-    removals: cabc.Iterable[pth.Path],
-) -> None:
-    """Record published files that rollback could not remove."""
-    manifest = {"removals": sorted(str(destination) for destination in removals)}
-    (staging_dir / "backup" / "unresolved.json").write_text(
-        json.dumps(manifest, indent=2, sort_keys=True),
-        encoding="utf-8",
-    )
-
-
 def _remove_prepared_temps(prepared: cabc.Mapping[pth.Path, pth.Path]) -> None:
     """Remove payload temporaries that were not published."""
     for temporary in prepared.values():
@@ -194,17 +180,13 @@ def _discard_backups(backups: cabc.Mapping[pth.Path, pth.Path]) -> None:
             backup.unlink(missing_ok=True)
 
 
-def _collect_unlink_failure(
-    destination: pth.Path,
-    failures: list[OSError],
-    removals: set[pth.Path],
-) -> None:
+def _collect_unlink_failure(destination: pth.Path, state: _RollbackState) -> None:
     """Unlink *destination*, recording a failure and the pending removal."""
     try:
         destination.unlink(missing_ok=True)
     except OSError as exc:
-        failures.append(exc)
-        removals.add(destination)
+        state.failures.append(exc)
+        state.removals.add(destination)
 
 
 def _replace_path(source: pth.Path, destination: pth.Path) -> None:
@@ -215,53 +197,51 @@ def _replace_path(source: pth.Path, destination: pth.Path) -> None:
 def _restore_backup(
     destination: pth.Path,
     backup: pth.Path,
-    failures: list[OSError],
+    state: _RollbackState,
 ) -> None:
     """Restore *backup* to *destination*, recording a failure instead of raising."""
     try:
         _replace_path(backup, destination)
     except OSError as exc:
-        failures.append(exc)
+        state.failures.append(exc)
 
 
 def _undo_owned_output(
     destination: pth.Path,
     backups: cabc.Mapping[pth.Path, pth.Path],
-    failures: list[OSError],
-    removals: set[pth.Path],
+    state: _RollbackState,
 ) -> None:
     """Restore the backup or remove a published file this run still owns."""
     backup = backups.get(destination)
     if backup is None:
-        _collect_unlink_failure(destination, failures, removals)
+        _collect_unlink_failure(destination, state)
     else:
-        _restore_backup(destination, backup, failures)
+        _restore_backup(destination, backup, state)
 
 
 def _rollback_outputs(
     published: cabc.Mapping[pth.Path, _FileSignature | None],
     previous: cabc.Mapping[pth.Path, _FileSignature | None],
     backups: cabc.Mapping[pth.Path, pth.Path],
-    removals: set[pth.Path],
-) -> list[OSError]:
+    state: _RollbackState,
+) -> None:
     """Restore or remove this run's files, recording any failures."""
-    failures: list[OSError] = []
     for destination, signature in reversed(list(published.items())):
         try:
             current_signature = _file_signature(destination)
         except OSError as exc:
-            failures.append(exc)
+            state.failures.append(exc)
+            state.unknown.add(destination)
             continue
         if current_signature == signature:
-            _undo_owned_output(destination, backups, failures, removals)
+            _undo_owned_output(destination, backups, state)
         elif current_signature == previous.get(destination):
             # The replacement never took effect, so there is nothing to undo.
             continue
         elif destination in backups:
             # Another writer owns the path; keep the backup and report it.
-            msg = f"cannot establish ownership of {destination}; its backup is retained"
-            failures.append(OSError(msg))
-    return failures
+            msg = f"cannot establish ownership of {destination}; backup retained"
+            state.failures.append(OSError(msg))
 
 
 def _missing_directories(
@@ -298,22 +278,28 @@ def _recover_publication(
     cause: BaseException,
 ) -> None:
     """Roll back publication, retaining staging when recovery is incomplete."""
-    removals: set[pth.Path] = set()
+    state = _RollbackState()
     try:
-        failures = _rollback_outputs(
+        _rollback_outputs(
             progress.published,
             progress.previous,
             progress.backups,
-            removals,
+            state,
         )
     except BaseException:  # ruff: ignore[blind-except] - interruptions must retain staging.
         raise RollbackIncompleteError(staging_dir) from cause
-    _remove_prepared_temps(progress.prepared)
-    if failures:
-        if removals:
+    if state.failures:
+        with suppress(BaseException):
+            _remove_prepared_temps(progress.prepared)
+        if state.removals or state.unknown:
             with suppress(OSError):
-                _write_unresolved_manifest(staging_dir, removals)
+                write_unresolved_manifest(
+                    staging_dir,
+                    removals=state.removals,
+                    unknown=state.unknown,
+                )
         raise RollbackIncompleteError(staging_dir) from cause
+    _remove_prepared_temps(progress.prepared)
     _discard_backups(progress.backups)
     _remove_created_directories(progress.created)
 
@@ -335,7 +321,7 @@ def _prepare_outputs(
             progress=progress,
         )
         _prepare_backup(destination, progress=progress)
-    _write_backup_manifest(
+    write_backup_manifest(
         progress.backups,
         staging_dir=staging_dir,
         output_root=output_root,
@@ -348,8 +334,12 @@ def _replace_prepared_output(
     progress: _PublishProgress,
 ) -> None:
     """Atomically replace one destination with its prepared payload."""
+    expected = progress.expected.get(destination)
+    if _file_signature(destination) != expected:
+        msg = f"destination changed after preparation: {destination}"
+        raise ValueError(msg)
     temporary = progress.prepared[destination]
-    progress.previous[destination] = _file_signature(destination)
+    progress.previous[destination] = expected
     progress.published[destination] = _file_signature(temporary)
     _replace_path(temporary, destination)
 
