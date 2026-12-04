@@ -7713,9 +7713,42 @@ run the boundary harness from the repository root:
 make boundary-kani
 ```
 
-`make boundary-kani` confirms the pinned Kani `0.67.0` installation and
-verifies both `cuprum-native-io` and `cuprum-streams`. The target supplies the
-dynamic library path itself, so no manual `KANI_VERSION` resolution is needed.
+`make boundary-kani` confirms the pinned Kani `0.67.0` installation, discovers
+the proofs in `cuprum-native-io` and `cuprum-streams`, checks the discovered
+identities against `tools/kani/HARNESSES`, and runs each harness under the
+pinned `rust-prover-tools` supervisor. The reviewed inventory holds 13
+identities: seven in `cuprum-native-io` and six in `cuprum-streams`. The six
+UTF-8 decoder harnesses were removed with the `encoding_rs` adoption; the
+safe-policy proof set is the six pump-machine harnesses. The supervisor
+qualifies `$HOME/.kani/kani-0.67.0` once and derives every exact `cargo kani`
+invocation from it, so the target does not set `KANI_LIBRARY_PATH`. A new or
+renamed proof requires updating `tools/kani/HARNESSES`; the static contract
+test and the pre-run inventory check both fail closed until it is reviewed.
+
+The supervisor policy is configurable through Make variables:
+
+- `KANI_INSTALLATION`: qualified release root, default
+  `$HOME/.kani/kani-0.67.0`.
+- `KANI_HARNESS_TIMEOUT`: per-harness wall-clock seconds, default 1200.
+- `KANI_SAMPLE_INTERVAL`: resource sampling seconds, default 0.1. The 13
+  current proofs finish in under five seconds (the longest observed is 4.17
+  seconds), so the supervisor's five-second default would take no measurement
+  for any of them.
+- `KANI_HEARTBEAT`: silent-prover heartbeat seconds, default 15.
+- `KANI_WATCHDOG_MIB`: host available-memory floor in MiB, default 1024.
+
+Evidence is written beneath `rust/target/boundary-verification/` as
+`kani-harnesses.json`, `kani-evidence.jsonl`, and `kani-report.json`; the
+workflow archives the directory. `KANI_INSTALLATION` is separate from the
+`KANI_CACHED_BIN` PATH entry: the installer places the `cargo-kani` and `kani`
+frontends in `.cache/boundary-kani/bin`, and `cargo kani setup` fills the
+release root the supervisor qualifies.
+
+`tools/rust-prover-tools/REF` and the `prover-tools-sha` input of every
+`install-prover-tools` call move together. `tests/test_ci_rust_boundaries.py`
+pins their parity, and the installer revision decides the supervisor and every
+digest the installer checks, so a change to one without the other is a
+mismatch, not a partial upgrade.
 
 When adding new Kani proofs, keep the bounds explicit with attributes such as
 `#[kani::unwind(N)]`, include `kani::cover!` statements for the intended
