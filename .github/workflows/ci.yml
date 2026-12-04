@@ -1526,7 +1526,6 @@ jobs:
       contents: read
     needs:
       - lint-test
-      - typecheck-test
     env:
       # The shared coverage action kills `cargo` after this many seconds,
       # defaulting to 1,800 and mentioning it nowhere. Written down and
@@ -2153,7 +2152,6 @@ jobs:
     timeout-minutes: 60
     needs:
       - lint-test
-      - typecheck-test
       - changes
     # Benchmarks are the estate's dominant paid-runner cost, and most CI
     # runs (Dependabot dev-dependency bumps, docs edits) cannot change
