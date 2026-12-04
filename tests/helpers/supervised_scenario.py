@@ -8,10 +8,12 @@ the timeout cancels the test but does not own the session those processes
 formed.
 
 The supervisor here runs each scenario as its own process in a new session, so
-a timeout can kill the whole session rather than the direct child. On POSIX
-that is ``killpg``; on Windows it falls back to killing the direct child and
-leaves a descendant that inherited a pipe to be reaped by the operating
-system, which is the platform's documented gap. The scenario reports success
+a timeout can kill the scenario's process group rather than only the direct
+child. On POSIX that is ``killpg`` over that group, plus any group the scenario
+published for an ``OWN_GROUP`` run; a descendant that moved itself into another
+group of the same session is outside that reach. On Windows it kills the
+process tree with ``taskkill /T``, falling back to a PowerShell walk and a
+direct root kill. The scenario reports success
 by exiting zero, so a rescued timeout is a failure rather than a pass.
 
 The helper deliberately returns its result instead of asserting: it lives
