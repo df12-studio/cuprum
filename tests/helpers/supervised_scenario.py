@@ -40,6 +40,8 @@ ROOT = Path(__file__).resolve().parents[2]
 _SCENARIO_MODULE = "tests.helpers.live_byte_scenarios"
 #: The directory a scenario may use to publish a process group for reclaim.
 _SCENARIO_DIR_ENV = "CUPRUM_LIVE_SCENARIO_DIR"
+#: How long the rescue waits for the killed scenario's pipes to reach EOF.
+_COLLECT_AFTER_KILL_S = 10.0
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -51,6 +53,7 @@ class ScenarioResult:
     stdout: str
     stderr: str
     timed_out: bool
+    collection_abandoned: bool = False
 
     @property
     def ok(self) -> bool:
@@ -107,13 +110,41 @@ def run_scenario(
             except subprocess.TimeoutExpired:
                 _kill_session(process)
                 _reclaim_owned_group(Path(marker_dir))
-                stdout, stderr = process.communicate()
+                stdout, stderr, abandoned = _collect_after_kill(process)
                 return ScenarioResult(
-                    name, process.returncode or -1, stdout, stderr, timed_out=True
+                    name,
+                    process.returncode or -1,
+                    stdout,
+                    stderr,
+                    timed_out=True,
+                    collection_abandoned=abandoned,
                 )
             return ScenarioResult(
                 name, process.returncode, stdout, stderr, timed_out=False
             )
+
+
+def _collect_after_kill(
+    process: subprocess.Popen[str],
+) -> tuple[str, str, bool]:
+    """Collect a rescued scenario's output, giving up when its pipes stay open.
+
+    A descendant that left the killed group can keep a pipe's write end open,
+    so waiting for end-of-file without a bound would hang the supervisor past
+    the deadline it exists to enforce. When the bound expires the collection is
+    abandoned and the caller still reports a timed-out scenario.
+
+    Returns
+    -------
+    tuple[str, str, bool]
+        The captured output and whether collection was abandoned.
+    """
+    try:
+        stdout, stderr = process.communicate(timeout=_COLLECT_AFTER_KILL_S)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        return "", "", True
+    return stdout, stderr, False
 
 
 def _windows_tree_kill_argv(pid: int) -> list[str]:

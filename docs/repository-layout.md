@@ -55,8 +55,6 @@ _Table 1: Major repository paths and their ownership boundaries._
 
 ## Owned running-command handle modules
 
-Table 1: owned running-command handle modules
-
 | Module                                  | Responsibility                                                                                                                                                                                        |
 | --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `cuprum/_process_handle/state.py`       | Holds `RunningCommand`, the text-result specialization of `_OwnedCommandHandle`: its public `wait` and `result` annotations and the text settlement plan.                                             |
@@ -69,7 +67,7 @@ Table 1: owned running-command handle modules
 | `cuprum/_process_handle_errors.py`      | Owns the handle's two signal-delivery refusals and the platform predicate, beside the error that reports when it declines.                                                                            |
 | `cuprum/_process_handle/owned_start.py` | Contributes `SafeCmd.start()` — the run inputs it resolves, capture forced on, and the spawn behind it — through the `_OwnedStart` mixin.                                                             |
 
-_Table: modules that implement the owned running-command handles._
+_Table 2: modules that implement the owned running-command handles._
 
 ## Owned live byte-stream seams
 
@@ -107,7 +105,7 @@ by job:
 | `_observe_hook_dispatch_compare.py` | `mismatch`, which runs one dispatch and returns its first departure                                       |
 | `_observe_hook_dispatch_logs.py`    | the record comparison: each dispatch record's logger, level, message, fields, and `exc_info` type         |
 
-_Table 2: The observe-hook dispatch harness modules and their jobs._
+_Table 3: The observe-hook dispatch harness modules and their jobs._
 
 The specification these modules verify, and the procedure for comparing a
 dispatcher against it, are described under

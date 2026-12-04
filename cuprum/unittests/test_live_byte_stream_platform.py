@@ -134,6 +134,59 @@ def test_the_windows_rescue_falls_back_to_the_direct_child(
     )
 
 
+@pytest.mark.timeout(10)
+def test_a_rescued_scenario_abandons_collection_when_pipes_stay_open() -> None:
+    """A pipe held open past the bound cannot hold the supervisor open."""
+    calls: list[typ.Any] = []
+
+    class _StuckProcess:
+        """A process double whose pipes never reach end of file."""
+
+        def communicate(self, timeout: float | None = None) -> object:
+            """Fail the bounded collection."""
+            calls.append(("communicate", timeout))
+            raise subprocess.TimeoutExpired("scenario", timeout or 0.0)
+
+        def kill(self) -> None:
+            """Record the forced stop."""
+            calls.append("killed")
+
+    stdout, stderr, abandoned = _supervised._collect_after_kill(
+        typ.cast("subprocess.Popen[str]", _StuckProcess())
+    )
+    assert (stdout, stderr, abandoned) == ("", "", True), (
+        f"an unclosed pipe must abandon collection, got {(stdout, stderr, abandoned)!r}"
+    )
+    assert calls == [
+        ("communicate", _supervised._COLLECT_AFTER_KILL_S),
+        "killed",
+    ], f"the bound must be passed and the child killed, got {calls!r}"
+
+
+@pytest.mark.timeout(10)
+def test_a_rescued_scenario_collects_output_that_does_close() -> None:
+    """A scenario whose pipes close within the bound reports its output."""
+    calls: list[typ.Any] = []
+
+    class _ClosingProcess:
+        """A process double whose pipes reach end of file."""
+
+        def communicate(self, timeout: float | None = None) -> tuple[str, str]:
+            """Return the captured output."""
+            calls.append(("communicate", timeout))
+            return "out", "err"
+
+    stdout, stderr, abandoned = _supervised._collect_after_kill(
+        typ.cast("subprocess.Popen[str]", _ClosingProcess())
+    )
+    assert (stdout, stderr, abandoned) == ("out", "err", False), (
+        f"closed pipes must collect normally, got {(stdout, stderr, abandoned)!r}"
+    )
+    assert calls == [("communicate", _supervised._COLLECT_AFTER_KILL_S)], (
+        f"the collection must be bounded, got {calls!r}"
+    )
+
+
 @pytest.mark.skipif(os.name != "posix", reason="the ps fallback is POSIX-only")
 @pytest.mark.timeout(10)
 def test_the_ps_fallback_counts_a_zombie(
