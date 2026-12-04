@@ -620,6 +620,12 @@ jobs:
           use-sccache: 'false'
           install-binstall: 'false'
 
+      # `make develop` builds through dev-fast, which refuses to run without the
+      # pinned `mold` linker. The hosted image ships none (and a newer image drops it),
+      # so install the checksum-verified binary rather than rely on the image.
+      - name: Install Linux dev-fast prerequisites
+        uses: ./.github/actions/setup-dev-fast
+
       # The shared action owns its own cache and re-verifies a restored
       # binary, so the tool cache neither carries nor skips this install. The
       # binary goes outside `~/.local/bin`, which the tool cache archives.
