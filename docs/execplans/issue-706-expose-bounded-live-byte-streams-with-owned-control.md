@@ -271,13 +271,13 @@ repository, so the budgets are conservative rather than historical.
   to implement issue #706 in full and merge it. Re-derived after the final
   rebase with `git diff --numstat` from the merge base with `origin/main`
   (`e57d7c89`) to the branch head, excluding `docs/execplans/**` (this file is
-  outside the measured set, so revising it does not change the totals): 75
-  files, 8,723 added and 817 deleted lines, for 7,906 net lines. By category:
+  outside the measured set, so revising it does not change the totals): 76
+  files, 8,797 added and 817 deleted lines, for 7,980 net lines. By category:
 
-  - Python: 7,044 net lines over 61 files (2,615 net production over 36 files
-    and 4,429 net tests over 25 files).
-  - Documentation: 817 net lines over ten files, including `CHANGELOG.md`.
-    This exceeds the plan's 700-line documentation limit by 117 lines. The
+  - Python: 7,115 net lines over 62 files (2,615 net production over 36 files
+    and 4,500 net tests over 26 files).
+  - Documentation: 820 net lines over ten files, including `CHANGELOG.md`.
+    This exceeds the plan's 700-line documentation limit by 120 lines. The
     excess is the Windows early-close restriction and the stop-release
     behaviour, both of which are user-visible contracts; leaving them
     undocumented would be worse than the overage, and the owner's instruction

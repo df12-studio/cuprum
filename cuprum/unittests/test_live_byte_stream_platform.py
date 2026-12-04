@@ -151,16 +151,25 @@ def test_a_rescued_scenario_abandons_collection_when_pipes_stay_open() -> None:
             """Record the forced stop."""
             calls.append("killed")
 
-    stdout, stderr, abandoned = _supervised._collect_after_kill(
-        typ.cast("subprocess.Popen[str]", _StuckProcess())
-    )
+        def wait(self, timeout: float | None = None) -> int:
+            """Record the reap of the killed root."""
+            calls.append(("waited", timeout))
+            return 0
+
+    process = typ.cast("subprocess.Popen[str]", _StuckProcess())
+    stdout, stderr, abandoned = _supervised._collect_after_kill(process)
     assert (stdout, stderr, abandoned) == ("", "", True), (
         f"an unclosed pipe must abandon collection, got {(stdout, stderr, abandoned)!r}"
     )
     assert calls == [
         ("communicate", _supervised._COLLECT_AFTER_KILL_S),
         "killed",
-    ], f"the bound must be passed and the child killed, got {calls!r}"
+        ("waited", _supervised._REAP_AFTER_KILL_S),
+    ], f"the bound must be passed, the child killed and reaped, got {calls!r}"
+    assert process in _supervised._ABANDONED_PROCESSES, (
+        "an abandoned process must be retained so its streams are never closed"
+    )
+    _supervised._ABANDONED_PROCESSES.remove(process)
 
 
 @pytest.mark.timeout(10)

@@ -3847,11 +3847,14 @@ session is outside that reach. On Windows it kills the process tree with
 kill. A rescued timeout is reported as a failure. Collection after the kill is
 bounded: a scenario whose pipes stay open because a descendant left the killed
 group is reported with `collection_abandoned` instead of holding the supervisor
-open. The scenarios themselves live in `tests/helpers/live_byte_scenarios.py`
-(the dispatcher and portable stories), `live_byte_blocking_scenarios.py`
-(cancellation and stalls), `live_byte_failure_scenarios.py` (held-handle
-failures), and `live_byte_descendant_scenarios.py` (POSIX descendant
-containment), over the shared probes in `live_byte_support.py`. Setting
+open, and the abandoned pipes are deliberately not closed on the supervisor's
+thread, because a timed-out `communicate()` can leave a reader thread holding
+the stream's buffered-I/O lock. The scenarios themselves live in
+`tests/helpers/live_byte_scenarios.py` (the dispatcher and portable stories),
+`live_byte_blocking_scenarios.py` (cancellation and stalls),
+`live_byte_failure_scenarios.py` (held-handle failures), and
+`live_byte_descendant_scenarios.py` (POSIX descendant containment), over the
+shared probes in `live_byte_support.py`. Setting
 `CUPRUM_LIVE_SCENARIO_WAIT_ROUTE=fallback` makes the dispatcher select the
 asyncio reaping route instead of `wait4`, which is how the POSIX scenarios are
 run under both routes.

@@ -23,6 +23,7 @@ assertions and their diagnostics.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses as dc
 import os
 import signal
@@ -42,6 +43,11 @@ _SCENARIO_MODULE = "tests.helpers.live_byte_scenarios"
 _SCENARIO_DIR_ENV = "CUPRUM_LIVE_SCENARIO_DIR"
 #: How long the rescue waits for the killed scenario's pipes to reach EOF.
 _COLLECT_AFTER_KILL_S = 10.0
+#: How long the rescue waits to reap a killed root before abandoning it.
+_REAP_AFTER_KILL_S = 5.0
+#: Processes whose pipes outlived the rescue, retained so their reader threads
+#: and streams are never closed on the supervisor's thread.
+_ABANDONED_PROCESSES: list[subprocess.Popen[str]] = []
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -96,7 +102,10 @@ def run_scenario(
         child_env[_SCENARIO_DIR_ENV] = marker_dir
         if env is not None:
             child_env.update(env)
-        with subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv, no shell
+        # The rescue path must keep an abandoned process's pipes open, so the
+        # lifecycle is explicit rather than delegated to a context manager.
+        # pylint: disable-next=consider-using-with
+        process = subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv, no shell
             command,
             cwd=ROOT,
             stdout=subprocess.PIPE,
@@ -104,24 +113,23 @@ def run_scenario(
             text=True,
             env=child_env,
             **session,
-        ) as process:
-            try:
-                stdout, stderr = process.communicate(timeout=timeout)
-            except subprocess.TimeoutExpired:
-                _kill_session(process)
-                _reclaim_owned_group(Path(marker_dir))
-                stdout, stderr, abandoned = _collect_after_kill(process)
-                return ScenarioResult(
-                    name,
-                    process.returncode or -1,
-                    stdout,
-                    stderr,
-                    timed_out=True,
-                    collection_abandoned=abandoned,
-                )
+        )
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _kill_session(process)
+            _reclaim_owned_group(Path(marker_dir))
+            stdout, stderr, abandoned = _collect_after_kill(process)
             return ScenarioResult(
-                name, process.returncode, stdout, stderr, timed_out=False
+                name,
+                process.returncode or -1,
+                stdout,
+                stderr,
+                timed_out=True,
+                collection_abandoned=abandoned,
             )
+        _close_after_collection(process)
+        return ScenarioResult(name, process.returncode, stdout, stderr, timed_out=False)
 
 
 def _collect_after_kill(
@@ -143,8 +151,23 @@ def _collect_after_kill(
         stdout, stderr = process.communicate(timeout=_COLLECT_AFTER_KILL_S)
     except subprocess.TimeoutExpired:
         process.kill()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=_REAP_AFTER_KILL_S)
+        # A timed-out communicate leaves reader threads that may still hold
+        # the streams' buffered-I/O locks, so closing them here can deadlock
+        # the supervisor on Windows. The process is retained instead and the
+        # daemon readers end with it; the killed root is already reaped.
+        _ABANDONED_PROCESSES.append(process)
         return "", "", True
     return stdout, stderr, False
+
+
+def _close_after_collection(process: subprocess.Popen[str]) -> None:
+    """Close a collected scenario's pipes and reap its process."""
+    for stream in (process.stdout, process.stderr):
+        if stream is not None:
+            stream.close()
+    process.wait()
 
 
 def _windows_tree_kill_argv(pid: int) -> list[str]:
