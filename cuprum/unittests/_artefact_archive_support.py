@@ -17,6 +17,18 @@ if typ.TYPE_CHECKING:
     import pathlib as pth
 
 
+def _local_header_offset(archive_bytes: bytes | bytearray, central: int) -> int:
+    """Return the local-header offset declared by a central record."""
+    return int.from_bytes(archive_bytes[central + 42 : central + 46], "little")
+
+
+def _member_data_start(archive_bytes: bytes | bytearray, local: int) -> int:
+    """Return the offset where a member's file data begins."""
+    name_length = int.from_bytes(archive_bytes[local + 26 : local + 28], "little")
+    extra_length = int.from_bytes(archive_bytes[local + 28 : local + 30], "little")
+    return local + 30 + name_length + extra_length
+
+
 def zip_bytes(
     members: cabc.Mapping[str, bytes],
     *,

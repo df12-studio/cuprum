@@ -340,3 +340,21 @@ def test_system_exit_during_publication_rolls_back(
     assert not list(output_dir.glob(".artefact-*")), (
         "a completed rollback should remove the staging directory"
     )
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="path length limits differ on Windows",
+)
+def test_extract_accepts_a_long_member_name(tmp_path: pth.Path) -> None:
+    """Temporary sibling names stay short for a long destination name."""
+    name = "a" * 240
+    extracted = extract_artefact_archive(
+        archive_bytes=_zip_bytes({name: b"{}"}),
+        output_dir=tmp_path / "output",
+        limits=_limits(),
+    )
+
+    assert [path.name for path in extracted] == [name], (
+        "the long-named member should be published"
+    )

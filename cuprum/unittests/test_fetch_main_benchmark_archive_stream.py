@@ -14,18 +14,20 @@ import pytest
 
 from benchmarks._artefact_archive import ArchiveLimits, extract_artefact_archive
 from cuprum.unittests._artefact_archive_support import (
-    archive_limits as _limits,
-)
-from cuprum.unittests._artefact_archive_support import (
+    _member_data_start,
     assert_extraction_rejected,
     deflate_boundary_archive,
     high_ratio_output_boundary_archive,
     invalid_deflate_archive,
     streamed_member_archive,
 )
+from cuprum.unittests._artefact_archive_support import (
+    archive_limits as _limits,
+)
 from cuprum.unittests._artefact_archive_support import zip_bytes as _zip_bytes
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     import pathlib as pth
 
 
@@ -167,6 +169,12 @@ def _set_data_descriptor_flag(archive_bytes: bytearray) -> None:
         archive_bytes[offset : offset + 2] = (flags | 0x8).to_bytes(2, "little")
 
 
+def _mismatch_local_crc(archive_bytes: bytearray) -> None:
+    """Change the local CRC without touching the central record."""
+    _, local = _central_and_local(archive_bytes)
+    archive_bytes[local + 14 : local + 18] = (0).to_bytes(4, "little")
+
+
 def _data_descriptor_offset(archive_bytes: bytearray) -> int:
     """Return the offset where the first member's descriptor should start."""
     central, local = _central_and_local(archive_bytes)
@@ -194,33 +202,71 @@ def test_extract_accepts_a_streamed_member_with_a_data_descriptor(
     )
 
 
-def test_extract_rejects_a_missing_data_descriptor(tmp_path: pth.Path) -> None:
-    """A member that declares a descriptor must carry one."""
-    archive_bytes = bytearray(_zip_bytes({"member.json": b"a" * 64}))
-    _set_data_descriptor_flag(archive_bytes)
+def _member_archive() -> bytes:
+    """Return a single-member archive with an ordinary payload."""
+    return _zip_bytes({"member.json": b"a" * 64})
+
+
+def _directory_archive(content: bytes) -> bytes:
+    """Return a two-member archive whose first entry is a directory."""
+    return _zip_bytes({"dir/": content, "file.json": b"{}"})
+
+
+def _corrupt_directory_signature(archive_bytes: bytearray) -> None:
+    """Replace the directory member's local signature."""
+    _, local = _central_and_local(archive_bytes)
+    archive_bytes[local : local + 4] = b"BAD!"
+
+
+def _corrupt_directory_payload(archive_bytes: bytearray) -> None:
+    """Flip the first byte of the directory member's compressed data."""
+    _, local = _central_and_local(archive_bytes)
+    archive_bytes[_member_data_start(archive_bytes, local)] ^= 0xFF
+
+
+@pytest.mark.parametrize(
+    ("archive_bytes", "mutate", "match"),
+    [
+        pytest.param(
+            _member_archive(),
+            _set_data_descriptor_flag,
+            "no data descriptor",
+            id="missing-descriptor",
+        ),
+        pytest.param(
+            _member_archive(),
+            _mismatch_local_crc,
+            "mismatched local CRC or sizes",
+            id="local-crc",
+        ),
+        pytest.param(
+            _directory_archive(b""),
+            _corrupt_directory_signature,
+            "malformed local header",
+            id="directory-header",
+        ),
+        pytest.param(
+            _directory_archive(b"x"),
+            _corrupt_directory_payload,
+            "bad CRC|invalid DEFLATE data|truncated or trailing",
+            id="directory-payload",
+        ),
+    ],
+)
+def test_extract_rejects_inconsistent_member_metadata(
+    tmp_path: pth.Path,
+    archive_bytes: bytes,
+    mutate: cabc.Callable[[bytearray], None],
+    match: str,
+) -> None:
+    """Inconsistent member metadata is rejected before publication."""
+    mutable = bytearray(archive_bytes)
+    mutate(mutable)
 
     assert_extraction_rejected(
         tmp_path,
-        bytes(archive_bytes),
+        bytes(mutable),
         limits=_limits(),
-        match="no data descriptor",
-        error=zipfile.BadZipFile,
-    )
-
-
-def test_extract_rejects_a_mismatched_data_descriptor(tmp_path: pth.Path) -> None:
-    """A descriptor whose CRC disagrees with the central record is rejected."""
-    archive_bytes = bytearray(streamed_member_archive())
-    descriptor = _data_descriptor_offset(archive_bytes)
-    assert bytes(archive_bytes[descriptor : descriptor + 4]) == b"PK\x07\x08", (
-        "fixture should carry a signed data descriptor"
-    )
-    archive_bytes[descriptor + 4] ^= 0xFF
-
-    assert_extraction_rejected(
-        tmp_path,
-        bytes(archive_bytes),
-        limits=_limits(),
-        match="mismatched data descriptor",
+        match=match,
         error=zipfile.BadZipFile,
     )

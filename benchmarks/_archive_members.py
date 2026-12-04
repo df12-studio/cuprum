@@ -27,6 +27,26 @@ _SUPPORTED_COMPRESSION_METHODS = frozenset({
 })
 
 
+def _require_supported_flags(member: zipfile.ZipInfo) -> None:
+    """Reject encrypted or patched members."""
+    if member.flag_bits & _UNSUPPORTED_FLAGS:
+        msg = (
+            f"archive member {member.filename!r} is encrypted or uses an "
+            "unsupported patched-data flag"
+        )
+        raise ValueError(msg)
+
+
+def _require_supported_method(member: zipfile.ZipInfo) -> None:
+    """Reject compression methods without a bounded reader."""
+    if member.compress_type not in _SUPPORTED_COMPRESSION_METHODS:
+        msg = (
+            f"archive member {member.filename!r} uses unsupported compression "
+            f"method {member.compress_type}"
+        )
+        raise ValueError(msg)
+
+
 def require_supported_compression(member: zipfile.ZipInfo) -> None:
     """Reject encrypted or patched members and methods without a bounded reader.
 
@@ -40,19 +60,9 @@ def require_supported_compression(member: zipfile.ZipInfo) -> None:
     ValueError
         If the member is encrypted, uses a patched-data flag, or declares a
         compression method without a bounded reader.
-    """
-    if member.flag_bits & _UNSUPPORTED_FLAGS:
-        msg = (
-            f"archive member {member.filename!r} is encrypted or uses an "
-            "unsupported patched-data flag"
-        )
-        raise ValueError(msg)
-    if member.compress_type not in _SUPPORTED_COMPRESSION_METHODS:
-        msg = (
-            f"archive member {member.filename!r} uses unsupported compression "
-            f"method {member.compress_type}"
-        )
-        raise ValueError(msg)
+    """  # ruff: ignore[docstring-extraneous-exception] - helpers raise for the public contract.
+    _require_supported_flags(member)
+    _require_supported_method(member)
 
 
 def _decode_local_name(data: bytes, flags: int) -> str:
@@ -86,8 +96,8 @@ def _require_matching_local_name(
 def _require_matching_local_method(
     archive_bytes: bytes,
     member: zipfile.ZipInfo,
-) -> None:
-    """Reject unsupported local flags or a mismatched local method."""
+) -> int:
+    """Reject unsupported local flags or a mismatched method; return the flags."""
     local_flags = int.from_bytes(
         archive_bytes[member.header_offset + 6 : member.header_offset + 8],
         "little",
@@ -104,6 +114,22 @@ def _require_matching_local_method(
     )
     if local_method != member.compress_type:
         msg = f"archive member {member.filename!r} has mismatched compression methods"
+        raise zipfile.BadZipFile(msg)
+    return local_flags
+
+
+def _require_matching_local_fields(
+    archive_bytes: bytes,
+    member: zipfile.ZipInfo,
+    local_flags: int,
+) -> None:
+    """Reject local CRC or sizes that disagree without a data descriptor."""
+    if local_flags & _DATA_DESCRIPTOR_FLAG:
+        return
+    values = struct.unpack_from("<III", archive_bytes, member.header_offset + 14)
+    expected = (member.CRC, member.compress_size, member.file_size)
+    if values != expected:
+        msg = f"archive member {member.filename!r} has mismatched local CRC or sizes"
         raise zipfile.BadZipFile(msg)
 
 
@@ -165,7 +191,8 @@ def member_data(
     if archive_bytes[header : header + 4] != _LOCAL_HEADER_SIGNATURE:
         msg = f"archive member {member.filename!r} has a malformed local header"
         raise zipfile.BadZipFile(msg)
-    _require_matching_local_method(archive_bytes, member)
+    local_flags = _require_matching_local_method(archive_bytes, member)
+    _require_matching_local_fields(archive_bytes, member, local_flags)
     name_length = int.from_bytes(archive_bytes[header + 26 : header + 28], "little")
     extra_length = int.from_bytes(archive_bytes[header + 28 : header + 30], "little")
     _require_matching_local_name(archive_bytes, member, name_length=name_length)

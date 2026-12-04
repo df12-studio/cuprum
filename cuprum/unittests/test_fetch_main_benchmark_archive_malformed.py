@@ -15,10 +15,12 @@ import zlib
 import pytest
 
 from cuprum.unittests._artefact_archive_support import (
-    archive_limits as _limits,
+    _local_header_offset,
+    _member_data_start,
+    assert_extraction_rejected,
 )
 from cuprum.unittests._artefact_archive_support import (
-    assert_extraction_rejected,
+    archive_limits as _limits,
 )
 from cuprum.unittests._artefact_archive_support import zip_bytes as _zip_bytes
 
@@ -84,22 +86,12 @@ def _central_record(archive_bytes: bytearray) -> int:
     return central
 
 
-def _local_header_offset(archive_bytes: bytes | bytearray, central: int) -> int:
-    """Return the local-header offset declared by a central record."""
-    return int.from_bytes(archive_bytes[central + 42 : central + 46], "little")
-
-
-def _member_data_start(archive_bytes: bytes | bytearray, local: int) -> int:
-    """Return the offset where a member's file data begins."""
-    name_length = int.from_bytes(archive_bytes[local + 26 : local + 28], "little")
-    extra_length = int.from_bytes(archive_bytes[local + 28 : local + 30], "little")
-    return local + 30 + name_length + extra_length
-
-
 def _truncate_deflate(archive_bytes: bytearray) -> None:
     """Shorten the declared compressed size to truncate the stream."""
     central = _central_record(archive_bytes)
+    local = _local_header_offset(archive_bytes, central)
     archive_bytes[central + 20 : central + 24] = (4).to_bytes(4, "little")
+    archive_bytes[local + 18 : local + 22] = (4).to_bytes(4, "little")
 
 
 def _corrupt_crc(archive_bytes: bytearray) -> None:
@@ -113,7 +105,9 @@ def _corrupt_crc(archive_bytes: bytearray) -> None:
 def _mismatch_stored_sizes(archive_bytes: bytearray) -> None:
     """Declare a STORED member smaller than its data."""
     central = _central_record(archive_bytes)
+    local = _local_header_offset(archive_bytes, central)
     archive_bytes[central + 24 : central + 28] = (1024).to_bytes(4, "little")
+    archive_bytes[local + 22 : local + 26] = (1024).to_bytes(4, "little")
 
 
 def _mark_encrypted(archive_bytes: bytearray) -> None:
@@ -313,50 +307,15 @@ def test_extract_rejects_malformed_members(
     )
 
 
-def test_extract_validates_directory_entries_before_publishing(
-    tmp_path: pth.Path,
-) -> None:
-    """An invalid directory entry rejects the archive before any publication."""
-    archive_bytes = bytearray(_zip_bytes({"dir/": b"", "file.json": b"{}"}))
-    central = _central_record(archive_bytes)
-    local = _local_header_offset(archive_bytes, central)
-    archive_bytes[local : local + 4] = b"BAD!"
-
-    assert_extraction_rejected(
-        tmp_path,
-        bytes(archive_bytes),
-        limits=_limits(),
-        match="malformed local header",
-        error=zipfile.BadZipFile,
-    )
-
-
-def test_extract_validates_directory_payloads_before_publishing(
-    tmp_path: pth.Path,
-) -> None:
-    """A damaged directory member rejects the archive before publication."""
-    archive_bytes = bytearray(_zip_bytes({"dir/": b"x", "file.json": b"{}"}))
-    central = _central_record(archive_bytes)
-    local = _local_header_offset(archive_bytes, central)
-    data_start = _member_data_start(archive_bytes, local)
-    archive_bytes[data_start] ^= 0xFF
-
-    assert_extraction_rejected(
-        tmp_path,
-        bytes(archive_bytes),
-        limits=_limits(),
-        match="bad CRC|invalid DEFLATE data|truncated or trailing",
-        error=zipfile.BadZipFile,
-    )
-
-
 def test_extract_rejects_member_data_extending_into_the_directory(
     tmp_path: pth.Path,
 ) -> None:
     """A member range that crosses into the central directory is rejected."""
     archive_bytes = bytearray(_zip_bytes({"a.json": b"{}"}))
     central = _central_record(archive_bytes)
+    local = _local_header_offset(archive_bytes, central)
     archive_bytes[central + 20 : central + 24] = central.to_bytes(4, "little")
+    archive_bytes[local + 18 : local + 22] = central.to_bytes(4, "little")
 
     assert_extraction_rejected(
         tmp_path,
@@ -382,6 +341,10 @@ def test_extract_rejects_member_data_overlapping_the_next_member(
     data_start = _member_data_start(archive_bytes, first_local)
     overlap = second_local - data_start + 1
     archive_bytes[first_central + 20 : first_central + 24] = overlap.to_bytes(
+        4,
+        "little",
+    )
+    archive_bytes[first_local + 18 : first_local + 22] = overlap.to_bytes(
         4,
         "little",
     )

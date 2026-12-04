@@ -101,9 +101,7 @@ def _existing_mode(path: pth.Path) -> int | None:
 def _sibling_path(destination: pth.Path, suffix: str) -> pth.Path:
     """Return an unused temporary path beside *destination*."""
     for _ in range(_TEMP_ATTEMPTS):
-        candidate = destination.parent / (
-            f".{destination.name}.cuprum-{secrets.token_hex(8)}{suffix}"
-        )
+        candidate = destination.parent / (f".cuprum-{secrets.token_hex(8)}{suffix}")
         if not candidate.exists():
             return candidate
     msg = f"cannot create a temporary path beside {destination}"
