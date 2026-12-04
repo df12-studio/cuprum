@@ -75,6 +75,23 @@ def test_reviewed_inventory_matches_the_proof_sources() -> None:
     )
 
 
+def test_module_scan_visits_a_shared_file_for_each_crate(tmp_path: Path) -> None:
+    """A file registered by both crates must be scanned under each package."""
+    shared = tmp_path / "shared.rs"
+    shared.write_text("#[kani::proof]\nfn shared_proof() {}\n", encoding="utf-8")
+    roots = []
+    for name in ("alpha", "beta"):
+        crate = tmp_path / name
+        crate.mkdir()
+        root = crate / "lib.rs"
+        root.write_text('#[path = "../shared.rs"]\nmod shared;\n', encoding="utf-8")
+        roots.append((name, root))
+    found = {name: _scan_crate(name, root) for name, root in roots}
+    shared = shared.resolve()
+    assert shared in found["alpha"], "the first crate must record the shared proof"
+    assert shared in found["beta"], "the second crate must rescan the shared file"
+
+
 def test_matching_inventory_succeeds(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -234,13 +251,13 @@ def test_compare_identities_matches_multiset_semantics(
 def _source_identities() -> tuple[str, ...]:
     """Return the identities declared by the registered proof modules."""
     modules = _proof_modules()
-    relative = {path.relative_to(ROOT) for path in modules}
+    relative = {path.relative_to(ROOT) for _package, path in modules}
     assert relative == PROOF_FILES, (
         "the proof-module scan must reach exactly the three reviewed modules; "
         f"found {sorted(str(path) for path in relative)}"
     )
     identities: list[str] = []
-    for path, (package, prefix) in modules.items():
+    for (package, path), prefix in modules.items():
         source = _strip_comments(path.read_text(encoding="utf-8"))
         identities.extend(
             check_kani_inventory.IDENTITY_SEPARATOR.join((package, *prefix, name))
@@ -249,11 +266,19 @@ def _source_identities() -> tuple[str, ...]:
     return tuple(sorted(identities))
 
 
-def _proof_modules() -> dict[Path, tuple[str, tuple[str, ...]]]:
-    """Resolve every module file declaring proofs and its qualified prefix."""
-    scan = _ModuleScan()
+def _proof_modules() -> dict[tuple[str, Path], tuple[str, ...]]:
+    """Resolve every proof module, keeping package-qualified results."""
+    found: dict[tuple[str, Path], tuple[str, ...]] = {}
     for package, root in CRATE_ROOTS:
-        scan.walk(_ModuleContext(package, root.resolve(), ()))
+        for path, prefix in _scan_crate(package, root).items():
+            found[package, path] = prefix
+    return found
+
+
+def _scan_crate(package: str, root: Path) -> dict[Path, tuple[str, ...]]:
+    """Scan one crate with its own visited-file set."""
+    scan = _ModuleScan()
+    scan.walk(_ModuleContext(package, root.resolve(), ()))
     return scan.found
 
 
@@ -270,7 +295,7 @@ class _ModuleContext:
 class _ModuleScan:
     """Accumulate proof modules and visited files during the recursive scan."""
 
-    found: dict[Path, tuple[str, tuple[str, ...]]] = dc.field(default_factory=dict)
+    found: dict[Path, tuple[str, ...]] = dc.field(default_factory=dict)
     seen: set[Path] = dc.field(default_factory=set)
 
     def walk(self, context: _ModuleContext) -> None:
@@ -281,7 +306,7 @@ class _ModuleScan:
         self.seen.add(source)
         text = _strip_comments(source.read_text(encoding="utf-8"))
         if "#[kani::proof]" in text:
-            self.found[source] = (context.package, context.prefix)
+            self.found[source] = context.prefix
         for match in MODULE_DECLARATION.finditer(text):
             path_attribute = PATH_ATTRIBUTE.search(match.group("attributes"))
             child = _module_path(
