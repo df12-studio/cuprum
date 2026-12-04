@@ -127,7 +127,9 @@ class Scheduled(typ.NamedTuple):
         The job key within that workflow.
     labels:
         The label or labels the event selects. A matrix job selects one per
-        leg; every other job selects exactly one.
+        leg, and a job pinned to one leg selects the owned label for that leg
+        and the hosted label for the rest, as a sorted set rather than a
+        mapping from leg to runner; every other job selects exactly one.
     """
 
     workflow: str

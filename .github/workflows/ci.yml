@@ -817,8 +817,9 @@ jobs:
           marker: save
 
       - name: Save the compiler cache
-        # Each leg compiles the extension against its own interpreter, and
-        # `pyo3` is built without `abi3`, so those objects serve no other leg.
+        # Each leg compiles against its own interpreter, and the `pyo3` build
+        # script rebuilds for each one even on the stable ABI, so those objects
+        # serve no other leg.
         # The interpreter is part of the key, so each leg is the sole writer of
         # its own family rather than three legs racing for one.
         #

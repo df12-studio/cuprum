@@ -6,7 +6,10 @@ Feature: CI runner selection by event
 
   The property that matters is not that a lane names two labels. It is that a
   fork's pull request never selects a runner a fork cannot obtain, and that an
-  owned event never gives away the paid lane.
+  owned event never gives away the paid lane. A lane pinned to one matrix leg
+  keeps only that leg on the paid runner and sends the others to the hosted
+  pool, so on an owned event it selects both labels: the paid runner for the
+  pinned leg and the hosted pool for the rest.
 
   Scenario: an owned pull request keeps every reviewed lane on the paid runner
     Given the continuous integration workflow

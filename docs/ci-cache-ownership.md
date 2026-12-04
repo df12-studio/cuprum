@@ -325,10 +325,13 @@ _Table 4: The compiler families, where each is produced, and which pull request
 may read it. The first four rows are the experiment's candidates, in the order
 they are considered; `py3.13-release` and the proof families are out of scope._
 
-The runner and lane are the same for every candidate: `ubicloud-standard-2` with
-`runner.environment` rendering `self-hosted`, or `ubuntu-latest` on a fork or
-Dependabot pull request, where the lane is `github-hosted` and no writer
-exists. The fork arm consequently compiles cold, as every fork arm always has.
+The runner and lane follow the job. `py3.12-debug` and the other candidates
+that run on `ubicloud-standard-2` render `self-hosted`, or `ubuntu-latest` on a
+fork or Dependabot pull request, where the lane is `github-hosted` and no
+writer exists, so that fork arm compiles cold, as every fork arm always has.
+`py3.14-debug` and `py3.15-debug` are the exception: their legs run on
+`ubuntu-latest` on every event, so their lane is `github-hosted`, and the same
+leg writes the family on a push to `main` and reads it on a pull request.
 
 The boundary-verification workflow is not a reader of any family in Table 4.
 `rust-boundaries.yml` calls the renderer for its Cargo registry key only and

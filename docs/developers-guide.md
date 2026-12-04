@@ -138,30 +138,34 @@ gains nothing from a metered build slot.
 
 Table 1: GitHub Actions jobs, workflows, and runners
 
-| Job                       | Workflow                     | Owned arm             | Fork arm        | Ceiling |
-| ------------------------- | ---------------------------- | --------------------- | --------------- | ------- |
-| `lint-test`               | `ci.yml`                     | `ubicloud-standard-2` | `ubuntu-latest` | 45      |
-| `typecheck-test`          | `ci.yml`                     | `ubicloud-standard-2` | `ubuntu-latest` | 45      |
-| `extension-tests`         | `ci.yml`                     | `ubicloud-standard-2` | `ubuntu-latest` | 45      |
-| `coverage`                | `ci.yml`                     | `ubicloud-standard-2` | `ubuntu-latest` | 65      |
-| `benchmark-ratchet`       | `ci.yml`                     | `ubicloud-standard-2` | `ubuntu-latest` | 60      |
-| `verify-wheel-install`    | `build-wheels.yml`           | `ubicloud-standard-2` | `ubuntu-latest` | 20      |
-| `changes`                 | `ci.yml`                     | `ubicloud-standard-2` | `ubuntu-latest` | 10      |
-| `coverage-upload`         | `coverage-main.yml`          | `ubicloud-standard-2` | none            | 65      |
-| `loom-smoke`              | `ci.yml`                     | `ubuntu-latest`       | none            | 10      |
-| `workflow-harness`        | `benchmark-gate-harness.yml` | `ubuntu-latest`       | none            | 30      |
-| `loom`                    | `loom.yml`                   | `ubuntu-latest`       | none            | 30      |
-| `verus`                   | `rust-boundaries.yml`        | `ubuntu-latest`       | none            | 20      |
-| `extended`                | `rust-boundaries.yml`        | `ubuntu-latest`       | none            | 45      |
-| `extension-tests-windows` | `ci.yml`                     | `windows-2022`        | none            | 20      |
-| `check-version`           | `release.yml`                | `ubuntu-latest`       | none            | 10      |
-| `attest`                  | `release.yml`                | `ubuntu-latest`       | none            | 10      |
-| `publish-pypi`            | `release.yml`                | `ubuntu-latest`       | none            | 20      |
-| `draft-release`           | `release.yml`                | `ubuntu-latest`       | none            | 10      |
-| `publish-release`         | `release.yml`                | `ubuntu-latest`       | none            | 10      |
-| `build-native-wheels`     | `build-wheels.yml`           | `${{ matrix.os }}`    | none            | 45      |
-| `native`                  | `rust-boundaries.yml`        | `${{ matrix.os }}`    | none            | 20      |
-| `lifecycle`               | `macos-lifecycle.yml`        | `macos-latest`        | none            | 20      |
+| Job                       | Workflow                     | Owned arm                             | Fork arm        | Ceiling |
+| ------------------------- | ---------------------------- | ------------------------------------- | --------------- | ------- |
+| `lint-test`               | `ci.yml`                     | `ubicloud-standard-2`                 | `ubuntu-latest` | 45      |
+| `typecheck-test`          | `ci.yml`                     | `ubicloud-standard-2` (3.12 leg only) | `ubuntu-latest` | 45      |
+| `extension-tests`         | `ci.yml`                     | `ubicloud-standard-2`                 | `ubuntu-latest` | 45      |
+| `coverage`                | `ci.yml`                     | `ubicloud-standard-2`                 | `ubuntu-latest` | 65      |
+| `benchmark-ratchet`       | `ci.yml`                     | `ubicloud-standard-2`                 | `ubuntu-latest` | 60      |
+| `verify-wheel-install`    | `build-wheels.yml`           | `ubicloud-standard-2`                 | `ubuntu-latest` | 20      |
+| `changes`                 | `ci.yml`                     | `ubicloud-standard-2`                 | `ubuntu-latest` | 10      |
+| `coverage-upload`         | `coverage-main.yml`          | `ubicloud-standard-2`                 | none            | 65      |
+| `loom-smoke`              | `ci.yml`                     | `ubuntu-latest`                       | none            | 10      |
+| `workflow-harness`        | `benchmark-gate-harness.yml` | `ubuntu-latest`                       | none            | 30      |
+| `loom`                    | `loom.yml`                   | `ubuntu-latest`                       | none            | 30      |
+| `verus`                   | `rust-boundaries.yml`        | `ubuntu-latest`                       | none            | 20      |
+| `extended`                | `rust-boundaries.yml`        | `ubuntu-latest`                       | none            | 45      |
+| `extension-tests-windows` | `ci.yml`                     | `windows-2022`                        | none            | 20      |
+| `check-version`           | `release.yml`                | `ubuntu-latest`                       | none            | 10      |
+| `attest`                  | `release.yml`                | `ubuntu-latest`                       | none            | 10      |
+| `publish-pypi`            | `release.yml`                | `ubuntu-latest`                       | none            | 20      |
+| `draft-release`           | `release.yml`                | `ubuntu-latest`                       | none            | 10      |
+| `publish-release`         | `release.yml`                | `ubuntu-latest`                       | none            | 10      |
+| `build-native-wheels`     | `build-wheels.yml`           | `${{ matrix.os }}`                    | none            | 45      |
+| `native`                  | `rust-boundaries.yml`        | `${{ matrix.os }}`                    | none            | 20      |
+| `lifecycle`               | `macos-lifecycle.yml`        | `macos-latest`                        | none            | 20      |
+
+`typecheck-test` is the one job split by matrix leg. Only its 3.12 leg, a
+required context, takes the owned arm. The 3.14 and 3.15 legs are not required
+and take `ubuntu-latest` on every event, a push to `main` included.
 
 The hosted rows are hosted for a reason, not by omission. `loom-smoke` is a
 cheap gate job that gates no required check; `workflow-harness`, `loom`, and
@@ -357,11 +361,11 @@ key and its restore-key prefix as environment values. A restore and its save
 cannot disagree, and the rendered key is printed into the run summary so any
 miss can be explained from the run alone.
 
-| Key family | Paths                                                                                        | Key inputs                                                                                                                          | Writer                                                          |
-| ---------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| `cargo-`   | `~/.cargo/registry`, `~/.cargo/git`                                                          | generation, OS, arch, runner environment, hash of `rust/Cargo.lock` and `rust/rust-toolchain.toml`                                  | `extension-tests`                                               |
-| `tool-`    | `~/.cargo/bin`, `~/.local/bin`, `~/.cache/uv`, `~/.local/share/uv`, `.uv-cache`, `.uv-tools` | the above plus Ubuntu release, Python version, nextest pin, hash of `uv.lock`, `pyproject.toml`, `Makefile`, and the sccache action | `typecheck-test` (3.12, 3.14, 3.15.2), `extension-tests` (3.13) |
-| `sccache-` | `~/.cache/sccache`                                                                           | generation, OS, arch, runner environment, Ubuntu release, run identifier                                                            | `typecheck-test`, `lint-test`, and the other compiling jobs     |
+| Key family | Paths                                                                                        | Key inputs                                                                                                                          | Writer                                                        |
+| ---------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `cargo-`   | `~/.cargo/registry`, `~/.cargo/git`                                                          | generation, OS, arch, runner environment, hash of `rust/Cargo.lock` and `rust/rust-toolchain.toml`                                  | `extension-tests`                                             |
+| `tool-`    | `~/.cargo/bin`, `~/.local/bin`, `~/.cache/uv`, `~/.local/share/uv`, `.uv-cache`, `.uv-tools` | the above plus Ubuntu release, Python version, nextest pin, hash of `uv.lock`, `pyproject.toml`, `Makefile`, and the sccache action | `typecheck-test` (3.12, 3.14, 3.15), `extension-tests` (3.13) |
+| `sccache-` | `~/.cache/sccache`                                                                           | generation, OS, arch, runner environment, Ubuntu release, run identifier                                                            | `typecheck-test`, `lint-test`, and the other compiling jobs   |
 
 Compiler-cache writers remove the unused preinstalled Android SDK and .NET
 installation before their first cache operation. The cleanup step in
