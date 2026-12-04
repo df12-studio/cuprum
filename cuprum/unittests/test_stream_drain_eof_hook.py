@@ -20,6 +20,7 @@ import typing as typ
 
 import pytest
 
+from cuprum._stream_line_consumer import _LinePublisher
 from cuprum._stream_tap import _StreamTap
 from cuprum._streams import _consume_stream
 from cuprum.unittests._stream_drain_support import _config, _reader
@@ -127,12 +128,16 @@ def test_eof_hook_is_not_called_when_the_tap_fails() -> None:
     asyncio.run(scenario())
 
 
-def test_byte_tap_runs_before_line_decoding_over_split_utf8() -> None:
+def test_byte_tap_runs_before_line_decoding_over_split_utf8(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Each raw chunk reaches the tap before the line feeder decodes it.
 
     The order is recorded in one list rather than inferred from what each
     consumer received: a change that ran the line feeder first would still
-    deliver both observations and would pass a content-only check.
+    deliver both observations and would pass a content-only check. The feeder
+    is instrumented per invocation, so the assertion covers both chunks of the
+    split character rather than only the completed line.
     """
 
     async def scenario() -> None:
@@ -151,6 +156,17 @@ def test_byte_tap_runs_before_line_decoding_over_split_utf8() -> None:
                 self._order.append(("tap", chunk))
                 await super().on_chunk(chunk)
 
+        original_feed = _LinePublisher.feed_decoder
+
+        async def recording_feed(
+            publisher: _LinePublisher,
+            chunk: bytes,
+        ) -> None:
+            """Record each line-feeder invocation before decoding."""
+            order.append(("feeder", chunk))
+            await original_feed(publisher, chunk)
+
+        monkeypatch.setattr(_LinePublisher, "feed_decoder", recording_feed)
         order: list[tuple[str, bytes | str]] = []
         tap = _OrderingTap(order)
         config = _tapped(_config(io.StringIO()), tap)
@@ -167,9 +183,11 @@ def test_byte_tap_runs_before_line_decoding_over_split_utf8() -> None:
         )
         assert order == [
             ("tap", b"\xe2"),
+            ("feeder", b"\xe2"),
             ("tap", b"\x82\xac\n"),
+            ("feeder", b"\x82\xac\n"),
             ("line", "€"),
-        ], f"the tap must precede line decoding, got {order!r}"
+        ], f"the tap must precede each feeder call, got {order!r}"
 
     asyncio.run(scenario())
 

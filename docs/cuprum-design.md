@@ -5682,15 +5682,22 @@ that can weigh the two against each other rewrites it.
 The handle is a package rather than a single module, split by responsibility
 the way the subprocess execution path is split by lifecycle concern:
 
-- `cuprum/_process_handle/state.py` owns `RunningCommand` itself: the owned
-  record and the public control operations, each of which delegates the
-  question of how the run ends rather than answering it locally.
+- `cuprum/_process_handle/state.py` owns `RunningCommand`, the text-result
+  specialization of `_OwnedCommandHandle`: its public `wait` and `result`
+  annotations and the text settlement plan. It delegates the question of how
+  the run ends rather than answering it locally.
+- `cuprum/_process_handle/base.py` owns `_OwnedCommandHandle`, the lifecycle
+  both public handles share: the process record, the one settlement, the
+  control operations, the optional stop hook a live byte handle uses to release
+  its queues, and the shielded `async with` teardown. It is the one place a
+  stop or a signal is implemented, so the text and byte handles cannot drift.
 - `cuprum/_process_handle/settlement.py` owns the single settlement: the one
   task that drives a run to its end, the record it produced, and the rule
-  deciding which caller hears about a deadline. It is held by the handle rather
-  than derived from it, because the state that matters — which task is driving
-  the run, what it produced, and whether it has run at all — is exactly the
-  state that must not be duplicated.
+  deciding which caller hears about a deadline. It is generic over the result
+  type, so both handles share it. It is held by the handle rather than derived
+  from it, because the state that matters — which task is driving the run, what
+  it produced, and whether it has run at all — is exactly the state that must
+  not be duplicated.
 - `cuprum/_process_handle/tasks.py` owns the spawn seam: `_HandleRun`, the
   deadline-stripping `_build_handle_execution`, and `_start_handle_run`, which
   spawns the child, emits its `start` event, attaches the run tasks, and
@@ -5706,8 +5713,13 @@ the way the subprocess execution path is split by lifecycle concern:
   their own.
 - `cuprum/_process_handle/control.py` owns signal delivery and termination, and
   is where the ordering of the platform and child-state checks lives.
-- `cuprum/_process_handle/coordinator.py` owns waiting, settling, and result
-  assembly: the one convergence point every route to the end passes through.
+- `cuprum/_process_handle/coordinator.py` owns waiting, settling, and the
+  reconcile hooks: the one convergence point every route to the end passes
+  through. A byte run supplies a hook that releases its live queues before the
+  drain and its output transports after it.
+- `cuprum/_process_handle/results.py` owns result assembly: the shared fields
+  every handle result carries, and the overloaded `_assemble_handle_result`
+  that narrows a settled payload to `CommandResult` or `BytesCommandResult`.
 - `cuprum/_process_handle_errors.py` owns the two refusals and the platform
   predicate, beside the error that reports when it declines.
 
