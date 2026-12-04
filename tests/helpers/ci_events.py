@@ -149,6 +149,11 @@ def _select(
     # request and true on a fork's, and the author login is that of the pull
     # request's opener. A fork, or the Dependabot author, takes the hosted arm.
     takes_fork_arm = bool(event.get("fork")) or event.get("author") == "dependabot[bot]"
+    if placed.pin is not None and not takes_fork_arm:
+        # Only the pinned leg keeps the owned arm; every other leg is hosted.
+        return tuple(
+            sorted({typ.cast("str", placed.owned), typ.cast("str", placed.fork)})
+        )
     return (typ.cast("str", placed.fork if takes_fork_arm else placed.owned),)
 
 

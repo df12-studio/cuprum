@@ -183,11 +183,6 @@ FORK_REACHABLE_UBICLOUD_JOBS: typ.Final[cabc.Mapping[str, tuple[str, ...]]] = {
         "changes",
     ),
 }
-#: The one job permitted to fail without failing the workflow, and the matrix
-#: key that says so. The 3.15.2 leg tracks the newest stable interpreter and is
-#: not a required context; every other leg gates a merge.
-EXPERIMENTAL_LEG_KEY = "experimental"
-CONTINUE_ON_ERROR_JOBS: typ.Final = (("ci.yml", "typecheck-test"),)
 #: Jobs that stay on GitHub-hosted runners, and why. Ubicloud offers Linux
 #: only, and a job that sleeps, calls an API, or publishes an artefact someone
 #: else built gains nothing from a metered build slot.
@@ -263,9 +258,7 @@ MAKE_UV_PATHS: typ.Final = (".uv-cache", ".uv-tools")
 #: output for every build shape in this repository, so each of these installs
 #: the wrapper and reports its counters, and none of them archives `target`.
 #: `typecheck-test` is included: every remaining leg runs steps that can invoke
-#: Cargo, and each leg is the sole writer of its own interpreter family. Its
-#: steps carry the `LEG_RUNS` conjunct, so a guard in that job is compared
-#: through `tests/helpers/ci_leg_gate.ungated` rather than as written.
+#: Cargo, and each leg is the sole writer of its own interpreter family.
 SCCACHE_JOBS: typ.Final = (
     ("rust-boundaries.yml", "native"),
     ("rust-boundaries.yml", "verus"),
@@ -343,14 +336,18 @@ CACHE_WRITERS: typ.Final[cabc.Mapping[str, tuple[tuple[str, str], ...]]] = {
 #: The matrix has no 3.13 leg: the coverage job runs that interpreter's suite
 #: and `extension-tests` its typechecker, so `extension-tests` owns both the
 #: 3.13 unoptimized compiler family and the 3.13 tool family.
+#:
+#: Only the 3.12 leg is placed on Ubicloud. The 3.14 and 3.15 legs run on the
+#: GitHub-hosted pool on every event, a push to `main` included, so they write
+#: the `github-hosted` lane, which the same legs read on a pull request.
 CACHE_FAMILY_WRITERS: typ.Final[
     cabc.Mapping[tuple[str, str, tuple[str, ...]], tuple[str, str]]
 ] = {
     ("CARGO_CACHE_KEY", "self-hosted", ()): ("ci.yml", "extension-tests"),
     ("TOOL_CACHE_KEY", "self-hosted", ("3.12",)): ("ci.yml", "typecheck-test"),
     ("TOOL_CACHE_KEY", "self-hosted", ("3.13",)): ("ci.yml", "extension-tests"),
-    ("TOOL_CACHE_KEY", "self-hosted", ("3.14",)): ("ci.yml", "typecheck-test"),
-    ("TOOL_CACHE_KEY", "self-hosted", ("3.15.2",)): ("ci.yml", "typecheck-test"),
+    ("TOOL_CACHE_KEY", "github-hosted", ("3.14",)): ("ci.yml", "typecheck-test"),
+    ("TOOL_CACHE_KEY", "github-hosted", ("3.15",)): ("ci.yml", "typecheck-test"),
     ("SCCACHE_CACHE_KEY", "self-hosted", ("3.13", "lint")): (
         "ci.yml",
         "lint-test",
@@ -367,11 +364,11 @@ CACHE_FAMILY_WRITERS: typ.Final[
         "ci.yml",
         "modern-stable",
     ),
-    ("SCCACHE_CACHE_KEY", "self-hosted", ("3.14", "debug")): (
+    ("SCCACHE_CACHE_KEY", "github-hosted", ("3.14", "debug")): (
         "ci.yml",
         "typecheck-test",
     ),
-    ("SCCACHE_CACHE_KEY", "self-hosted", ("3.15.2", "debug")): (
+    ("SCCACHE_CACHE_KEY", "github-hosted", ("3.15", "debug")): (
         "ci.yml",
         "typecheck-test",
     ),

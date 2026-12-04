@@ -28,6 +28,7 @@ from tests.helpers.ci_events import (
     TAG_PUSH,
     schedule,
 )
+from tests.helpers.ci_placement import placement
 from tests.helpers.ci_runners import (
     FORK_REACHABLE_UBICLOUD_JOBS,
     GITHUB_LABEL,
@@ -161,8 +162,15 @@ def _reviewed_lanes_are_paid(selection: dict[str, object]) -> None:
         if (workflow_name, job_name) not in resolved:
             continue
         checked += 1
-        assert resolved[workflow_name, job_name] == (UBICLOUD_LABEL,), (
-            f"{workflow_name}:{job_name} must select {UBICLOUD_LABEL} on this "
+        # A job pinned to one matrix leg keeps that leg on Ubicloud and sends
+        # every other leg to the hosted pool, so it selects both labels.
+        expected = (
+            tuple(sorted({UBICLOUD_LABEL, GITHUB_LABEL}))
+            if placement(workflow_name, job_name).pin is not None
+            else (UBICLOUD_LABEL,)
+        )
+        assert resolved[workflow_name, job_name] == expected, (
+            f"{workflow_name}:{job_name} must select {expected} on this "
             f"event, got {resolved[workflow_name, job_name]}"
         )
     assert checked >= MINIMUM_REVIEWED_LANES, (

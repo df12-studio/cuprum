@@ -369,9 +369,9 @@ installation before their first cache operation. The cleanup step in
 `runner.os == 'Linux'` and removes `/usr/local/lib/android` and
 `/usr/share/dotnet`. It runs in `lint-test`, `typecheck-test`,
 `extension-tests`, `benchmark-ratchet`, and `loom`, without changing runner
-selection. The `typecheck-test` condition also requires `LEG_RUNS == 'true'`.
-`tests/test_ci_free_disk.py` enforces one cleanup step per writer, both removal
-paths, the Linux guard, and placement before the first cache operation.
+selection. `tests/test_ci_free_disk.py` enforces one cleanup step per writer,
+both removal paths, the Linux guard, and placement before the first cache
+operation.
 
 Four rules hold that table together, each with a contract test:
 
@@ -600,20 +600,18 @@ Every job that compiles Rust installs the wrapper and reports its counters:
 `lint-test`, `extension-tests`, `coverage`, `benchmark-ratchet`,
 `coverage-upload`, and every `typecheck-test` leg. The matrix has no 3.13 leg:
 the coverage job runs that interpreter's suite and `extension-tests` runs its
-`make typecheck`, so no leg is gated by `python-suite`. The 3.15.2 leg still
-skips every step on pull requests through `LEG_RUNS`, so each other leg
-compiles on every event and that one compiles when it runs. A job that installs
-sccache and then reports zero compile requests looks exactly like one whose
-`RUSTC_WRAPPER` never reached the compiler, which is a failure this repository
-has already had, and a leftover `matrix.python-suite` guard would now skip its
-step outright, because no leg declares the key. Each job zeroes the counters
-before its build and writes `sccache --show-stats`, plus the JSON form, into
-the step summary afterwards. The probe is not masked with `|| true`: a compiler
-cache that cannot report is a broken compiler cache, and a job reporting zero
-compile requests is a failed integration rather than a cold cache. Run
-33748907011 recorded exactly that for `lint-test`, whose wrapper never reached
-the clippy and Whitaker builds; it now uses the same checksum-verified
-installer as the rest.
+`make typecheck`, so no leg is gated by `python-suite`, and every leg compiles
+on every event. A job that installs sccache and then reports zero compile
+requests looks exactly like one whose `RUSTC_WRAPPER` never reached the
+compiler, which is a failure this repository has already had, and a leftover
+`matrix.python-suite` guard would now skip its step outright, because no leg
+declares the key. Each job zeroes the counters before its build and writes
+`sccache --show-stats`, plus the JSON form, into the step summary afterwards.
+The probe is not masked with `|| true`: a compiler cache that cannot report is
+a broken compiler cache, and a job reporting zero compile requests is a failed
+integration rather than a cold cache. Run 33748907011 recorded exactly that for
+`lint-test`, whose wrapper never reached the clippy and Whitaker builds; it now
+uses the same checksum-verified installer as the rest.
 
 Cuprum's Ubicloud cache listing was empty before this migration, because
 `benchmark-ratchet` was its only Ubicloud job. Check the first `main` run's
@@ -795,14 +793,13 @@ actually invokes `make test-python` and that the target's recipe expands
 `$(PYTEST_TARGETS)`, so a correct selector that CI never evaluates, or one
 consumed by a recipe that runs a bare directory, is caught too. The first of
 those resolves the step's guard against the job's matrix legs rather than
-grepping the command text: a step gated on the pre-release leg, or on any key a
-pull-request leg does not set, contains the command and still runs nothing on
-the branch that merges. The legs come from `tests/helpers/ci_leg_matrix.py` and
-the leg flag from `tests/helpers/ci_leg_gate.py`, which is also where
-`pull_request_legs` composes the two. The two halves are separate modules
-because they fail differently: a module outside the selector is a missing test
-reported by name against the tree, while broken wiring leaves the tree
-correctly covered and CI collecting something else.
+grepping the command text: a step gated on any key a pull-request leg does not
+set contains the command and still runs nothing on the branch that merges. The
+legs come from `tests/helpers/ci_leg_matrix.py`, and `pull_request_legs` in
+`tests/helpers/ci_leg_gate.py` composes them with each step's own guard. The
+two halves are separate modules because they fail differently: a module outside
+the selector is a missing test reported by name against the tree, while broken
+wiring leaves the tree correctly covered and CI collecting something else.
 
 The exceptions that prove the shape are elsewhere: `ACT_SCENARIO_TARGETS` stays
 out of `PYTEST_TARGETS` because the scenarios need a container runtime, and
@@ -871,37 +868,26 @@ extra.
 
 Table 2: CI suite execution by job and interpreter
 
-| Job                         | Python | Rust suite                     | Python suite                             | Extension |
-| --------------------------- | ------ | ------------------------------ | ---------------------------------------- | --------- |
-| `coverage` (pull requests)  | 3.13   | **the only run**, instrumented | full collection                          | absent    |
-| `coverage-upload` (`main`)  | 3.13   | **the only run**, instrumented | full collection                          | absent    |
-| `typecheck-test` 3.12, 3.14 | each   | none                           | `make test-python`                       | absent    |
-| `typecheck-test` 3.15.2     | 3.15.2 | none                           | `make test-python`, not on pull requests | absent    |
-| `extension-tests`           | 3.13   | none                           | 16 gated modules, then `make typecheck`  | **built** |
-| `extension-tests-windows`   | 3.13   | none                           | 16 gated modules                         | **built** |
+| Job                               | Python | Rust suite                     | Python suite                            | Extension |
+| --------------------------------- | ------ | ------------------------------ | --------------------------------------- | --------- |
+| `coverage` (pull requests)        | 3.13   | **the only run**, instrumented | full collection                         | absent    |
+| `coverage-upload` (`main`)        | 3.13   | **the only run**, instrumented | full collection                         | absent    |
+| `typecheck-test` 3.12, 3.14, 3.15 | each   | none                           | `make test-python`                      | absent    |
+| `extension-tests`                 | 3.13   | none                           | 16 gated modules, then `make typecheck` | **built** |
+| `extension-tests-windows`         | 3.13   | none                           | 16 gated modules                        | **built** |
 
-The 3.15.2 leg is experimental: it may fail without failing the run, and its
-check is not a required context. It names an exact stable patch rather than a
-minor version, and refuses prereleases, so a request for a patch that has not
-been released fails to set up instead of installing a pre-release of some other
-patch. The label is the check context and the version is part of both cache
-keys, so a bump moves the version, the label, and `CACHE_FAMILY_WRITERS` in
-`tests/helpers/ci_runners.py` together. On a pull request it could only spend,
-so it does no work there. GitHub cannot skip one matrix leg: a job-level `if:`
-cannot read `matrix`, and `exclude` runs before `include`, so it cannot remove
-an include-only leg. Instead the job sets
-`LEG_RUNS: ${{ !(matrix.experimental && github.event_name == 'pull_request') }}`
-and every step carries `env.LEG_RUNS == 'true'` as its last conjunct. On a
-pull request the leg starts, skips every step, and reports success having done
-nothing.
-
-That green check has been read as evidence that a pull request was validated on
-the experimental interpreter, so the name itself states the policy:
-`Typecheck and test (Python 3.15.2, not run on pull requests)`. The suffix is
-rendered from the matrix entry, not from `github.event_name`: an
-event-dependent name would rename the required 3.12 and 3.14 contexts on a pull
-request and leave no single context for a required check. Those two keep their
-exact contexts.
+Only the 3.12 leg runs on Ubicloud, and only its check,
+`Typecheck and test (Python 3.12)`, is a required context. The 3.14 and 3.15
+legs run on `ubuntu-latest`, which is free on a public repository, on every
+event including a push to `main`, so each hosted leg's cache writer is hosted
+too and the lane it reads on a pull request is the lane it writes. They are not
+required contexts. Python 3.15 is generally available, so its leg is an
+ordinary one: it asks for the minor version, enables no prereleases, tolerates
+no failure and does its work on every event. A fork's or Dependabot's pull
+request sends the 3.12 leg to `ubuntu-latest` as well. The placement expression
+reads `matrix.python-version != '3.12'` ahead of the fork and author tests, and
+`tests/helpers/ci_placement.py` reads that shape as a placement pinned to one
+leg.
 
 `Run typechecker`, `Verify project interpreter` and `Run tests` all set
 `UV_PYTHON` to the leg's `python-version`. The interpreter and tool caches are
@@ -909,33 +895,7 @@ shared across legs, so uv's own discovery could otherwise select a different
 patch than the one the leg requested. `Verify project interpreter` then reads
 `sys.version_info` from `uv run python` after `make typecheck` has built
 `.venv`, and fails the leg when the environment is not the interpreter it asked
-for: a `3.12` request accepts any 3.12 patch, while `3.15.2` accepts only
-3.15.2.
-
-On push to `main` and on dispatch the leg runs in full, and on the push it also
-writes its compiler family; a dispatch saves nothing, because every save
-requires a push. `tests/test_ci_experimental_leg.py` holds the flag's exact
-expression, the flag on every step, the steps' presence, the rendered check
-names and the interpreter binding, and `tests/helpers/ci_leg_gate.py` lets the
-other contracts read a step's own guard without the flag. Those read text;
-`tests/integration/test_experimental_leg_integration.py`, part of
-`make test-act`, executes it. It projects the job with every step body replaced
-by `true`, runs one leg at a time under `act` in host mode, and asserts which
-steps ran: none for 3.15.2 on a pull request, the work but no saves for 3.12,
-and the work and the saves for both on a push.
-
-The check names are rendered rather than compared as templates.
-`tests/helpers/ci_job_name.py` holds the renderer: `render_name` renders one
-job's name for one leg, `rendered_names` pairs every declared leg with the name
-GitHub would display for it, and `render_template` does the work. It models
-exactly the two expression forms the name uses — a bare `matrix.<field>` value,
-and a `matrix.<field> && '<literal>' || ''` choice — and refuses any other
-expression by naming it, because a renderer that copied an unread expression
-through would compare the template with itself. The choice applies GitHub's
-boolean coercion rather than Python's, so a value such as an empty array takes
-the branch the runner takes. Legs come from `tests/helpers/ci_leg_matrix.py`,
-the same expansion the other CI contracts read, so the names a contract asserts
-and the legs it reasons about cannot disagree.
+for: each leg accepts any patch of the minor version it requested.
 
 The coverage jobs run
 `cargo llvm-cov nextest --workspace --all-targets --all-features` under
@@ -978,7 +938,7 @@ Two jobs survive that look like duplicates and are not:
   3.13 suite, so a 3.13 leg would only start a runner to typecheck. The move is
   safe because the typechecker stands alone: `make typecheck` depends on
   `build`, the dependency sync, and on nothing the test run produces. The
-  `typecheck-test` legs, 3.12, 3.14 and 3.15.2, keep their Python run because
+  `typecheck-test` legs, 3.12, 3.14 and 3.15, keep their Python run because
   coverage does not run those interpreters.
 
 The nextest installer is gone from this repository. Nothing here runs nextest

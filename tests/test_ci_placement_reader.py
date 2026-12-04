@@ -26,6 +26,11 @@ HOSTED_EXPRESSION = (
     f"${{{{ ({reader.FORK_FIELD} || {reader.AUTHOR_FIELD} == 'dependabot[bot]') "
     f"&& '{HOSTED}' || '{OWNED}' }}}}"
 )
+PINNED_EXPRESSION = (
+    "${{ (matrix.python-version != '3.12' "
+    f"|| {reader.FORK_FIELD} || {reader.AUTHOR_FIELD} == 'dependabot[bot]') "
+    f"&& '{HOSTED}' || '{OWNED}' }}}}"
+)
 
 
 def _declare(monkeypatch: pytest.MonkeyPatch, declared: dict[str, object]) -> None:
@@ -117,6 +122,57 @@ def test_the_hosted_expression_reads_the_fork_and_author_tests(
     assert placed.references == frozenset({reader.FORK_FIELD, reader.AUTHOR_FIELD}), (
         f"references were {sorted(placed.references)}"
     )
+
+
+def test_a_pinned_expression_reads_the_pin_and_both_arms(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Read the leg that keeps the owned arm, apart from the fork conditions."""
+    _declare(monkeypatch, {"runs-on": PINNED_EXPRESSION, "steps": []})
+    placed = reader.placement("w.yml", "j")
+    assert placed.pin == ("python-version", "3.12"), f"pin was {placed.pin!r}"
+    assert placed.fork == HOSTED, f"hosted arm was {placed.fork!r}"
+    assert placed.owned == OWNED, f"owned arm was {placed.owned!r}"
+    assert placed.references == frozenset({
+        "matrix.python-version",
+        reader.FORK_FIELD,
+        reader.AUTHOR_FIELD,
+    }), f"references were {sorted(placed.references)}"
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        PINNED_EXPRESSION.replace("!=", "=="),
+        PINNED_EXPRESSION.replace(reader.AUTHOR_FIELD, "github.actor"),
+    ],
+    ids=["equality-pin", "actor-for-author"],
+)
+def test_only_the_exact_pinned_expression_is_modelled(
+    monkeypatch: pytest.MonkeyPatch, expression: str
+) -> None:
+    """Refuse a pin that is not a plain inequality ahead of the exact fork test.
+
+    An equality pin would send the pinned leg to the hosted arm and every
+    other leg to Ubicloud, so it is refused rather than read as the reviewed
+    shape.
+    """
+    _declare(monkeypatch, {"runs-on": expression, "steps": []})
+    with pytest.raises(AssertionError, match="cannot model"):
+        reader.placement("w.yml", "j")
+
+
+def test_swapped_pinned_arms_are_reported_as_swapped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Report the arms as declared so a caller's by-position check can fail."""
+    swapped = PINNED_EXPRESSION.replace(
+        f"'{HOSTED}' || '{OWNED}'", f"'{OWNED}' || '{HOSTED}'"
+    )
+    _declare(monkeypatch, {"runs-on": swapped, "steps": []})
+    placed = reader.placement("w.yml", "j")
+    assert placed.fork == OWNED, f"fork arm was {placed.fork!r}"
+    assert placed.owned == HOSTED, f"owned arm was {placed.owned!r}"
 
 
 @pytest.mark.parametrize(

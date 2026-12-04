@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.helpers.ci_leg_gate import ungated
+from tests.helpers.ci_leg_gate import normalized
 from tests.helpers.ci_runners import job, steps, workflow_env
 
 _SHARED_ACTION_REVISION = "0606ca899ce2995a0c4bc78e660e80832e6e8855"
@@ -76,8 +76,8 @@ def test_typecheck_python_suite_installs_mdtablefix_on_every_leg() -> None:
         if step.get("name") == "Install mdtablefix"
     )
 
-    guard = ungated("ci.yml", "typecheck-test", installer.get("if"))
+    guard = normalized(installer.get("if"))
     assert not guard, (
-        "typecheck-test must install mdtablefix on every leg, gated only by "
-        f"the leg flag, got if: {installer.get('if')!r}"
+        "typecheck-test must install mdtablefix on every leg, unguarded, "
+        f"got if: {installer.get('if')!r}"
     )

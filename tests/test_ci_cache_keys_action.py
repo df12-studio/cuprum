@@ -77,8 +77,8 @@ def test_an_exact_patch_renders_its_own_tool_and_compiler_families(
 ) -> None:
     """Key an exact-patch leg separately from its minor version's family.
 
-    The experimental leg asks for `3.15.2`, and the rendered key carries that
-    request verbatim. A reader that truncated it to `3.15` would let a
+    A leg may ask for an exact patch such as `3.15.2`, and the rendered key
+    carries that request verbatim. A reader that truncated it to `3.15` would let a
     different patch restore the tool environments and compiler objects this
     one wrote, which is the cross-interpreter mix the family split prevents.
     """
