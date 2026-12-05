@@ -756,7 +756,10 @@ jobs:
         run: |
           export CARGO_BUILD_JOBS="${LINUX_RUNNER_VCPUS}"
           make develop
-          make test-python PYTEST_WORKERS=auto
+          # `test_pipeline.py` aborts the interpreter with the extension
+          # installed (issue #124); the coverage job runs it without one.
+          make test-python PYTEST_WORKERS=auto \
+            PYTEST_EXTRA_DESELECT=--deselect=cuprum/unittests/test_pipeline.py
 
       - name: Snapshot the compiler cache after the Python tests
         if: always()

@@ -932,9 +932,9 @@ Rust half alone. That half prepares Cargo state before it starts; see
 
 Two jobs survive that look like duplicates and are not:
 
-- **`extension-tests`** runs the same interpreter as the coverage job, but with
-  the compiled extension present. Coverage runs without it and the gated
-  modules skip there; run 33752095108 logged its `rust-backend` cases as
+- **`extension-tests`** runs Python 3.13 with the compiled extension present,
+  exercising the native boundary. The coverage job runs 3.12 without it, so the
+  gated modules skip there; run 33752095108 logged its `rust-backend` cases as
   `SKIPPED`. The two runs execute different code. Its Windows counterpart,
   `extension-tests-windows`, runs the same gated modules against the native
   Windows boundary rather than duplicating the Linux run.

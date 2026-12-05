@@ -229,6 +229,11 @@ PYTEST_GROUPED_TARGETS ?= tests/test_native_sdist.py tests/test_py_typed_marker.
 PYTEST_INDIVIDUAL_TARGETS = $(filter-out $(PYTEST_GROUPED_TARGETS),$(PYTEST_TARGETS))
 PYTEST_SELECTED_TARGETS = $(sort $(foreach target,$(PYTEST_TARGETS),$(wildcard $(target))))
 PYTEST_GROUPED_DESELECT = $(foreach target,$(PYTEST_GROUPED_TARGETS),--deselect $(target))
+# Modules a caller keeps out of a session, as `--deselect` arguments. The matrix
+# legs build the extension first and use this to leave out `test_pipeline.py`,
+# which aborts the interpreter with the extension installed (issue #124); the
+# coverage job runs it without the extension.
+PYTEST_EXTRA_DESELECT ?=
 # The modules gated on the compiled extension. Deliberately not the whole
 # suite: with the extension installed, test_pipeline.py trips the descriptor
 # close race in issue #124 and aborts the interpreter. One definition here,
@@ -668,7 +673,7 @@ test: test-selection test-python test-rust ## Run the Python and Rust suites seq
 test-python: test-selection build uv $(VENV_TOOLS) makeutil ## Run the Python suite
 	@$(PYTEST_COLOUR_COMMAND); for pattern in $(foreach target,$(PYTEST_INDIVIDUAL_TARGETS),$(call shell_quote,$(target))); do \
 	  set -- $$pattern; [ -e "$$1" ] || continue; \
-	  RUSTFLAGS="$(PYTEST_RUSTFLAGS)" $(PYTEST) -v -n $(PYTEST_WORKERS) $(PYTEST_GROUPED_DESELECT) "$$@" || exit $$?; \
+	  RUSTFLAGS="$(PYTEST_RUSTFLAGS)" $(PYTEST) -v -n $(PYTEST_WORKERS) $(PYTEST_GROUPED_DESELECT) $(PYTEST_EXTRA_DESELECT) "$$@" || exit $$?; \
 	done
 	@$(PYTEST_COLOUR_COMMAND); set -- $(filter $(PYTEST_GROUPED_TARGETS),$(PYTEST_SELECTED_TARGETS)); \
 	if [ "$$#" -gt 0 ]; then \
