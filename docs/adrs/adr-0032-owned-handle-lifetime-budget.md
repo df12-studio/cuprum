@@ -151,6 +151,14 @@ this order:
    exception chained as `__cause__` when one exists.
 3. The interaction's or block's own exception.
 4. Any other watchdog failure.
+5. A foreground `wait(timeout=...)` is an interaction operation, not a fifth
+   source of authority. If its clock expires first, it stops the child, records
+   the result, and raises its own `TimeoutExpired`; the watchdog then completes
+   with the recorded result, and that expiry is the block error under rule 3.
+   If the watchdog's expiry wins, the composition may reap a foreground wait
+   that has not yet raised, and the recorded result is authoritative. A caller
+   that must observe its own wait expiry issues that wait as the raced
+   interaction.
 
 The watchdog is always joined before any of these is raised, so its exception
 is retrieved and no "Task exception was never retrieved" report is left behind.
@@ -159,6 +167,12 @@ task is done, then re-raises the first cancellation. Successful early
 completion is not a cancellation: the watchdog completes with the recorded
 result once the context exit has settled the child, and that result is joined
 and reaped in the same way.
+
+The interaction is cancelled *before* the ownership context is left and joined
+after it. A cleanup that awaits the child's settlement therefore cannot keep
+the child alive until the deadline: the context exit stops the child first, and
+only then is the cleanup awaited. A caller cancellation still reaches the
+caller after both tasks are joined.
 
 ### Overshoot and containment
 
@@ -179,6 +193,13 @@ the following, and the run cannot finish before the cleanup those steps require:
 No code path in the composition can enforce a hard wall-clock bound, and none
 claims to. A caller that needs one must treat the expiry as the start of
 cleanup and apply its own outer deadline to the interaction and the join.
+
+The published recipe fixes `INHERIT`, so the composition itself has no
+group-signalling path and cannot signal an unrelated process group. `OWN_GROUP`
+is an existing opt-in policy on the handle; the composition neither introduces
+nor widens its residual, and the recipe does not use it. The `OWN_GROUP`
+lifetime cases exercise the existing teardown policy rather than a group signal
+added by this decision.
 
 Containment is unchanged from the existing policy:
 

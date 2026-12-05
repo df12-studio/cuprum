@@ -2018,14 +2018,16 @@ async def _bounded(handle, deadline, interact):
                 if interaction in done:
                     interaction.result()
             finally:
-                if interaction is not None:
-                    cancellation, reaped = await _reap(interaction, cancellation)
-                    if block_error is None and reaped is not None:
-                        block_error = reaped
+                if interaction is not None and not interaction.done():
+                    interaction.cancel()
     except asyncio.CancelledError as exc:
         cancellation = cancellation or exc
     except BaseException as exc:
         block_error = exc
+    if interaction is not None:
+        cancellation, reaped = await _reap(interaction, cancellation)
+        if block_error is None and reaped is not None:
+            block_error = reaped
     cancellation, expiry = await _join(watchdog, cancellation)
     if cancellation is not None:
         raise cancellation
@@ -2071,8 +2073,12 @@ async def main() -> None:
             except TimeoutExpired as expired:
                 # A start that consumed the whole budget can stop the child
                 # before its readiness line is written. The capture is empty
-                # then, and the readiness line only when it was written.
-                assert expired.output == ("ready\n" if ready else ""), expired
+                # then, and it is the readiness line once the child has
+                # flushed one. Observation of the marker can lag the flush, so
+                # both captures are permitted; observing readiness narrows it.
+                assert expired.output in ("", "ready\n"), expired
+                if ready:
+                    assert expired.output == "ready\n", expired
             else:
                 raise AssertionError("the spawn-inclusive budget must expire")
 
@@ -2097,9 +2103,10 @@ The watchdog is an ordinary `wait(timeout=...)`: its expiry stops the child
 down the same `SIGTERM`, cancel-grace, `SIGKILL` path, drains the streams,
 records the `CommandResult`, and raises `TimeoutExpired` to the watchdog task.
 Capture is forced on for a handle, so that error carries the output the child
-had written; the example asserts the readiness line when the child reached
-readiness before expiry, and accepts the empty capture when the budget expired
-during start-up.
+had written. The example accepts either the empty capture or the readiness
+line, and insists on the line when the interaction observed readiness. The
+marker can be observed slightly after the line was flushed, so observation
+alone is not a reliable test of what the capture contains.
 
 Expiry is visible in two places, and in neither of the streamed paths' timeout
 diagnostics. The recorded result carries the real exit code (`-15` here) and
@@ -2112,13 +2119,15 @@ expiry.
 
 Cancelling the watchdog must not be used to end the scope. Cancelling it
 cancels only that caller's await of the shared settlement; the settlement is
-shielded and keeps the child running. The example joins the watchdog through
-cancellation instead, retrying `asyncio.shield` until the task is done, and
-applies this precedence: the caller's cancellation, then the lifetime
-`TimeoutExpired` (with a block error chained as its cause), then the block
-error, then any other watchdog failure. Leaving the `async with` block remains
-the cleanup guarantee; the watchdog is merely one more caller of the same
-settlement.
+shielded and keeps the child running. The example cancels the interaction
+before leaving the context and joins it afterwards, so a cleanup that awaits
+the child's settlement cannot keep the child alive until the deadline. It then
+joins the watchdog through cancellation, retrying `asyncio.shield` until the
+task is done, and applies this precedence: the caller's cancellation, then the
+lifetime `TimeoutExpired` (with a block error chained as its cause), then the
+block error, then any other watchdog failure. Leaving the `async with` block
+remains the cleanup guarantee; the watchdog is merely one more caller of the
+same settlement.
 
 The budget is a lower bound on how long the child is asked to live, not a
 wall-clock promise. Expiry begins cleanup, which can overshoot by the cancel

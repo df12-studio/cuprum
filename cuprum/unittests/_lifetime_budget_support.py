@@ -206,6 +206,11 @@ async def _bounded[T](
     context settles a child that is still live, so an interaction that finishes
     first still ends the child rather than leaving it to the watchdog.
 
+    The interaction is cancelled *before* the context is left and joined after
+    it. A cleanup that awaits the child's settlement therefore cannot keep the
+    child alive until the watchdog's deadline: the context exit stops the child
+    first, and only then is the cleanup awaited.
+
     Parameters
     ----------
     handle : RunningCommand
@@ -253,13 +258,16 @@ async def _bounded[T](
                 if interaction in done:
                     value = interaction.result()
             finally:
-                cancellation, reaped = await _reap_task(interaction, cancellation)
-                if block_error is None and reaped is not None:
-                    block_error = reaped
+                if not interaction.done():
+                    interaction.cancel()
     except asyncio.CancelledError as exc:
         cancellation = cancellation or exc
     except BaseException as exc:  # ruff: ignore[blind-except] - ranked below, not handled
         block_error = exc
+    if interaction is not None:
+        cancellation, reaped = await _reap_task(interaction, cancellation)
+        if block_error is None and reaped is not None:
+            block_error = reaped
     cancellation, expiry = await _join_task(watchdog, cancellation)
     _raise_for_outcome(cancellation, block_error, expiry)
     return typ.cast("T", value)

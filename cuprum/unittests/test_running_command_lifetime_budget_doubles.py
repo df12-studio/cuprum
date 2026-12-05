@@ -288,6 +288,78 @@ def test_a_failure_raised_while_reaping_is_chained_to_the_expiry() -> None:
     asyncio.run(run_case())
 
 
+def test_owner_cancellation_does_not_wait_for_a_long_budget() -> None:
+    """A cleanup that awaits settlement cannot delay the stop to the deadline.
+
+    The interaction is cancelled by the owner, not by the watchdog. Its
+    ``finally`` awaits the child. The context exit must stop the child before
+    the cleanup is joined, so a 30-second budget cannot keep the cancellation
+    waiting for its deadline.
+    """
+    process = _StubProcess()
+
+    async def run_case() -> None:
+        """Cancel an owner whose interaction cleanup awaits settlement."""
+        with loop_task_exception_recorder() as loop_messages:
+            handle = _handle(process, _StubRunConfig(grace=0.1))
+            interacting = asyncio.Event()
+            cleanup_finished = asyncio.Event()
+
+            async def interact() -> None:
+                """Block until cancelled, then await the child's settlement."""
+                interacting.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    await handle.wait()
+                    cleanup_finished.set()
+
+            task = asyncio.create_task(
+                _bounded(handle, time.monotonic() + 30.0, interact)
+            )
+            await interacting.wait()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, timeout=2.0)
+            assert cleanup_finished.is_set(), (
+                "the context exit must stop the child before the cleanup is joined"
+            )
+            assert handle.result is not None
+            assert handle.result.exit_code == _TERMINATED
+            assert_owned_cleanup(loop_messages)
+
+    asyncio.run(run_case())
+
+
+def test_a_foreground_wait_timeout_is_the_block_error() -> None:
+    """A wait timeout that expires first is the interaction's error.
+
+    A foreground ``wait(timeout=...)`` is an interaction operation. Its expiry
+    stops the child and raises to its own caller; the watchdog then completes
+    with the recorded result, so the expiry is ranked as the block error rather
+    than replaced by a second timeout.
+    """
+    process = _StubProcess()
+
+    async def run_case() -> None:
+        """Expire a foreground wait under a generous watchdog budget."""
+        with loop_task_exception_recorder() as loop_messages:
+            handle = _handle(process)
+
+            async def interact() -> None:
+                """Wait with an already-elapsed deadline."""
+                await handle.wait(timeout=0)
+
+            with pytest.raises(TimeoutExpired) as raised:
+                await _bounded(handle, time.monotonic() + 30.0, interact)
+            assert raised.value.timeout == pytest.approx(0.0)
+            assert handle.result is not None
+            assert handle.result.exit_code == _TERMINATED
+            assert_owned_cleanup(loop_messages)
+
+    asyncio.run(run_case())
+
+
 def test_cancellation_during_the_grace_still_escalates() -> None:
     """Cancelling the owner while the expiry's grace runs keeps the teardown.
 
