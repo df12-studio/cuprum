@@ -152,7 +152,6 @@ UBICLOUD_JOBS: typ.Final[cabc.Mapping[str, tuple[str, ...]]] = {
     "build-wheels.yml": ("verify-wheel-install",),
     "ci.yml": (
         "lint-test",
-        "typecheck-test",
         "extension-tests",
         "modern-stable",
         "coverage",
@@ -175,7 +174,6 @@ FORK_REACHABLE_UBICLOUD_JOBS: typ.Final[cabc.Mapping[str, tuple[str, ...]]] = {
     "build-wheels.yml": ("verify-wheel-install",),
     "ci.yml": (
         "lint-test",
-        "typecheck-test",
         "extension-tests",
         "modern-stable",
         "coverage",
@@ -194,7 +192,7 @@ GITHUB_HOSTED_JOBS: typ.Final[cabc.Mapping[str, tuple[str, ...]]] = {
     # `workflow-harness` gate no required check and stay here, and
     # `rust-boundaries.yml`'s verifier lanes stay by this repository's own
     # decision recorded below.
-    "ci.yml": ("loom-smoke",),
+    "ci.yml": ("loom-smoke", "typecheck-test"),
     "benchmark-gate-harness.yml": ("workflow-harness",),
     "loom.yml": ("loom",),
     "release.yml": (

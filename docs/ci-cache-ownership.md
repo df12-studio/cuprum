@@ -313,16 +313,16 @@ the cargo-warning fixture probes, which build scratch crates. The effective
 toolchain for that traffic is the dev-fast nightly `nightly-2026-08-23`, not the
 `1.88.0` toolchain the job installs for the repository contract.
 
-| Family                 | Job and leg           | Compile route                            | Producer (default branch) | Pull-request consumer |
-| ---------------------- | --------------------- | ---------------------------------------- | ------------------------- | --------------------- |
-| `py3.12-debug`         | `typecheck-test` 3.12 | Scratch-crate contracts under dev-fast   | Same leg on `main` push   | Same leg              |
-| `py3.14-debug`         | `typecheck-test` 3.14 | Scratch-crate contracts under dev-fast   | Same leg on `main` push   | Same leg              |
-| `py3.15-debug`         | `typecheck-test` 3.15 | Scratch-crate contracts under dev-fast   | Same leg on `main` push   | Same leg              |
-| `py3.13-debug`         | `extension-tests`     | `maturin develop` through dev-fast       | Same job on `main` push   | Same job              |
-| `py3.13-lint`          | `lint-test`           | Rustdoc, Clippy, Whitaker, MSRV, Windows | Same job on `main` push   | Same job              |
-| `py3.13-release`       | `benchmark-ratchet`   | Optimized benchmark build                | Same job on `main` push   | Same job              |
-| `py3.13-modern-stable` | `modern-stable`       | Stable `1.99.1` validation build         | Same job on `main` push   | Same job              |
-| `loom`                 | `loom` (scheduled)    | `--cfg loom` model build                 | Scheduled `main` run      | Smoke run only        |
+| Family                  | Job and leg           | Compile route                            | Producer (default branch) | Pull-request consumer |
+| ----------------------- | --------------------- | ---------------------------------------- | ------------------------- | --------------------- |
+| `py3.13-debug` (hosted) | `typecheck-test` 3.13 | Scratch-crate contracts under dev-fast   | Same leg on `main` push   | Same leg              |
+| `py3.14-debug`          | `typecheck-test` 3.14 | Scratch-crate contracts under dev-fast   | Same leg on `main` push   | Same leg              |
+| `py3.15-debug`          | `typecheck-test` 3.15 | Scratch-crate contracts under dev-fast   | Same leg on `main` push   | Same leg              |
+| `py3.13-debug`          | `extension-tests`     | `maturin develop` through dev-fast       | Same job on `main` push   | Same job              |
+| `py3.13-lint`           | `lint-test`           | Rustdoc, Clippy, Whitaker, MSRV, Windows | Same job on `main` push   | Same job              |
+| `py3.13-release`        | `benchmark-ratchet`   | Optimized benchmark build                | Same job on `main` push   | Same job              |
+| `py3.13-modern-stable`  | `modern-stable`       | Stable `1.99.1` validation build         | Same job on `main` push   | Same job              |
+| `loom`                  | `loom` (scheduled)    | `--cfg loom` model build                 | Scheduled `main` run      | Smoke run only        |
 
 _Table 4: The compiler families, where each is produced, and which pull request
 may read it. The first four rows are the experiment's candidates, in the order

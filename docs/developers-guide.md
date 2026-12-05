@@ -341,13 +341,10 @@ Three layers sit above it, each answering a question the layer below cannot:
   written down, and the properties have since found one more of their own: a
   condition carrying a hyphen, such as `matrix.python-version`, was refused as
   unmodellable.
-- `tests/behaviour/test_ci_runner_selection.py` evaluates the composed
-  workflows against an event, following the call from `ci.yml` into
-  `build-wheels.yml`, and asserts the runner each event actually selects. That
-  is where the property that matters lives: a fork's pull request must never
-  select a runner a fork cannot obtain. `act` cannot stand in for it, because
-  it skips a job whose label it cannot map and exits zero, so the Ubicloud
-  lanes would go unexercised while the run reported success.
+- Runner selection per event is not exercised by a test: the placement
+  reader checks the declared expression's shape, and `act` cannot stand in for
+  an event-level run, because it skips a job whose label it cannot map and
+  exits zero.
 
 ### Cache ownership
 
