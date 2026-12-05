@@ -192,6 +192,82 @@ async def _reap_task[T](
     return cancellation, task.exception()
 
 
+@dc.dataclass(frozen=True, slots=True)
+class _RaceOutcome[T]:
+    """What racing one interaction against its watchdog produced."""
+
+    value: T | None
+    cancellation: asyncio.CancelledError | None
+    block_error: BaseException | None
+
+
+async def _reap_interaction[T](
+    interaction: asyncio.Task[T] | None,
+    cancellation: asyncio.CancelledError | None,
+    block_error: BaseException | None,
+) -> tuple[asyncio.CancelledError | None, BaseException | None]:
+    """Join the cancelled interaction and rank any failure it raised.
+
+    Returns
+    -------
+    tuple[asyncio.CancelledError | None, BaseException | None]
+        The first cancellation absorbed and the block error, which the
+        interaction's unwinding failure supplies only when nothing else did.
+    """
+    if interaction is None:
+        return cancellation, block_error
+    cancellation, reaped = await _reap_task(interaction, cancellation)
+    if block_error is None and reaped is not None:
+        block_error = reaped
+    return cancellation, block_error
+
+
+async def _race_interaction[T](
+    handle: RunningCommand,
+    watchdog: asyncio.Task[CommandResult],
+    interact: cabc.Callable[[], cabc.Coroutine[typ.Any, typ.Any, T]],
+) -> _RaceOutcome[T]:
+    """Race the interaction against the watchdog and settle the context.
+
+    The interaction is cancelled before the context is left and joined after
+    it, so a cleanup that awaits the child's settlement cannot keep the child
+    alive until the watchdog's deadline.
+
+    Returns
+    -------
+    _RaceOutcome[T]
+        The interaction's value when it completed first, the cancellation the
+        composition absorbed, and the block error it ranked.
+    """
+    cancellation: asyncio.CancelledError | None = None
+    block_error: BaseException | None = None
+    interaction: asyncio.Task[T] | None = None
+    value: T | None = None
+    try:
+        async with handle:
+            interaction = asyncio.create_task(interact())
+            try:
+                done, _ = await asyncio.wait(
+                    {interaction, watchdog},
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if interaction in done:
+                    value = interaction.result()
+            finally:
+                if not interaction.done():
+                    interaction.cancel()
+    except asyncio.CancelledError as exc:
+        cancellation = exc
+    except BaseException as exc:  # ruff: ignore[blind-except] - ranked by the caller
+        block_error = exc
+    cancellation, block_error = await _reap_interaction(
+        interaction,
+        cancellation,
+        block_error,
+    )
+    return _RaceOutcome(value, cancellation, block_error)
+
+
 async def _bounded[T](
     handle: RunningCommand,
     deadline: float,
@@ -243,34 +319,10 @@ async def _bounded[T](
         handle.wait(timeout=_remaining_budget(deadline, clock)),
         name=_WATCHDOG_NAME,
     )
-    cancellation: asyncio.CancelledError | None = None
-    block_error: BaseException | None = None
-    interaction: asyncio.Task[T] | None = None
-    value: T | None = None
-    try:
-        async with handle:
-            interaction = asyncio.create_task(interact())
-            try:
-                done, _ = await asyncio.wait(
-                    {interaction, watchdog},
-                    return_when=asyncio.FIRST_COMPLETED,
-                )
-                if interaction in done:
-                    value = interaction.result()
-            finally:
-                if not interaction.done():
-                    interaction.cancel()
-    except asyncio.CancelledError as exc:
-        cancellation = cancellation or exc
-    except BaseException as exc:  # ruff: ignore[blind-except] - ranked below, not handled
-        block_error = exc
-    if interaction is not None:
-        cancellation, reaped = await _reap_task(interaction, cancellation)
-        if block_error is None and reaped is not None:
-            block_error = reaped
-    cancellation, expiry = await _join_task(watchdog, cancellation)
-    _raise_for_outcome(cancellation, block_error, expiry)
-    return typ.cast("T", value)
+    outcome = await _race_interaction(handle, watchdog, interact)
+    cancellation, expiry = await _join_task(watchdog, outcome.cancellation)
+    _raise_for_outcome(cancellation, outcome.block_error, expiry)
+    return typ.cast("T", outcome.value)
 
 
 def _raise_for_outcome(
