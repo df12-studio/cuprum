@@ -755,6 +755,10 @@ jobs:
           UV_PYTHON: ${{ matrix.python-version }}
         run: |
           export CARGO_BUILD_JOBS="${LINUX_RUNNER_VCPUS}"
+          # `rust/rust-toolchain.toml` names `rust-analyzer`, which the setup
+          # action does not install. Several xdist workers would otherwise
+          # each ask rustup for it at once and corrupt one another's install.
+          (cd rust && rustup toolchain install --profile minimal)
           make develop
           # `test_pipeline.py` aborts the interpreter with the extension
           # installed (issue #124); the coverage job runs it without one.
