@@ -2126,8 +2126,8 @@ async def _independent_cancel(marker: Path) -> None:
 
     try:
         await _bounded(handle, time.monotonic(), interact)
-    except TimeoutExpired:
-        pass
+    except TimeoutExpired as expired:
+        assert isinstance(expired.__cause__, asyncio.CancelledError), expired
     else:
         raise AssertionError("the watchdog expiry must outrank the interaction")
     assert handle.result is not None

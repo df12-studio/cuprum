@@ -37,6 +37,8 @@ from tests.helpers.lifetime_cleanup import (
 )
 
 if typ.TYPE_CHECKING:
+    import types
+
     from cuprum._process_handle.state import RunningCommand
 
 
@@ -176,6 +178,7 @@ def test_a_kept_interaction_cancelled_independently_is_not_success() -> None:
         """Cancel the interaction itself after the watchdog completes."""
         with loop_task_exception_recorder() as loop_messages:
             handle = _handle(process, _StubRunConfig(grace=0.1))
+            watched = _WatchedHandle(handle)
             interacting = asyncio.Event()
             release = asyncio.Event()
 
@@ -189,11 +192,15 @@ def test_a_kept_interaction_cancelled_independently_is_not_success() -> None:
                 await asyncio.Event().wait()
 
             task = asyncio.create_task(
-                _bounded(handle, time.monotonic() + 30.0, interact)
+                _bounded(
+                    typ.cast("RunningCommand", watched),
+                    time.monotonic() + 30.0,
+                    interact,
+                )
             )
             await interacting.wait()
-            await handle.terminate()
-            await handle.wait()
+            await watched.terminate()
+            await watched.watchdog_done.wait()
             release.set()
             with pytest.raises(asyncio.CancelledError):
                 await asyncio.wait_for(task, timeout=2.0)
@@ -202,6 +209,54 @@ def test_a_kept_interaction_cancelled_independently_is_not_success() -> None:
             assert_owned_cleanup(loop_messages)
 
     asyncio.run(run_case())
+
+
+class _WatchedHandle:
+    """Handle wrapper that signals when the watchdog's wait has returned."""
+
+    def __init__(self, handle: RunningCommand) -> None:
+        """Wrap *handle* and create the watchdog signal."""
+        self._handle = handle
+        self.watchdog_done = asyncio.Event()
+
+    async def __aenter__(self) -> _WatchedHandle:
+        """Enter the wrapped scope."""
+        await self._handle.__aenter__()
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: types.TracebackType | None,
+    ) -> None:
+        """Leave the wrapped scope."""
+        await self._handle.__aexit__(exc_type, exc, traceback)
+
+    async def wait(
+        self,
+        *,
+        timeout: float | None = None,  # ruff: ignore[async-function-with-timeout] - delegated watchdog
+    ) -> object:
+        """Delegate the wait and signal when the watchdog's own wait returns."""
+        result = await self._handle.wait(timeout=timeout)
+        if timeout is not None:
+            self.watchdog_done.set()
+        return result
+
+    async def terminate(self, *, grace: float | None = None) -> object:
+        """Delegate the cooperative stop."""
+        return await self._handle.terminate(grace=grace)
+
+    @property
+    def result(self) -> object:
+        """The wrapped handle's recorded result."""
+        return self._handle.result
+
+    @property
+    def pid(self) -> int | None:
+        """The wrapped handle's PID."""
+        return self._handle.pid
 
 
 class _OrderedHandle:
@@ -264,7 +319,7 @@ def test_both_tasks_are_complete_when_the_race_resolves() -> None:
             interaction_done.set()
             raise asyncio.CancelledError
 
-        with pytest.raises(TimeoutExpired):
+        with pytest.raises(TimeoutExpired) as raised:
             await _bounded(
                 typ.cast("RunningCommand", handle),
                 time.monotonic(),
@@ -272,6 +327,9 @@ def test_both_tasks_are_complete_when_the_race_resolves() -> None:
             )
         assert handle.watchdog_done.is_set(), "the watchdog must have completed"
         assert interaction_done.is_set(), "the interaction must have completed"
+        assert isinstance(raised.value.__cause__, asyncio.CancelledError), (
+            "the interaction's cancellation must be the expiry's chained cause"
+        )
 
     asyncio.run(run_case())
 
