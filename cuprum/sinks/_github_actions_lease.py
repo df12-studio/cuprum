@@ -174,7 +174,7 @@ class _StopCommandLeases:
             self._report_failure(failure)
             raise failure.error
         if event is not None:
-            self._observer.transition(event)
+            self._observer.record(event)
         return shielding
 
     def release(
@@ -196,7 +196,7 @@ class _StopCommandLeases:
         if not entry.lock.acquire(blocking=False):
             with entry.state_lock:
                 contend = _state(entry, "contend")
-            self._observer.transition(contend)
+            self._observer.record(contend)
             entry.lock.acquire()
         try:
             self._validate_release(entry)
@@ -219,15 +219,15 @@ class _StopCommandLeases:
         """Emit captured events, then report a failure and re-raise it."""
         for event in events:
             if event is not None:
-                self._observer.transition(event)
+                self._observer.record(event)
         if failure is not None:
             self._report_failure(failure)
             raise failure.error
 
     def _report_failure(self, failure: _Failure) -> None:
         """Emit the retire transition and warning for *failure*, lock-free."""
-        self._observer.transition(_retired(failure))
-        self._observer.failed(failure)
+        self._observer.record(_retired(failure))
+        self._observer.record(failure)
 
     def _acquire_bounded(self, entry: _DestinationLease) -> None:
         """Acquire a destination lock within the bounded wait."""
@@ -235,7 +235,7 @@ class _StopCommandLeases:
             error = TimeoutError("the destination's lease is still publishing a frame")
             with entry.state_lock:
                 failure = _failed(entry, "acquire_lock", error, dropped=0)
-            self._observer.failed(failure)
+            self._observer.record(failure)
             raise error
 
     def _release_entry(self, destination: typ.IO[str]) -> _DestinationLease:
@@ -311,14 +311,14 @@ class _StopCommandLeases:
                 entry.deferred.append(annotation)
                 queued = _state(entry, "queue")
                 holders = entry.holders
-            self._observer.transition(queued)
+            self._observer.record(queued)
             if holders:
                 return
             if not entry.lock.acquire(timeout=self.acquire_timeout_s):
                 # The queued annotation waits for the holder's final close.
                 with entry.state_lock:
                     deferred = _state(entry, "defer")
-                self._observer.transition(deferred)
+                self._observer.record(deferred)
                 return
             outcome: _Transition | None = None
             failure: _Failure | None = None

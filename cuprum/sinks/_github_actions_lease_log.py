@@ -62,48 +62,40 @@ def _retired(failure: _Failure) -> _Transition:
 class LeaseObserver(typ.Protocol):
     """Receive lease events after the coordinator releases its locks."""
 
-    def transition(self, event: _Transition) -> None:
-        """Record one lease state transition."""
-
-    def failed(self, event: _Failure) -> None:
-        """Record one lease failure."""
+    def record(self, event: _Transition | _Failure) -> None:
+        """Record one lease transition or failure."""
+        ...
 
 
 class _LoggingLeaseObserver:
     """Emit lease events through the sink's logger at their natural levels."""
 
     @staticmethod
-    def transition(event: _Transition) -> None:
-        """Record one lease transition at debug level."""
-        _emit_record(
-            _LOGGER,
-            logging.DEBUG,
-            ("github actions lease %s", (event.operation,)),
-            extra={
-                "event": "cuprum.github_actions_lease_transition",
-                "operation": event.operation,
-                "holders": event.holders,
-                "pending_annotations": event.pending,
-                "destination_type": event.destination_type,
-            },
-        )
-
-    @staticmethod
-    def failed(event: _Failure) -> None:
-        """Record one lease failure as a warning."""
-        _emit_record(
-            _LOGGER,
-            logging.WARNING,
-            ("github actions lease %s failed", (event.operation,)),
-            extra={
+    def record(event: _Transition | _Failure) -> None:
+        """Record one lease transition at debug, or one failure as a warning."""
+        extra: dict[str, object]
+        if isinstance(event, _Failure):
+            level = logging.WARNING
+            message = f"github actions lease {event.operation} failed"
+            extra = {
                 "event": "cuprum.github_actions_lease_failed",
                 "operation": event.operation,
                 "error_category": type(event.error).__name__,
                 "holders": event.holders,
                 "dropped_annotations": event.dropped,
                 "destination_type": event.destination_type,
-            },
-        )
+            }
+        else:
+            level = logging.DEBUG
+            message = f"github actions lease {event.operation}"
+            extra = {
+                "event": "cuprum.github_actions_lease_transition",
+                "operation": event.operation,
+                "holders": event.holders,
+                "pending_annotations": event.pending,
+                "destination_type": event.destination_type,
+            }
+        _emit_record(_LOGGER, level, (message, ()), extra=extra)
 
 
 class _FailOpenObserver:
@@ -113,15 +105,10 @@ class _FailOpenObserver:
         """Wrap *observer* with the fail-open boundary."""
         self._observer = observer
 
-    def transition(self, event: _Transition) -> None:
-        """Forward a transition without letting the observer raise."""
+    def record(self, event: _Transition | _Failure) -> None:
+        """Forward an event without letting the observer raise."""
         with contextlib.suppress(Exception, asyncio.CancelledError):
-            self._observer.transition(event)
-
-    def failed(self, event: _Failure) -> None:
-        """Forward a failure without letting the observer mask the cause."""
-        with contextlib.suppress(Exception, asyncio.CancelledError):
-            self._observer.failed(event)
+            self._observer.record(event)
 
 
 _LOGGING_OBSERVER: LeaseObserver = _LoggingLeaseObserver()

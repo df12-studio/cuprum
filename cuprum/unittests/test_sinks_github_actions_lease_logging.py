@@ -19,6 +19,7 @@ import typing as typ
 import pytest
 
 from cuprum.sinks._github_actions_lease import _StopCommandLeases
+from cuprum.sinks._github_actions_lease_log import _Failure, _Transition
 from cuprum.unittests.test_sinks_github_actions_lease_lifecycle import (
     _close_in_thread,
     _ContendedLease,
@@ -35,8 +36,6 @@ from cuprum.unittests.test_sinks_github_actions_overlap import (
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-
-    from cuprum.sinks._github_actions_lease_log import _Failure, _Transition
 
 _LOGGER = "cuprum.sinks.github_actions"
 
@@ -348,16 +347,11 @@ class _RecordingObserver:
 
     def __init__(self) -> None:
         """Start with no recorded events."""
-        self.transitions: list[_Transition] = []
-        self.failures: list[_Failure] = []
+        self.events: list[_Transition | _Failure] = []
 
-    def transition(self, event: _Transition) -> None:
-        """Record one transition event."""
-        self.transitions.append(event)
-
-    def failed(self, event: _Failure) -> None:
-        """Record one failure event."""
-        self.failures.append(event)
+    def record(self, event: _Transition | _Failure) -> None:
+        """Record one lease event."""
+        self.events.append(event)
 
 
 def test_an_injected_observer_receives_captured_events() -> None:
@@ -371,19 +365,20 @@ def test_an_injected_observer_receives_captured_events() -> None:
     first.close(_failure())
     second.close(_failure())
 
-    operations = [event.operation for event in observer.transitions]
+    transitions = [event for event in observer.events if isinstance(event, _Transition)]
+    operations = [event.operation for event in transitions]
     assert operations == ["open", "join", "release", "release", "retire"], (
         f"the observer must see every transition; got {operations!r}"
     )
-    assert [(event.holders, event.pending) for event in observer.transitions] == [
+    assert [(event.holders, event.pending) for event in transitions] == [
         (1, 0),
         (2, 0),
         (1, 1),
         (0, 2),
         (0, 0),
     ], "the observer must see the captured holder and queue counts"
-    assert not observer.failures, (
-        f"a clean close must not report a failure; got {observer.failures!r}"
+    assert not [e for e in observer.events if isinstance(e, _Failure)], (
+        "a clean close must not report a failure"
     )
 
 
@@ -437,17 +432,11 @@ class _RaisingObserver:
 
     def __init__(self) -> None:
         """Start with no recorded events."""
-        self.transitions: list[str] = []
-        self.failures: list[str] = []
+        self.operations: list[str] = []
 
-    def transition(self, event: _Transition) -> None:
-        """Record the transition, then raise like a broken observer."""
-        self.transitions.append(event.operation)
-        raise RuntimeError
-
-    def failed(self, event: _Failure) -> None:
-        """Record the failure, then raise like a broken observer."""
-        self.failures.append(event.operation)
+    def record(self, event: _Transition | _Failure) -> None:
+        """Record the operation, then raise like a broken observer."""
+        self.operations.append(event.operation)
         raise RuntimeError
 
 
@@ -491,7 +480,7 @@ def test_a_raising_observer_cannot_abandon_a_contended_release() -> None:
         lease.start()
         lease.start_release()
         deadline = time.monotonic() + 5.0
-        while "contend" not in observer.transitions:
+        while "contend" not in observer.operations:
             assert time.monotonic() < deadline, (
                 "the release must record contention before it waits"
             )
