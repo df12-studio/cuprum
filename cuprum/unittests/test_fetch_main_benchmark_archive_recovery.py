@@ -186,9 +186,11 @@ def test_unremovable_new_output_is_recorded(
     unresolved = json.loads(
         (staging / "backup" / "unresolved.json").read_text(encoding="utf-8")
     )
-    assert unresolved == {"removals": [str(output_dir / "a.json")], "unknown": []}, (
-        "the manifest must name the published file that still needs removal"
-    )
+    assert unresolved == {
+        "removals": [str(output_dir / "a.json")],
+        "unknown": [],
+        "pending": [str(output_dir / "a.json")],
+    }, "the manifest must name the published file that still needs removal"
 
 
 def test_unresolved_manifest_failure_still_retains_staging(
@@ -250,9 +252,11 @@ def test_unknown_destination_ownership_is_recorded(
     unresolved = json.loads(
         (staging / "backup" / "unresolved.json").read_text(encoding="utf-8")
     )
-    assert unresolved == {"removals": [], "unknown": [str(published)]}, (
-        "the manifest must record the uninspectable destination"
-    )
+    assert unresolved == {
+        "removals": [],
+        "unknown": [str(published)],
+        "pending": [],
+    }, "the manifest must record the uninspectable destination"
 
 
 def test_leftover_backup_is_reported(

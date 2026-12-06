@@ -8,6 +8,8 @@ rollback.
 
 from __future__ import annotations
 
+import json
+import shutil
 import typing as typ
 
 import pytest
@@ -37,7 +39,13 @@ from cuprum.unittests._artefact_archive_support import (
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import pathlib as pth
-import shutil
+
+
+def _single_staging_dir(output_dir: pth.Path) -> pth.Path:
+    """Return the one retained staging directory."""
+    staging_dirs = list(output_dir.glob(".artefact-*"))
+    assert len(staging_dirs) == 1, "the staging directory must be retained"
+    return staging_dirs[0]
 
 
 def test_destination_changed_after_preparation_is_rejected(
@@ -208,6 +216,14 @@ def test_interrupted_rollback_reports_pending_outputs(
     assert output_dir / "a.json" in excinfo.value.unresolved, (
         "the interrupted output must be named in the error"
     )
+    staging = _single_staging_dir(output_dir)
+    unresolved = json.loads(
+        (staging / "backup" / "unresolved.json").read_text(encoding="utf-8")
+    )
+    assert set(unresolved["pending"]) == {
+        str(output_dir / "a.json"),
+        str(output_dir / "b.json"),
+    }, "the pending outputs must be recorded in the manifest"
 
     staging_dirs = list(output_dir.glob(".artefact-*"))
     assert len(staging_dirs) == 1, "the staging directory must be retained"

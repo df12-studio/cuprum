@@ -378,3 +378,30 @@ def test_extract_writes_ordinary_baseline_artefacts_within_budgets(
     assert extracted[1].read_bytes() == b'{"results": []}', (
         "the nested baseline file should hold the archived bytes"
     )
+
+
+def test_staging_cleanup_failure_is_reported(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """A staging removal failure after publication is reported."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+
+    def fail_rmtree(*_args: object, **_kwargs: object) -> None:
+        """Fail the staging cleanup."""
+        msg = "busy"
+        raise OSError(msg)
+
+    monkeypatch.setattr("benchmarks._artefact_archive.shutil.rmtree", fail_rmtree)
+
+    with pytest.raises(OSError, match="busy"):
+        extract_artefact_archive(
+            archive_bytes=_zip_bytes({"baseline.json": b"{}"}),
+            output_dir=output_dir,
+            limits=_limits(),
+        )
+
+    assert (output_dir / "baseline.json").exists(), (
+        "publication should have completed before cleanup failed"
+    )

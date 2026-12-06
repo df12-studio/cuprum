@@ -4,9 +4,8 @@ The HTTP layer caps the compressed download, so this module owns the matching
 expanded-size policy: only STORED and DEFLATED members are accepted, a bounded
 preflight counts central-directory records before ``ZipFile`` allocates them,
 and per-member, whole-archive, and member-count ceilings bound the rest.
-Members are streamed into a staging directory with bounded zlib output chunks,
-and the staged files are published only after every member has been validated,
-so a rejected archive leaves existing outputs untouched.
+Members are streamed into staging with bounded zlib chunks, and published only
+after every member validates, so a rejected archive leaves outputs untouched.
 """
 
 from __future__ import annotations
@@ -116,13 +115,12 @@ def _locate_eocd(archive_bytes: bytes) -> int:
 def _has_zip64_locator(archive_bytes: bytes, eocd_offset: int) -> bool:
     """Return whether a ZIP64 locator precedes the end record.
 
-    CPython's reader selects the ZIP64 directory whenever the locator
-    signature is present, so the preflight must reject on the signature alone.
+    CPython selects the ZIP64 directory on the signature alone.
 
     Returns
     -------
     bool
-        Whether a ZIP64 locator signature precedes the end record.
+        Whether the locator signature is present.
     """
     locator_offset = eocd_offset - _ZIP64_LOCATOR_BYTES
     if locator_offset < 0:
@@ -228,15 +226,21 @@ def _require_declared_expanded_size(
 def _staging_directory(output_dir: pth.Path) -> cabc.Iterator[pth.Path]:
     """Create a staging directory, retaining it after an incomplete rollback."""
     staging_dir = pth.Path(tempfile.mkdtemp(dir=output_dir, prefix=".artefact-"))
-    retained = False
+    retained = failed = False
     try:
         yield staging_dir
     except RollbackIncompleteError:
         retained = True
         raise
+    except BaseException:
+        failed = True
+        raise
     finally:
         if not retained:
-            shutil.rmtree(staging_dir, ignore_errors=True)
+            if failed:
+                shutil.rmtree(staging_dir, ignore_errors=True)
+            else:
+                shutil.rmtree(staging_dir)
 
 
 def _central_directory_start(archive_bytes: bytes) -> int:

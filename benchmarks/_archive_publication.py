@@ -253,6 +253,7 @@ def _raise_incomplete(
                 context.staging_dir,
                 removals=state.removals,
                 unknown=state.unknown,
+                pending=pending,
             )
     raise RollbackIncompleteError(
         context.staging_dir,

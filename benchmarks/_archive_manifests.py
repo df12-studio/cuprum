@@ -113,8 +113,9 @@ def write_unresolved_manifest(
     *,
     removals: cabc.Iterable[pth.Path],
     unknown: cabc.Iterable[pth.Path],
+    pending: cabc.Iterable[pth.Path],
 ) -> None:
-    """Record published files rollback could not remove or inspect.
+    """Record published files rollback could not settle.
 
     Parameters
     ----------
@@ -124,6 +125,8 @@ def write_unresolved_manifest(
         Published files that could not be removed.
     unknown : collections.abc.Iterable[pathlib.Path]
         Destinations whose ownership could not be inspected.
+    pending : collections.abc.Iterable[pathlib.Path]
+        Published destinations that rollback had not resolved.
 
     Raises
     ------
@@ -133,5 +136,6 @@ def write_unresolved_manifest(
     manifest = {
         "removals": sorted(str(destination) for destination in removals),
         "unknown": sorted(str(destination) for destination in unknown),
+        "pending": sorted(str(destination) for destination in pending),
     }
     _write_json(staging_dir / "backup" / "unresolved.json", manifest)
