@@ -182,10 +182,13 @@ def test_a_kept_interaction_cancelled_independently_is_not_success() -> None:
             interacting = asyncio.Event()
             release = asyncio.Event()
 
+            interaction_done = asyncio.Event()
+
             async def interact() -> None:
                 """Block until released, then cancel this task."""
                 interacting.set()
                 await release.wait()
+                interaction_done.set()
                 current = asyncio.current_task()
                 assert current is not None
                 current.cancel()
@@ -200,7 +203,10 @@ def test_a_kept_interaction_cancelled_independently_is_not_success() -> None:
             )
             await interacting.wait()
             await watched.terminate()
-            await watched.watchdog_done.wait()
+            await watched.context_exited.wait()
+            assert not interaction_done.is_set(), (
+                "the interaction must still be pending when the kept join begins"
+            )
             release.set()
             with pytest.raises(asyncio.CancelledError):
                 await asyncio.wait_for(task, timeout=2.0)
@@ -217,7 +223,7 @@ class _WatchedHandle:
     def __init__(self, handle: RunningCommand) -> None:
         """Wrap *handle* and create the watchdog signal."""
         self._handle = handle
-        self.watchdog_done = asyncio.Event()
+        self.context_exited = asyncio.Event()
 
     async def __aenter__(self) -> _WatchedHandle:
         """Enter the wrapped scope."""
@@ -230,19 +236,17 @@ class _WatchedHandle:
         exc: BaseException | None,
         traceback: types.TracebackType | None,
     ) -> None:
-        """Leave the wrapped scope."""
+        """Leave the wrapped scope, then signal that the join is next."""
         await self._handle.__aexit__(exc_type, exc, traceback)
+        self.context_exited.set()
 
     async def wait(
         self,
         *,
         timeout: float | None = None,  # ruff: ignore[async-function-with-timeout] - delegated watchdog
     ) -> object:
-        """Delegate the wait and signal when the watchdog's own wait returns."""
-        result = await self._handle.wait(timeout=timeout)
-        if timeout is not None:
-            self.watchdog_done.set()
-        return result
+        """Delegate the wait to the wrapped handle."""
+        return await self._handle.wait(timeout=timeout)
 
     async def terminate(self, *, grace: float | None = None) -> object:
         """Delegate the cooperative stop."""
