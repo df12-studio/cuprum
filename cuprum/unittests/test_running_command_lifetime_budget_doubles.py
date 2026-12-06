@@ -361,6 +361,60 @@ def test_a_foreground_wait_timeout_is_the_block_error() -> None:
     asyncio.run(run_case())
 
 
+def test_a_caller_cancellation_does_not_cancel_twice() -> None:
+    """Cleanup pending after settlement is not interrupted a second time.
+
+    The caller's cancellation makes the composition cancel the interaction once
+    before the context exit. The cleanup then awaits the child's settlement and
+    a further barrier. The outer cancellation handler must not cancel it again
+    while that barrier is held.
+    """
+    process = _StubProcess()
+
+    async def run_case() -> None:
+        """Hold cleanup after settlement while the caller's cancel unwinds."""
+        with loop_task_exception_recorder() as loop_messages:
+            handle = _handle(process, _StubRunConfig(grace=0.1))
+            interacting = asyncio.Event()
+            settled = asyncio.Event()
+            release = asyncio.Event()
+            finished = asyncio.Event()
+
+            async def interact() -> None:
+                """Block, then await settlement and a held cleanup barrier."""
+                interacting.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    await handle.wait()
+                    settled.set()
+                    await release.wait()
+                    finished.set()
+                    message = "cleanup failed after settlement"
+                    raise RuntimeError(message)
+
+            task = asyncio.create_task(
+                _bounded(handle, time.monotonic() + 30.0, interact)
+            )
+            await interacting.wait()
+            task.cancel()
+            await settled.wait()
+            assert not finished.is_set(), (
+                "the cleanup must still be held at the barrier"
+            )
+            release.set()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, timeout=2.0)
+            assert finished.is_set(), (
+                "the caller cancellation must not cancel the cleanup a second time"
+            )
+            assert handle.result is not None
+            assert handle.result.exit_code == _TERMINATED
+            assert_owned_cleanup(loop_messages)
+
+    asyncio.run(run_case())
+
+
 def test_an_awaited_cleanup_failure_survives_the_join() -> None:
     """The join must not cancel a cleanup that is still unwinding.
 

@@ -242,6 +242,16 @@ def _cancel_pending(interaction: asyncio.Task[typ.Any] | None) -> None:
         interaction.cancel()
 
 
+def _cancel_unless_already(
+    interaction: asyncio.Task[typ.Any] | None,
+    *,
+    cancelled: bool,
+) -> None:
+    """Cancel *interaction* only when it has not already been cancelled."""
+    if not cancelled:
+        _cancel_pending(interaction)
+
+
 async def _race_interaction[T](
     handle: RunningCommand,
     watchdog: asyncio.Task[CommandResult],
@@ -264,6 +274,7 @@ async def _race_interaction[T](
     interaction: asyncio.Task[T] | None = None
     value: T | None = None
     keep_interaction = False
+    interaction_cancelled = False
     try:
         async with handle:
             interaction = asyncio.create_task(interact())
@@ -283,12 +294,13 @@ async def _race_interaction[T](
             finally:
                 if not interaction.done() and not keep_interaction:
                     interaction.cancel()
+                    interaction_cancelled = True
     except asyncio.CancelledError as exc:
         cancellation = exc
-        _cancel_pending(interaction)
+        _cancel_unless_already(interaction, cancelled=interaction_cancelled)
     except BaseException as exc:  # ruff: ignore[blind-except] - ranked by the caller
         block_error = exc
-        _cancel_pending(interaction)
+        _cancel_unless_already(interaction, cancelled=interaction_cancelled)
     cancellation, block_error, reaped = await _reap_interaction(
         interaction,
         cancellation,
@@ -360,7 +372,8 @@ async def _bounded[T](
     first still ends the child rather than leaving it to the watchdog.
 
     The interaction is cancelled before the context is left when the watchdog
-    expires or the caller cancels, and joined after it. A cleanup that awaits
+    expires or the caller cancels, and joined after it. Neither the context exit
+    nor the outer cancellation handler cancels it a second time. A cleanup that awaits
     the child's settlement therefore cannot keep the child alive until the
     deadline. When the watchdog completes successfully, the child has already
     settled, so the interaction is joined instead of cancelled; its own outcome

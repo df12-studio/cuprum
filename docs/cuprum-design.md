@@ -5767,9 +5767,10 @@ resistant join means a caller that cannot guarantee this must bound it itself.
 The watchdog is joined with a shield-retry loop before any of those is raised,
 so its exception is retrieved and no unobserved task failure survives the
 scope. The interaction is cancelled before the context is left when the
-watchdog expires or the caller cancels, and joined after it, without a second
-cancellation, so a cleanup that awaits the child's settlement cannot delay the
-stop until the deadline or be interrupted while it is still unwinding.
+watchdog expires or the caller cancels, and joined after it. Neither the
+context exit nor the outer cancellation handler cancels it a second time, so a
+cleanup that awaits the child's settlement cannot delay the stop until the
+deadline or be interrupted while it is still unwinding.
 
 The budget is spawn-inclusive but not a hard wall-clock bound. Expiry begins
 cleanup, and the run can overshoot by the cancel grace, the uncapped direct

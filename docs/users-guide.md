@@ -1997,6 +1997,12 @@ async def _reap(task, cancellation):
     return cancellation, task.exception()
 
 
+def _cancel_pending(interaction):
+    """Cancel the interaction only when it is still pending."""
+    if interaction is not None and not interaction.done():
+        interaction.cancel()
+
+
 async def _bounded(handle, deadline, interact):
     """Run *interact* until it ends, the budget expires, or the caller cancels."""
     watchdog = asyncio.create_task(
@@ -2008,6 +2014,7 @@ async def _bounded(handle, deadline, interact):
     interaction = None
     value = None
     keep_interaction = False
+    interaction_cancelled = False
     try:
         async with handle:
             interaction = asyncio.create_task(interact())
@@ -2033,14 +2040,15 @@ async def _bounded(handle, deadline, interact):
                     and not keep_interaction
                 ):
                     interaction.cancel()
+                    interaction_cancelled = True
     except asyncio.CancelledError as exc:
         cancellation = cancellation or exc
-        if interaction is not None and not interaction.done():
-            interaction.cancel()
+        if not interaction_cancelled:
+            _cancel_pending(interaction)
     except BaseException as exc:
         block_error = exc
-        if interaction is not None and not interaction.done():
-            interaction.cancel()
+        if not interaction_cancelled:
+            _cancel_pending(interaction)
     if interaction is not None:
         cancellation, reaped = await _reap(interaction, cancellation)
         if block_error is None and reaped is not None:
@@ -2155,12 +2163,14 @@ expiring, the child has already settled; the interaction is joined rather than
 reaped, so a foreground `wait(timeout=...)` that expired first still delivers
 its own `TimeoutExpired`. The interaction must finish once the child has
 settled: the join is cancellation-resistant, so a caller that cannot guarantee
-that must bound the interaction itself. The example joins the watchdog through
-cancellation, retrying `asyncio.shield` until the task is done, and applies
-this precedence: the caller's cancellation, then the lifetime `TimeoutExpired`
-(with a block error chained as its cause), then the block error, then any other
-watchdog failure. Leaving the `async with` block remains the cleanup guarantee;
-the watchdog is merely one more caller of the same settlement.
+that must bound the interaction itself. Neither the context exit nor the outer
+cancellation handler cancels the interaction a second time. The example joins
+the watchdog through cancellation, retrying `asyncio.shield` until the task is
+done, and applies this precedence: the caller's cancellation, then the lifetime
+`TimeoutExpired` (with a block error chained as its cause), then the block
+error, then any other watchdog failure. Leaving the `async with` block remains
+the cleanup guarantee; the watchdog is merely one more caller of the same
+settlement.
 
 The budget is a stop deadline for a child that is still running, not a minimum
 lifetime: early completion can stop the child sooner, and cleanup can finish

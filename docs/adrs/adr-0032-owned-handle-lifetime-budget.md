@@ -177,10 +177,11 @@ awaits the child's settlement therefore cannot keep the child alive until the
 deadline: the context exit stops the child first, and only then is the cleanup
 awaited. When the watchdog completes without expiring, the child has already
 settled, so the interaction is joined without being cancelled and its own
-outcome is delivered. The join does not cancel the interaction a second time,
-because a second cancellation would interrupt a cleanup that is still unwinding
-and could discard the failure it was about to raise. A caller cancellation
-still reaches the caller after both tasks are joined.
+outcome is delivered. Neither the context exit nor the outer cancellation
+handler cancels the interaction a second time, because a second cancellation
+would interrupt a cleanup that is still unwinding and could discard the failure
+it was about to raise. A caller cancellation still reaches the caller after
+both tasks are joined.
 
 ### Overshoot and containment
 

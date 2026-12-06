@@ -289,6 +289,8 @@ def test_users_guide_documents_timeout_metrics(
         "time.monotonic",
         "FIRST_COMPLETED",
         "owned-handle-lifetime-watchdog",
+        "keep_interaction",
+        "interaction_cancelled",
         "asyncio.shield",
         "TimeoutExpired",
         "terminal_outcome",
