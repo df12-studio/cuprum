@@ -2775,10 +2775,11 @@ bounded-delivery policy.
 Lease records use the `cuprum.sinks.github_actions` logger. Debug records name
 each transition (`open`, `join`, `release`, `contend`, `queue`, `defer`,
 `abandon`, and `retire`) with the holder count, the pending annotation count,
-and the destination's type. A failure logs one warning naming the boundary
-(`open`, `release`, `annotate`, or `acquire_lock`), the exception type, the
-holder count, the queued annotations dropped, and the destination type. The
-records exclude the stop token, annotation titles, and frame bodies.
+and the destination's type; `contend` marks a close that found the destination
+lock held. A failure logs one warning naming the boundary (`open`, `release`,
+`annotate`, or `acquire_lock`), the exception type, the holder count, the
+queued annotations dropped, and the destination type. The records exclude the
+stop token, annotation titles, and frame bodies.
 
 A failed opening or release can leave the step shielded. If an opening failed
 after its stop command reached the runner, or a release failed before its

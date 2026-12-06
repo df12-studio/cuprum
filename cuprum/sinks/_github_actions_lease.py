@@ -13,12 +13,11 @@ live key cannot be reused. A module-level lock guards lookup and insertion;
 each destination's lock serializes state transitions and frame writes.
 Cooperating sessions never interleave a block; a bypassing writer still can.
 
-A grouped session that never closes keeps its lease open. That is deliberate
-fail-closed behaviour: releasing it on that session's behalf would let child
-output be interpreted as workflow commands again. Transition and failure
-events are captured while the locks are held and handed to an observer only
-after they are released, so a logging handler cannot re-enter the lease while
-it waits on a non-reentrant lock.
+A grouped session that never closes keeps its lease open: releasing it would
+let child output be interpreted as workflow commands again. Transition and
+failure events are captured under the locks and handed to an observer only
+after release, so a logging handler cannot re-enter the lease while it waits
+on a non-reentrant lock.
 """
 
 from __future__ import annotations
@@ -190,9 +189,9 @@ class _StopCommandLeases:
         event: _Transition | None = None
         retired: _Transition | None = None
         failure: _Failure | None = None
-        # A grouped close must not abandon its holder share: decrementing only
-        # after publication keeps a timed-out waiter from becoming a phantom
-        # holder. Bounded delivery already runs this wait off the event loop.
+        # A grouped close must not abandon its holder share: decrementing
+        # after publication avoids a phantom holder. Bounded delivery runs
+        # this wait off the event loop.
         if not entry.lock.acquire(blocking=False):
             with entry.state_lock:
                 contend = _state(entry, "contend")
@@ -314,8 +313,7 @@ class _StopCommandLeases:
             self._observer.record(queued)
             if holders:
                 return
-            if not entry.lock.acquire(timeout=self.acquire_timeout_s):
-                # The queued annotation waits for the holder's final close.
+            if not self._acquire_annotation_lock(entry):
                 with entry.state_lock:
                     deferred = _state(entry, "defer")
                 self._observer.record(deferred)
@@ -325,9 +323,7 @@ class _StopCommandLeases:
             try:
                 with entry.state_lock:
                     if entry.retired:
-                        # The retiring close already owns this annotation: it
-                        # either drained it or failed and dropped it. Do not
-                        # enqueue the same work on a fresh entry.
+                        # The retiring close already owns this annotation.
                         outcome = _state(entry, "abandon")
                 if outcome is None:
                     outcome = self._drain_deferred(entry, write)
@@ -337,6 +333,15 @@ class _StopCommandLeases:
                 entry.lock.release()
             self._finish((outcome,), failure)
             return
+
+    def _acquire_annotation_lock(self, entry: _DestinationLease) -> bool:
+        """Acquire the destination lock, recording contention before waiting."""
+        if entry.lock.acquire(blocking=False):
+            return True
+        with entry.state_lock:
+            contend = _state(entry, "contend")
+        self._observer.record(contend)
+        return entry.lock.acquire(timeout=self.acquire_timeout_s)
 
     def _drain_deferred(
         self,

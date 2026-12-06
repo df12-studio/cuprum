@@ -2414,14 +2414,15 @@ bounded-delivery policy. A destination whose synchronous write needs the loop
 to progress already violates the `IO[str]` contract at its first frame. A close
 on a bounded-delivery daemon serializes under the bracket writer lock and then
 the destination lock. A concurrent open therefore either acquires the lock
-first and joins the existing lease, or waits past ``acquire_timeout_s`` and
-raises `TimeoutError` without starting a lease; it never shares the retired
-one. A failed opening, release, or annotation retires the entry and drops
-remaining deferred annotations; an unclosed grouped session keeps its lease,
-which is fail-closed by design. If the failed block may have delivered its stop
-command, the destination can stay shielded on that lost token, so later
-sessions' frames are ignored until a valid resume arrives; the adapter never
-publishes a resume it cannot verify.
+first and joins the existing lease, waits past ``acquire_timeout_s`` and raises
+`TimeoutError` without starting a lease, or acquires the retired entry after
+the close finishes within that wait, retries the lookup, and opens a fresh
+lease; it never shares the retired one. A failed opening, release, or
+annotation retires the entry and drops remaining deferred annotations; an
+unclosed grouped session keeps its lease, which is fail-closed by design. If
+the failed block may have delivered its stop command, the destination can stay
+shielded on that lost token, so later sessions' frames are ignored until a
+valid resume arrives; the adapter never publishes a resume it cannot verify.
 
 The lease's structured records live in
 `cuprum/sinks/_github_actions_lease_log.py`. That module reports through the
@@ -2447,15 +2448,15 @@ each failure boundary (open, release, annotation drain, and a bounded lock wait
 that raises `TimeoutError`) is one warning. An annotation-only close whose lock
 wait expires is not a failure: it records the debug `defer` transition and
 leaves the annotation queued for the holder's final close. `contend` records a
-grouped close that found the destination lock held; `queue` records an
-annotation entering the deferred queue; `defer` records an annotation-only
-close leaving it queued behind a busy destination; `abandon` records a
-submitter that found its entry already retired. Records carry structured
-`extra` fields: `event`, `operation`, `holders`, the pending or dropped
-annotation count, and `destination_type`; a failure adds `error_category`, the
-exception's type name. They never carry the stop token, annotation text, or a
-frame body, and the exception message is withheld because it can embed paths or
-other variable content.
+close that found the destination lock held; `queue` records an annotation
+entering the deferred queue; `defer` records an annotation-only close leaving
+it queued behind a busy destination; `abandon` records a submitter that found
+its entry already retired. Records carry structured `extra` fields: `event`,
+`operation`, `holders`, the pending or dropped annotation count, and
+`destination_type`; a failure adds `error_category`, the exception's type name.
+They never carry the stop token, annotation text, or a frame body, and the
+exception message is withheld because it can embed paths or other variable
+content.
 
 `dropped_annotations` is the queue depth at the failure boundary. The drain
 removes a block before writing it, so a block whose write or flush fails is not

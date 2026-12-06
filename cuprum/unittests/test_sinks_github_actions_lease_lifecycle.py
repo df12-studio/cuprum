@@ -455,6 +455,7 @@ def test_retiring_close_does_not_duplicate_a_queued_annotation(
         )
         annotator.start()
         _wait_for_operation(caplog, "queue")
+        _wait_for_operation(caplog, "contend")
         assert annotator.is_alive(), (
             "the submitter must wait behind the final close's publication"
         )

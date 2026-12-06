@@ -748,6 +748,7 @@ full_name = [
     "cuprum.sinks._github_actions_lease._StopCommandLeases._drain_deferred",
     "cuprum.sinks._github_actions_lease._StopCommandLeases._lookup",
     "cuprum.sinks._github_actions_lease._StopCommandLeases._finish",
+    "cuprum.sinks._github_actions_lease._StopCommandLeases._acquire_annotation_lock",
 ]
 reason = "Called by GitHubActionsSession.close through the `leases` registry it receives from its optional constructor parameter. The session passes that registry to the lease wrappers, so the reference graph does not follow the method call on the parameter and reports the two public methods and their self-dispatched helpers as unreferenced. Every grouped close calls `release` and every annotation-only close calls `annotate`; both run in the overlap, lifecycle, and bounded-delivery tests."
 
