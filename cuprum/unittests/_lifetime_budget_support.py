@@ -352,7 +352,13 @@ async def _race_scope[T](
                     return_when=asyncio.FIRST_COMPLETED,
                 )
                 if interaction in done:
-                    value = interaction.result()
+                    try:
+                        value = interaction.result()
+                    except asyncio.CancelledError as exc:
+                        # The interaction ended on its own as cancelled. This
+                        # is its block error, not a caller cancellation; the
+                        # watchdog's expiry still outranks it.
+                        block_error = exc
                 elif _watchdog_completed(watchdog):
                     # The child settled without the watchdog expiring. The
                     # interaction must deliver its own outcome: a foreground

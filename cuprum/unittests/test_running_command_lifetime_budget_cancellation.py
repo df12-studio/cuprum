@@ -189,8 +189,7 @@ def test_a_kept_interaction_cancelled_independently_is_not_success() -> None:
             )
             await interacting.wait()
             await handle.terminate()
-            await asyncio.sleep(0.05)
-            assert handle.result is not None, "the watchdog must complete first"
+            await handle.wait()
             release.set()
             with pytest.raises(asyncio.CancelledError):
                 await asyncio.wait_for(task, timeout=2.0)
@@ -286,6 +285,35 @@ def test_a_caller_cancellation_message_survives_a_kept_self_cancellation() -> No
                 await asyncio.wait_for(task, timeout=2.0)
             assert raised.value.args == ("caller message",)
             assert handle.result is not None
+            assert_owned_cleanup(loop_messages)
+
+    asyncio.run(run_case())
+
+
+def test_an_independent_cancellation_does_not_mask_the_watchdog_expiry() -> None:
+    """An interaction's own cancellation does not outrank the watchdog's expiry.
+
+    The interaction ends as cancelled while the watchdog's already-elapsed
+    budget expires, so both tasks complete together. The interaction's
+    cancellation is its block error; the watchdog's ``TimeoutExpired`` ranks
+    above it and is the exception the caller receives.
+    """
+    process = _StubProcess()
+
+    async def run_case() -> None:
+        """Complete the interaction as cancelled beside the watchdog expiry."""
+        with loop_task_exception_recorder() as loop_messages:
+            handle = _handle(process)
+
+            async def interact() -> None:
+                """End this task as cancelled without a caller cancellation."""
+                await asyncio.sleep(0)
+                raise asyncio.CancelledError
+
+            with pytest.raises(TimeoutExpired):
+                await _bounded(handle, time.monotonic(), interact)
+            assert handle.result is not None
+            assert handle.result.exit_code == _TERMINATED
             assert_owned_cleanup(loop_messages)
 
     asyncio.run(run_case())

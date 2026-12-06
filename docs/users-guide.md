@@ -2031,7 +2031,12 @@ async def _bounded(handle, deadline, interact):
                     {interaction, watchdog}, return_when=asyncio.FIRST_COMPLETED
                 )
                 if interaction in done:
-                    value = interaction.result()
+                    try:
+                        value = interaction.result()
+                    except asyncio.CancelledError as exc:
+                        # The interaction's own cancellation is its block
+                        # error, not a caller cancellation.
+                        block_error = exc
                 elif (
                     watchdog.done()
                     and not watchdog.cancelled()
@@ -2053,10 +2058,12 @@ async def _bounded(handle, deadline, interact):
         cancellation = cancellation or exc
         if not interaction_cancelled:
             _cancel_pending(interaction)
+            interaction_cancelled = True
     except BaseException as exc:
         block_error = exc
         if not interaction_cancelled:
             _cancel_pending(interaction)
+            interaction_cancelled = True
     if interaction is not None:
         cancellation, reaped = await _reap(interaction, cancellation)
         if block_error is None and reaped is not None:
