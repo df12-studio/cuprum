@@ -1,4 +1,14 @@
-"""Typed and validated settings and activation for the Actions sink."""
+"""Typed, validated settings and the activation gate for the Actions sink.
+
+The module normalizes the keyword options ``GitHubActionsSink`` accepts,
+rejects non-boolean framing toggles, and decides whether a sink may frame
+output at all: ``_sink_is_active`` activates on ``force`` or on
+``GITHUB_ACTIONS == "true"``, and reads the live environment on every call so
+a reused sink observes a changed one. It also carries the internal
+``_Annotation`` bundle and the optional ``leases`` registry, which
+``GitHubActionsSession`` passes to ``cuprum/sinks/_github_actions_lease.py``
+so sessions on one destination share a lease.
+"""
 
 from __future__ import annotations
 
