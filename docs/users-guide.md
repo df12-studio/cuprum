@@ -2004,8 +2004,12 @@ silently shortened stream.
 One platform limit applies to early closure. On Windows, asyncio's named-pipe
 transport does not report a pipe closed by a still-running child as `EOF`, so
 stdout reaches `EOF` when the child, or the last process holding its pipe,
-exits. The POSIX early-close scenario is skipped there; stderr's independence
-and every other reader guarantee are unchanged.
+exits. The probe behind this restriction saw a live child close its own stdout
+without an `EOF`; it did not separately establish that no other handle to the
+pipe remained open, so the restriction describes the observed transport
+behaviour rather than a proved guarantee about half-closed pipes. The POSIX
+early-close scenario is skipped there; stderr's independence and every other
+reader guarantee are unchanged.
 
 While a reader is live, delivery is lossless: a consumer that stops reading
 applies backpressure to the child rather than losing a byte. This is the

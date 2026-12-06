@@ -137,8 +137,10 @@ is still owed.
 Early closure is platform-limited. Windows' asyncio named-pipe transport does
 not report a pipe closed by a still-running child as end-of-stream, so the
 early-close scenario is POSIX-only; a child or descendant that releases the
-last handle still ends the stream. The restriction is documented in the users'
-guide rather than hidden.
+last handle still ends the stream. The probe observed a live child closing its
+own stdout without an end-of-stream but did not separately establish that no
+other handle remained open, so the statement is scoped to the observed case.
+The restriction is documented in the users' guide rather than hidden.
 
 Delivery is a per-stream queue with a byte bound. The queue accounts for actual
 byte lengths, splits an oversized chunk into ordered pieces, and blocks a `put`
