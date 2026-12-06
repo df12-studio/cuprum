@@ -159,11 +159,21 @@ repository, so the budgets are conservative rather than historical.
   auto-merge that duplicated the line-stream spawn preamble was repaired. All
   six gates pass at `c09844e47`; hosted checks are green and the PR merge state
   is clean.
-- [ ] Formal CodeRabbit review of the rebased head and merge. Queue request
-  `28cd2754` was pending at the time of writing; await it with
-  `timeout 540 comenq await 28cd2754`, re-running on exit 124, then inspect the
-  review, fix or disposition any findings, and merge by squash with
-  `--match-head-commit`.
+- [x] (2026-12-04) The formal review at `8fdc8b49f` raised one follow-up: a
+  rescued Windows scenario closed its pipes on the supervisor thread and could
+  deadlock. Fixed at `15ccf8288` by retaining the abandoned process instead of
+  closing it, with a real orphan-pipe regression.
+- [x] (2026-12-05) The formal review at `15ccf8288` requested changes on two
+  inline findings and three pre-merge rows. Fixed at `899574617`: interrupted
+  supervision rescues its session; the stateful queue model exists; result
+  publication is split from pure assembly; a discarded shielded-cleanup failure
+  is logged; the failed-start reclaim reports its stage; live consumer stops
+  and settlement truncation are recorded; the scenario mapping moved to the
+  repository layout. The wheel snapshot gained the two new modules at
+  `412f0de61`.
+- [ ] Re-run the full test gate at the new head, push, re-request a review, and
+  merge by squash with `--match-head-commit` once the review and checks are
+  green.
 
 ## Surprises & discoveries
 
