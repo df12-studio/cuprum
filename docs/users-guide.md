@@ -1982,9 +1982,7 @@ async def _join(task, cancellation):
 
 
 async def _reap(task, cancellation):
-    """Cancel *task*, returning its cancellation and any unwinding failure."""
-    if not task.done():
-        task.cancel()
+    """Join an already-cancelled task, returning any unwinding failure."""
     while not task.done():
         try:
             await asyncio.shield(task)
@@ -2017,6 +2015,15 @@ async def _bounded(handle, deadline, interact):
                 )
                 if interaction in done:
                     interaction.result()
+                elif (
+                    watchdog.done()
+                    and not watchdog.cancelled()
+                    and watchdog.exception() is None
+                ):
+                    # The child settled without the watchdog expiring. Give an
+                    # unwinding interaction the brief grace in which a
+                    # foreground wait's own expiry can still be delivered.
+                    await asyncio.wait({interaction}, timeout=0.25)
             finally:
                 if interaction is not None and not interaction.done():
                     interaction.cancel()
@@ -2127,7 +2134,10 @@ task is done, and applies this precedence: the caller's cancellation, then the
 lifetime `TimeoutExpired` (with a block error chained as its cause), then the
 block error, then any other watchdog failure. Leaving the `async with` block
 remains the cleanup guarantee; the watchdog is merely one more caller of the
-same settlement.
+same settlement. When the watchdog completes without expiring, the composition
+allows the interaction a brief settlement grace to deliver an expiry of its own
+before reaping it; the grace does not delay the stop, which has already
+happened.
 
 The budget is a lower bound on how long the child is asked to live, not a
 wall-clock promise. Expiry begins cleanup, which can overshoot by the cancel

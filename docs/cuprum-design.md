@@ -5759,12 +5759,14 @@ The composition's precedence is cancellation, then the lifetime
 `TimeoutExpired` (with a concurrent block error chained as its cause), then the
 block error, then any other watchdog failure. A foreground `wait(timeout=...)`
 is an interaction operation: if it expires first, its own `TimeoutExpired` is
-the block error; if the watchdog wins the race, the recorded result is
-authoritative. The watchdog is joined with a shield-retry loop before any of
-those is raised, so its exception is retrieved and no unobserved task failure
-survives the scope. The interaction is cancelled before the context is left and
-joined after it, so a cleanup that awaits the child's settlement cannot delay
-the stop until the deadline.
+the block error, and a watchdog that completes without expiring gives the
+interaction a brief settlement grace to deliver it; if the watchdog's own
+expiry wins the race, the recorded result is authoritative. The watchdog is
+joined with a shield-retry loop before any of those is raised, so its exception
+is retrieved and no unobserved task failure survives the scope. The interaction
+is cancelled before the context is left and joined after it, without a second
+cancellation, so a cleanup that awaits the child's settlement cannot delay the
+stop until the deadline or be interrupted while it is still unwinding.
 
 The budget is spawn-inclusive but not a hard wall-clock bound. Expiry begins
 cleanup, and the run can overshoot by the cancel grace, the uncapped direct

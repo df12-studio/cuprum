@@ -152,13 +152,15 @@ this order:
 3. The interaction's or block's own exception.
 4. Any other watchdog failure.
 5. A foreground `wait(timeout=...)` is an interaction operation, not a fifth
-   source of authority. If its clock expires first, it stops the child, records
-   the result, and raises its own `TimeoutExpired`; the watchdog then completes
-   with the recorded result, and that expiry is the block error under rule 3.
-   If the watchdog's expiry wins, the composition may reap a foreground wait
-   that has not yet raised, and the recorded result is authoritative. A caller
-   that must observe its own wait expiry issues that wait as the raced
-   interaction.
+   source of authority. If its clock expires first, it stops the child and
+   unwinds; when the watchdog completes without expiring, the composition gives
+   the interaction a brief settlement grace so that expiry is delivered as the
+   block error under rule 3. The grace is a scheduling window, not a second
+   deadline: it neither extends the budget nor delays the stop, which has
+   already happened. If the watchdog's own expiry wins, it is authoritative; a
+   foreground wait that has not yet raised may be reaped, and the recorded
+   result is authoritative. A caller that must observe its own wait expiry
+   issues that wait as the raced interaction.
 
 The watchdog is always joined before any of these is raised, so its exception
 is retrieved and no "Task exception was never retrieved" report is left behind.
@@ -171,8 +173,10 @@ and reaped in the same way.
 The interaction is cancelled *before* the ownership context is left and joined
 after it. A cleanup that awaits the child's settlement therefore cannot keep
 the child alive until the deadline: the context exit stops the child first, and
-only then is the cleanup awaited. A caller cancellation still reaches the
-caller after both tasks are joined.
+only then is the cleanup awaited. The join does not cancel the interaction a
+second time, because a second cancellation would interrupt a cleanup that is
+still unwinding and could discard the failure it was about to raise. A caller
+cancellation still reaches the caller after both tasks are joined.
 
 ### Overshoot and containment
 

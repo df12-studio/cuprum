@@ -46,6 +46,12 @@ __all__ = [
 #: The name the published recipe gives the watchdog task.
 _WATCHDOG_NAME = "owned-handle-lifetime-watchdog"
 
+#: How long a non-expiring watchdog lets an unwinding interaction finish.
+#: The child has already settled, so this is not a budget: it is the window in
+#: which a foreground ``wait(timeout=...)`` that expired first can deliver its
+#: own outcome before the composition reaps it.
+_SETTLEMENT_GRACE_S = 0.25
+
 
 @dc.dataclass(frozen=True, slots=True)
 class _LifetimeRun[T]:
@@ -166,12 +172,13 @@ async def _reap_task[T](
     task: asyncio.Task[T],
     cancellation: asyncio.CancelledError | None,
 ) -> tuple[asyncio.CancelledError | None, BaseException | None]:
-    """Cancel *task* and wait for it, absorbing further cancellations.
+    """Join an interaction the composition has already cancelled.
 
-    Cancellation is the right reclaim for the interaction: it owns no child,
-    and the handle's context exit is what stops the child. The shield-retry
-    loop keeps a second cancellation from abandoning the task while it is still
-    unwinding.
+    The task was cancelled before the ownership context was left, and the
+    context exit is what lets its cleanup finish. Cancelling it again here
+    would interrupt that cleanup, so this only joins it and absorbs further
+    caller cancellations. The shield-retry loop keeps a cancellation from
+    abandoning the task while it is still unwinding.
 
     A failure raised while the task unwinds is returned rather than discarded.
     A ``finally`` block that raises during cancellation ends the task with that
@@ -184,8 +191,6 @@ async def _reap_task[T](
         while unwinding, if any. A task that was merely cancelled reports no
         failure.
     """
-    if not task.done():
-        task.cancel()
     cancellation = await _absorb_shielded(task, cancellation)
     if task.cancelled():
         return cancellation, None
@@ -222,6 +227,18 @@ async def _reap_interaction[T](
     return cancellation, block_error
 
 
+def _watchdog_completed(watchdog: asyncio.Task[CommandResult]) -> bool:
+    """Whether *watchdog* completed with a result rather than an expiry.
+
+    Returns
+    -------
+    bool
+        ``True`` when the watchdog is done, was not cancelled, and raised no
+        failure. A lifetime expiry is a failure, so it returns ``False``.
+    """
+    return watchdog.done() and not watchdog.cancelled() and watchdog.exception() is None
+
+
 async def _race_interaction[T](
     handle: RunningCommand,
     watchdog: asyncio.Task[CommandResult],
@@ -253,6 +270,8 @@ async def _race_interaction[T](
                 )
                 if interaction in done:
                     value = interaction.result()
+                elif _watchdog_completed(watchdog):
+                    await asyncio.wait({interaction}, timeout=_SETTLEMENT_GRACE_S)
             finally:
                 if not interaction.done():
                     interaction.cancel()

@@ -360,6 +360,88 @@ def test_a_foreground_wait_timeout_is_the_block_error() -> None:
     asyncio.run(run_case())
 
 
+def test_an_awaited_cleanup_failure_survives_the_join() -> None:
+    """The join must not cancel a cleanup that is still unwinding.
+
+    The interaction is cancelled once, before the context exit. Its cleanup
+    awaits the child's settlement and only then raises. A second cancellation
+    at the join would interrupt that await and discard the failure, so the
+    cleanup's completion is the witness.
+    """
+    process = _StubProcess()
+
+    async def run_case() -> None:
+        """Cancel an owner whose interaction awaits settlement before failing."""
+        with loop_task_exception_recorder() as loop_messages:
+            handle = _handle(process, _StubRunConfig(grace=0.1))
+            interacting = asyncio.Event()
+            cleanup_finished = asyncio.Event()
+
+            async def interact() -> None:
+                """Block, then await settlement and fail from the cleanup."""
+                interacting.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    await handle.wait()
+                    cleanup_finished.set()
+                    message = "awaited cleanup failed"
+                    raise RuntimeError(message)
+
+            task = asyncio.create_task(
+                _bounded(handle, time.monotonic() + 30.0, interact)
+            )
+            await interacting.wait()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, timeout=2.0)
+            assert cleanup_finished.is_set(), (
+                "the join must not cancel the interaction a second time"
+            )
+            assert handle.result is not None
+            assert handle.result.exit_code == _TERMINATED
+            assert_owned_cleanup(loop_messages)
+
+    asyncio.run(run_case())
+
+
+def test_a_foreground_expiry_is_delivered_during_the_grace() -> None:
+    """A foreground expiry unwinding beside the watchdog is not discarded.
+
+    The foreground wait stops the child and raises, but its cleanup is still
+    unwinding when the watchdog returns the recorded result. The composition's
+    settlement grace must let the expiry be delivered as the block error.
+    """
+    process = _StubProcess()
+
+    async def run_case() -> None:
+        """Expire a foreground wait, then delay its unwinding past the watchdog."""
+        with loop_task_exception_recorder() as loop_messages:
+            handle = _handle(process)
+
+            async def interact() -> None:
+                """Expire, then take long enough for the watchdog to finish first."""
+                try:
+                    await handle.wait(timeout=0)
+                finally:
+                    await asyncio.sleep(0.05)
+                    raise TimeoutExpired(
+                        cmd=("foreground",),
+                        timeout=0.0,
+                        output="",
+                        stderr="",
+                    )
+
+            with pytest.raises(TimeoutExpired) as raised:
+                await _bounded(handle, time.monotonic() + 30.0, interact)
+            assert raised.value.timeout == pytest.approx(0.0)
+            assert handle.result is not None
+            assert handle.result.exit_code == _TERMINATED
+            assert_owned_cleanup(loop_messages)
+
+    asyncio.run(run_case())
+
+
 def test_cancellation_during_the_grace_still_escalates() -> None:
     """Cancelling the owner while the expiry's grace runs keeps the teardown.
 
