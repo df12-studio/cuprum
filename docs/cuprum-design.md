@@ -5742,6 +5742,7 @@ remaining budget when it starts:
 async def _watchdog_wait() -> CommandResult:
     return await handle.wait(timeout=max(0.0, deadline - time.monotonic()))
 
+
 watchdog = asyncio.create_task(
     _watchdog_wait(),
     name="owned-handle-lifetime-watchdog",

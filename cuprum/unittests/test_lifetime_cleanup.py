@@ -16,11 +16,15 @@ import os
 import signal
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - fixed argv starts a controlled sleeper.
 import sys
+import typing as typ
 
 import pytest
 
 from tests.helpers import lifetime_cleanup
 from tests.helpers.lifetime_cleanup import ExternalWatchdog
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
 
 _PIDFDS_AVAILABLE = hasattr(os, "pidfd_open") and hasattr(signal, "pidfd_send_signal")
 
@@ -44,17 +48,22 @@ _FORKING_SCRIPT = (
 )
 
 
-def _spawn_zombie_descendant() -> tuple[subprocess.Popen[bytes], int]:
-    """Start a child that forks a descendant which exits unreaped."""
-    child = subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv runs a literal script.
+@contextlib.contextmanager
+def _zombie_descendant() -> cabc.Iterator[tuple[subprocess.Popen[bytes], int]]:
+    """Run a child that forks a descendant which exits unreaped."""
+    with subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv runs a literal script.
         [sys.executable, "-c", _FORKING_SCRIPT],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
-    )
-    assert child.stdout is not None, "the forking child must expose its pipe"
-    descendant = int(child.stdout.readline())
-    child.stdout.close()
-    return child, descendant
+    ) as child:
+        assert child.stdout is not None, "the forking child must expose its pipe"
+        descendant = int(child.stdout.readline())
+        child.stdout.close()
+        try:
+            yield child, descendant
+        finally:
+            if child.poll() is None:
+                child.kill()
 
 
 def _stop_and_reap(child: subprocess.Popen[bytes]) -> None:
@@ -181,28 +190,24 @@ def test_exit_survivor_cleanup_kills_through_the_pidfd(
 )
 def test_a_descendant_zombie_counts_as_stopped() -> None:
     """An unreaped descendant zombie must not fail the guard."""
-    child, descendant = _spawn_zombie_descendant()
-    try:
-        with ExternalWatchdog(30.0, context="descendant zombie") as guard:
-            guard.record(descendant, owned=False)
-            assert guard._has_stopped(descendant), (
-                "an orphaned descendant's zombie must count as stopped"
-            )
-    finally:
-        _stop_and_reap(child)
+    with (
+        _zombie_descendant() as (_child, descendant),
+        ExternalWatchdog(30.0, context="descendant zombie") as guard,
+    ):
+        guard.record(descendant, owned=False)
+        assert guard._has_stopped(descendant), (
+            "an orphaned descendant's zombie must count as stopped"
+        )
 
 
 def test_an_unreaped_direct_child_still_fails_the_guard() -> None:
     """A direct child must disappear; its zombie is still a reaping defect."""
-    child = subprocess.Popen([sys.executable, "-c", "pass"])
-    try:
-        with (
-            pytest.raises(AssertionError, match="survived owned cleanup"),
-            ExternalWatchdog(30.0, context="direct zombie") as guard,
-        ):
-            guard.record(child.pid)
-    finally:
-        child.wait(timeout=10)
+    with (
+        subprocess.Popen([sys.executable, "-c", "pass"]) as child,
+        pytest.raises(AssertionError, match="survived owned cleanup"),
+        ExternalWatchdog(30.0, context="direct zombie") as guard,
+    ):
+        guard.record(child.pid)
 
 
 def test_a_pid_recorded_after_expiry_is_killed(
@@ -243,7 +248,7 @@ def test_expiry_refuses_to_signal_without_an_identity_safe_handle(
     ):
         _expire_without_a_pidfd(guard)
     assert "4321" in str(caught.value), "the refusal must name the recorded PID"
-    assert killed == [], "no numeric PID may be signalled without a safe handle"
+    assert not killed, "no numeric PID may be signalled without a safe handle"
 
 
 def test_survivor_cleanup_refuses_to_signal_without_a_safe_handle(
@@ -264,4 +269,4 @@ def test_survivor_cleanup_refuses_to_signal_without_a_safe_handle(
     ):
         guard.record(4321)
     assert "4321" in str(caught.value), "the refusal must name the recorded PID"
-    assert killed == [], "no numeric PID may be signalled without a safe handle"
+    assert not killed, "no numeric PID may be signalled without a safe handle"

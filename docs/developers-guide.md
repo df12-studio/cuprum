@@ -10962,12 +10962,12 @@ without changing a public signature:
 
 The recipe's tests are split by responsibility. The composition and its join
 and precedence helpers live in `cuprum/unittests/_lifetime_budget_support.py`
-(`_bounded`, `_run_bounded`, the `_race_*`/`_join_*` helpers, and the
-watchdog's `_remaining_budget`, `_wait_within_budget`, and `_start_watchdog`,
-which read the budget when the watchdog coroutine starts). The
-process-level guard lives in `tests/helpers/lifetime_cleanup.py`, which owns
-`ExternalWatchdog`, `assert_owned_cleanup`, and `loop_task_exception_recorder`.
-The real-child recipe and compatibility cases are in
+(`_bounded`, `_run_bounded`, the `_race_*`/`_join_*` helpers, and the watchdog's
+`_remaining_budget`, `_wait_within_budget`, and `_start_watchdog`, which read
+the budget when the watchdog coroutine starts). The process-level guard lives in
+`tests/helpers/lifetime_cleanup.py`, which owns `ExternalWatchdog`,
+`assert_owned_cleanup`, and `loop_task_exception_recorder`. The real-child
+recipe and compatibility cases are in
 `test_running_command_lifetime_budget.py`; the deterministic race outcomes in
 `test_running_command_lifetime_budget_doubles.py`; the cancellation orderings in
 `test_running_command_lifetime_budget_cancellation.py`; the injected stop and
