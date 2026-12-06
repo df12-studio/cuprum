@@ -32,6 +32,7 @@ from cuprum._subprocess_stream_run import _run_subprocess_with_streams
 if typ.TYPE_CHECKING:
     import contextlib
 
+    from cuprum._reclaim_reporting import _ReclaimFailure
     from cuprum._subprocess_execution import _SubprocessExecution
     from cuprum._subprocess_wait_types import _StreamConsumerTask
 
@@ -287,15 +288,9 @@ async def _cleanup(state: _State, *args: object) -> None:
     state.cleaned.append(handed)
 
 
-def _report(
-    state: _State,
-    *_owner: object,
-    operation: str,
-    error: BaseException,
-) -> None:
+def _report(state: _State, failure: _ReclaimFailure) -> None:
     """Record the operation a suppressed failure was attributed to."""
-    del error
-    state.reported.append(operation)
+    state.reported.append(failure.operation)
 
 
 def _install(stack: contextlib.ExitStack, state: _State) -> None:

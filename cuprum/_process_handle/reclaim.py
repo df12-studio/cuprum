@@ -14,9 +14,73 @@ import typing as typ
 if typ.TYPE_CHECKING:
     import asyncio
 
+    from cuprum._reclaim_reporting import _ReclaimFailure
     from cuprum._subprocess_spawn import _SubprocessExecution
 
 __all__ = ["_reclaim_failed_start"]
+
+
+def _note_failed_step(
+    failure: _ReclaimFailure,
+    startup_error: BaseException,
+) -> None:
+    """Note one failed reclaim step on the startup error and report it."""
+    from cuprum._reclaim_reporting import _report_reclaim_failure
+
+    startup_error.add_note(f"failed-start reclaim raised {failure.error!r}")
+    _report_reclaim_failure(failure)
+
+
+async def _reclaim_steps(
+    process: asyncio.subprocess.Process,
+    execution: _SubprocessExecution,
+    startup_error: BaseException,
+    operation_name: str,
+) -> None:
+    """Terminate the child and release its transports, reporting each failure.
+
+    The transport release runs even when the stop failed, and each failure is
+    noted on *startup_error* rather than raised: the error the start is already
+    unwinding is the outcome, and a child or descriptor that survived the
+    reclaim is still visible on the reclaim channel.
+    """
+    from cuprum._process_handle.control import _terminate_shielded
+    from cuprum._reclaim_reporting import _ReclaimFailure
+    from cuprum._subprocess_startup_abandon import _release_output_transports
+
+    try:
+        try:
+            await _terminate_shielded(
+                process,
+                execution.ctx.cancel_grace,
+                owns_group=execution.owns_process_group,
+                observation=execution.observation,
+            )
+        except Exception as error:  # ruff: ignore[blind-except] - reported and noted; the startup error is the outcome
+            _note_failed_step(
+                _ReclaimFailure(
+                    process,
+                    execution,
+                    operation="terminate",
+                    error=error,
+                    start_operation=operation_name,
+                ),
+                startup_error,
+            )
+    finally:
+        try:
+            await _release_output_transports(process, execution)
+        except Exception as error:  # ruff: ignore[blind-except] - reported and noted; the startup error is the outcome
+            _note_failed_step(
+                _ReclaimFailure(
+                    process,
+                    execution,
+                    operation="transport_close",
+                    error=error,
+                    start_operation=operation_name,
+                ),
+                startup_error,
+            )
 
 
 async def _reclaim_failed_start(
@@ -60,43 +124,11 @@ async def _reclaim_failed_start(
     operation_name : str
         The bounded public operation name for the log record.
     """
-    from cuprum._process_handle.control import _terminate_shielded
     from cuprum._process_lifecycle import _shielded_cleanup
-    from cuprum._reclaim_reporting import _report_reclaim_failure
-    from cuprum._subprocess_startup_abandon import _release_output_transports
-
-    def report_step(
-        operation: typ.Literal["terminate", "transport_close"],
-        error: BaseException,
-    ) -> None:
-        """Note and report one failed reclaim step without raising it."""
-        startup_error.add_note(f"failed-start reclaim raised {error!r}")
-        _report_reclaim_failure(
-            process,
-            execution,
-            operation=operation,
-            error=error,
-            start_operation=operation_name,
-        )
-
-    async def reclaim() -> None:
-        try:
-            try:
-                await _terminate_shielded(
-                    process,
-                    execution.ctx.cancel_grace,
-                    owns_group=execution.owns_process_group,
-                    observation=execution.observation,
-                )
-            except Exception as error:  # ruff: ignore[blind-except] - reported and noted; the startup error is the outcome
-                report_step("terminate", error)
-        finally:
-            try:
-                await _release_output_transports(process, execution)
-            except Exception as error:  # ruff: ignore[blind-except] - reported and noted; the startup error is the outcome
-                report_step("transport_close", error)
 
     try:
-        await _shielded_cleanup(reclaim())
+        await _shielded_cleanup(
+            _reclaim_steps(process, execution, startup_error, operation_name)
+        )
     except Exception as reclaim_error:  # ruff: ignore[blind-except] - any cleanup failure is noted; the startup error is the outcome
         startup_error.add_note(f"failed-start reclaim raised {reclaim_error!r}")

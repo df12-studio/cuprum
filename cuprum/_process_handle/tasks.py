@@ -177,6 +177,36 @@ async def _attach_handle_tasks(
     return await _attach_run_tasks(process, execution, live=live)
 
 
+async def _announce_and_attach(
+    process: asyncio.subprocess.Process,
+    execution: _SubprocessExecution,
+    live: _LiveStreamSinks | None,
+) -> _RunTaskOwnership:
+    """Announce the child and attach its tasks, reclaiming it on any failure.
+
+    Attaching is inside the guard for the same reason the emission is: a child
+    nobody is driving — no writer started, or consumers nobody has been told
+    about — is still a child nobody would reap. The operation name the reclaim
+    records is chosen here, where the caller's live-stream intent is known.
+
+    Returns
+    -------
+    _RunTaskOwnership
+        The writer and consumers, with their reconciliation record.
+    """
+    try:
+        execution.observation.emit("start", _EventDetails(pid=process.pid))
+        return await _attach_handle_tasks(process, execution, live)
+    except BaseException as startup_error:
+        await _reclaim_failed_start(
+            process,
+            execution,
+            startup_error,
+            operation_name="start_bytes" if live is not None else "start",
+        )
+        raise
+
+
 async def _start_handle_run(
     execution: _SubprocessExecution,
     tracking: _ExecutionTracking,
@@ -199,11 +229,11 @@ async def _start_handle_run(
     the child is never running without a stamped record and an announced PID to
     match it. The two steps that can fail once the child exists — emitting that
     event, and attaching the tasks that drive its streams — are both inside the
-    guard, and the termination path in ``cuprum._process_handle.control``
-    reclaims the child before either failure propagates. A child nobody has
-    been told about is still a child nobody would reap, and a child whose
-    streams nobody attached is in the same position: this function is the only
-    place that holds both facts at once, so this is where they are owned.
+    guard in :func:`_announce_and_attach`, which reclaims the child before
+    either failure propagates. A child nobody has been told about is still a
+    child nobody would reap, and a child whose streams nobody attached is in the
+    same position: that helper is the one place holding both facts at once, so
+    this is where they are owned.
 
     Parameters
     ----------
@@ -232,23 +262,7 @@ async def _start_handle_run(
     """  # ruff: ignore[docstring-extraneous-exception] - the guard re-raises whatever the emission or the attachment raised
     start = _sample_handle_start(execution)
     process = await _spawn_subprocess(start.execution)
-    try:
-        start.execution.observation.emit(
-            "start",
-            _EventDetails(pid=process.pid),
-        )
-        ownership = await _attach_handle_tasks(process, start.execution, live)
-    except BaseException as startup_error:
-        # Attaching is inside the guard for the same reason the emission is:
-        # a child nobody is driving — no writer started, or consumers nobody
-        # has been told about — is still a child nobody would reap.
-        await _reclaim_failed_start(
-            process,
-            start.execution,
-            startup_error,
-            operation_name="start_bytes" if live is not None else "start",
-        )
-        raise
+    ownership = await _announce_and_attach(process, start.execution, live)
     return _HandleRun(
         process=process,
         execution=start.execution,

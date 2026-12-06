@@ -196,11 +196,12 @@ def test_a_rescued_scenario_collects_output_that_does_close() -> None:
     )
 
 
-@pytest.mark.timeout(10)
-def test_an_interrupted_supervision_still_rescues_the_session(
+def _interrupted_rescue(
     monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A KeyboardInterrupt must still stop and collect the scenario."""
+    *,
+    abandoned: bool,
+) -> list[typ.Any]:
+    """Interrupt a supervision and return the rescue calls it made."""
     calls: list[typ.Any] = []
 
     class _InterruptedProcess:
@@ -225,9 +226,9 @@ def test_an_interrupted_supervision_still_rescues_the_session(
     )
 
     def collect(_process: object) -> tuple[str, str, bool]:
-        """Report a collection that finished within the bound."""
+        """Report the collection outcome the case asks for."""
         calls.append("collected")
-        return "", "", False
+        return "", "", abandoned
 
     monkeypatch.setattr(_supervised, "_collect_after_kill", collect)
     monkeypatch.setattr(
@@ -237,62 +238,47 @@ def test_an_interrupted_supervision_still_rescues_the_session(
     )
     with pytest.raises(KeyboardInterrupt):
         _supervised.run_scenario("interrupted")
-    assert calls == [
-        ("communicate", 20.0),
-        "killed",
-        "reclaimed",
-        "collected",
-        "closed",
-    ], f"an interrupted supervision must rescue the session, got {calls!r}"
+    return calls
 
 
 @pytest.mark.timeout(10)
-def test_an_interrupted_supervision_keeps_abandoned_pipes_open(
+@pytest.mark.parametrize(
+    ("abandoned", "expected"),
+    [
+        pytest.param(
+            False,
+            [
+                ("communicate", 20.0),
+                "killed",
+                "reclaimed",
+                "collected",
+                "closed",
+            ],
+            id="collected",
+        ),
+        pytest.param(
+            True,
+            [
+                ("communicate", 20.0),
+                "killed",
+                "reclaimed",
+                "collected",
+            ],
+            id="abandoned",
+        ),
+    ],
+)
+def test_an_interrupted_supervision_rescues_the_session(
     monkeypatch: pytest.MonkeyPatch,
+    abandoned: bool,
+    expected: list[typ.Any],
 ) -> None:
-    """An interrupted rescue that cannot collect must not close its pipes."""
-    calls: list[typ.Any] = []
-
-    class _InterruptedProcess:
-        """A process double whose collection is interrupted."""
-
-        def communicate(self, timeout: float | None = None) -> object:
-            """Report the interruption before collecting anything."""
-            calls.append(("communicate", timeout))
-            raise KeyboardInterrupt
-
-    process = typ.cast("subprocess.Popen[str]", _InterruptedProcess())
-    monkeypatch.setattr(subprocess, "Popen", lambda *_args, **_kwargs: process)
-    monkeypatch.setattr(
-        _supervised,
-        "_kill_session",
-        lambda _process: calls.append("killed"),
+    """An interruption rescues the session and never closes abandoned pipes."""
+    calls = _interrupted_rescue(monkeypatch, abandoned=abandoned)
+    assert calls == expected, (
+        f"an interruption must rescue the session (abandoned={abandoned}), "
+        f"got {calls!r}"
     )
-    monkeypatch.setattr(
-        _supervised,
-        "_reclaim_owned_group",
-        lambda _marker_dir: calls.append("reclaimed"),
-    )
-
-    def abandon(_process: object) -> tuple[str, str, bool]:
-        """Report a collection that outlived its bound."""
-        calls.append("collected")
-        return "", "", True
-
-    monkeypatch.setattr(_supervised, "_collect_after_kill", abandon)
-    monkeypatch.setattr(
-        _supervised,
-        "_close_after_collection",
-        lambda _process: calls.append("closed"),
-    )
-    with pytest.raises(KeyboardInterrupt):
-        _supervised.run_scenario("interrupted")
-    assert calls == [
-        ("communicate", 20.0),
-        "killed",
-        "reclaimed",
-        "collected",
-    ], f"abandoned pipes must stay open on interruption, got {calls!r}"
 
 
 @pytest.mark.skipif(os.name != "posix", reason="the ps fallback is POSIX-only")

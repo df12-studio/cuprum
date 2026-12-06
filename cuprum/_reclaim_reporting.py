@@ -85,14 +85,24 @@ def _teardown_operation_label(operation: object) -> str:
     return _TEARDOWN_OPERATION_FALLBACK
 
 
-def _emit_reclaim_log(  # ruff: ignore[too-many-arguments] - the five facts are the record's whole content; bundling them into a one-use record would hide each field's provenance.
-    *,
-    exec_id: str,
-    pid: int | None,
-    operation: _ReclaimOperation,
-    error_type: str,
-    start_operation: str | None = None,
-) -> None:
+class _ReclaimFailure(typ.NamedTuple):
+    """One suppressed reclaim failure, as reported on both channels.
+
+    The five facts travel together because every report needs all of them and
+    none is meaningful alone: which run and child, which step failed, the
+    failure itself, and — when the caller has one — the public start operation
+    being reclaimed. Bundling them keeps both reporting functions inside the
+    repository's argument limit without inventing a generic utility.
+    """
+
+    process: asyncio.subprocess.Process
+    execution: _SubprocessExecution
+    operation: _ReclaimOperation
+    error: BaseException
+    start_operation: str | None = None
+
+
+def _emit_reclaim_log(failure: _ReclaimFailure) -> None:
     """Emit the structured log record for a suppressed reclaim failure.
 
     Telemetry is strictly best-effort: a misconfigured handler that raises must
@@ -101,79 +111,58 @@ def _emit_reclaim_log(  # ruff: ignore[too-many-arguments] - the five facts are 
     because it derives from ``BaseException``; this body has no ``await``, so
     the reachable case is a handler that raises it.
 
-    *start_operation* names the public operation whose start was being
+    ``start_operation`` names the public operation whose start was being
     reclaimed when the step failed (``start_bytes`` for a byte handle). It is a
     bounded literal at every call site, like the reclaim categories, and it
     travels only on the log record: the ``teardown_error`` event keeps its
     existing step vocabulary.
     """
+    exec_id = str(failure.execution.observation.exec_id)
+    error_type = type(failure.error).__name__
     with contextlib.suppress(Exception, asyncio.CancelledError):
         _LOGGER.warning(
             "subprocess_reclaim_failed exec_id=%s pid=%s operation=%s "
             "start_operation=%s error=%s",
             exec_id,
-            pid,
-            operation,
-            start_operation,
+            failure.process.pid,
+            failure.operation,
+            failure.start_operation,
             error_type,
             extra={
                 "cuprum_exec_id": exec_id,
-                "cuprum_pid": pid,
-                "cuprum_operation": operation,
-                "cuprum_start_operation": start_operation,
+                "cuprum_pid": failure.process.pid,
+                "cuprum_operation": failure.operation,
+                "cuprum_start_operation": failure.start_operation,
                 "cuprum_error_type": error_type,
             },
         )
 
 
-def _report_reclaim_failure(  # ruff: ignore[too-many-arguments] - the process, run, stage, error, and start operation are the five facts the record names; grouping them would create a record used once.
-    process: asyncio.subprocess.Process,
-    execution: _SubprocessExecution,
-    *,
-    operation: _ReclaimOperation,
-    error: BaseException,
-    start_operation: str | None = None,
-) -> None:
+def _report_reclaim_failure(failure: _ReclaimFailure) -> None:
     """Report one suppressed reclaim failure without displacing the caller's.
 
     Parameters
     ----------
-    process : asyncio.subprocess.Process
-        The child the reclaim was releasing; its pid correlates the record
-        with the ``start`` event the run already emitted.
-    execution : _SubprocessExecution
-        The run's bundle, read for the observation that carries the execution
-        id and receives the ``teardown_error`` event.
-    operation : _ReclaimOperation
-        The bounded category of the step that failed.
-    error : BaseException
-        The failure being suppressed. Only its class name is recorded, so a
-        message carrying a path or command payload never reaches a log.
-    start_operation : str | None, default=None
-        The public operation whose start was being reclaimed, when the caller
-        has one to name.
+    failure : _ReclaimFailure
+        The run, child, stage, error, and optional start operation to report.
+        Only the error's class name is recorded, so a message carrying a path
+        or command payload never reaches a log.
     """
-    error_type = type(error).__name__
-    _emit_reclaim_log(
-        exec_id=str(execution.observation.exec_id),
-        pid=process.pid,
-        operation=operation,
-        error_type=error_type,
-        start_operation=start_operation,
-    )
+    _emit_reclaim_log(failure)
     _safe_emit(
-        execution.observation,
+        failure.execution.observation,
         "teardown_error",
         _EventDetails(
-            pid=process.pid,
-            operation=operation,
-            error_type=error_type,
+            pid=failure.process.pid,
+            operation=failure.operation,
+            error_type=type(failure.error).__name__,
         ),
     )
 
 
 __all__ = [
     "_TEARDOWN_OPERATIONS",
+    "_ReclaimFailure",
     "_ReclaimOperation",
     "_report_reclaim_failure",
     "_teardown_operation_label",

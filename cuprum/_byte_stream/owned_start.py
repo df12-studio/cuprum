@@ -40,6 +40,8 @@ from cuprum.sh.output import (
 from cuprum.sh.stdio import StdioTarget
 
 if typ.TYPE_CHECKING:
+    from cuprum._byte_stream.wiring import _ByteStreams
+    from cuprum._process_handle.tasks import _HandleRun
     from cuprum.sh import SafeCmd
 
 __all__ = ["_OwnedBytesStart"]
@@ -108,6 +110,25 @@ def _bytes_execution_state(
         capture_bytes=True,
         live_streams=True,
     )
+
+
+def _bind_live_streams(run: _HandleRun, streams: _ByteStreams) -> _ByteStreams:
+    """Stamp the run's execution id and bind its stop to this child.
+
+    The execution id is minted while the run is prepared, after the queues
+    exist, so it is stamped here. The queues, readers, and stop request are the
+    same objects, so the handle and its settlement share them.
+
+    Returns
+    -------
+    _ByteStreams
+        The bundle a ``RunningBytesCommand`` takes ownership of.
+    """
+    stamped = dc.replace(streams, exec_id=str(run.execution.observation.exec_id))
+    # Bound after the spawn because the stop needs the run; a failure that
+    # arrived before this line sets its request and is started by bind().
+    stamped.stop.bind(functools.partial(_stop_failed_child, run, stamped))
+    return stamped
 
 
 class _OwnedBytesStart:
@@ -197,14 +218,4 @@ class _OwnedBytesStart:
             _resolve_timeout(timeout=timeout, context=context),
         )
         run = await _spawn_owned_run(cmd, state, live=streams.sinks)
-        # Stamped after the spawn because the execution id is minted while the
-        # run is prepared; the queues, readers, and stop request are the same
-        # objects, so the handle and its settlement share them.
-        streams = dc.replace(
-            streams,
-            exec_id=str(run.execution.observation.exec_id),
-        )
-        # Bound after the spawn because the stop needs the run; a failure that
-        # arrived before this line sets its request and is started by bind().
-        streams.stop.bind(functools.partial(_stop_failed_child, run, streams))
-        return RunningBytesCommand(run, streams)
+        return RunningBytesCommand(run, _bind_live_streams(run, streams))

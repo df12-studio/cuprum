@@ -27,6 +27,8 @@ if typ.TYPE_CHECKING:
 
     import pytest
 
+    from cuprum._reclaim_reporting import _ReclaimFailure
+
 
 def _fake_process() -> asyncio.subprocess.Process:
     """Return the minimum the settle step reads from a child."""
@@ -48,15 +50,9 @@ def _record_reports(
     """
     reported: list[tuple[str, BaseException]] = []
 
-    def report(
-        _process: object,
-        _execution: object,
-        *,
-        operation: str,
-        error: BaseException,
-    ) -> None:
+    def report(failure: _ReclaimFailure) -> None:
         """Record the attributed operation and the suppressed error."""
-        reported.append((operation, error))
+        reported.append((failure.operation, failure.error))
 
     monkeypatch.setattr(reclaim, "_report_reclaim_failure", report)
     return reported
