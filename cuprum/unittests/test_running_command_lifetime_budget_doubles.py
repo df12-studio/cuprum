@@ -13,6 +13,7 @@ so every case drives the published recipe and only the child is a double.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 
 import pytest
@@ -400,6 +401,78 @@ def test_caller_cancellation_coinciding_with_the_interaction_is_recorded() -> No
             assert handle.result is not None
             assert handle.result.exit_code == _TERMINATED
             assert_owned_cleanup(loop_messages)
+
+    asyncio.run(run_case())
+
+
+def test_a_kept_interaction_cancelled_independently_is_not_success() -> None:
+    """An interaction that cancels itself after settlement is not a success.
+
+    The watchdog returns the recorded result while the interaction is still
+    running, so the composition keeps and joins it. The interaction then ends
+    on its own as cancelled. That outcome must reach the caller rather than
+    being reported as a ``None`` success.
+    """
+    process = _StubProcess()
+
+    async def run_case() -> None:
+        """Cancel the interaction itself after the watchdog completes."""
+        with loop_task_exception_recorder() as loop_messages:
+            handle = _handle(process, _StubRunConfig(grace=0.1))
+            interacting = asyncio.Event()
+            release = asyncio.Event()
+
+            async def interact() -> None:
+                """Block until released, then cancel this task."""
+                interacting.set()
+                await release.wait()
+                current = asyncio.current_task()
+                assert current is not None
+                current.cancel()
+                await asyncio.Event().wait()
+
+            task = asyncio.create_task(
+                _bounded(handle, time.monotonic() + 30.0, interact)
+            )
+            await interacting.wait()
+            await handle.terminate()
+            release.set()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, timeout=2.0)
+            assert handle.result is not None
+            assert handle.result.exit_code == _TERMINATED
+            assert_owned_cleanup(loop_messages)
+
+    asyncio.run(run_case())
+
+
+def test_a_previous_cancellation_count_is_not_a_new_cancellation() -> None:
+    """A kept cancellation count is not read as a fresh caller cancellation.
+
+    The rule is the baseline comparison, so it is exercised directly: a count
+    that is already at the baseline is history the caller kept, and only a
+    count above it is a cancellation delivered during this join.
+    """
+    from cuprum.unittests._lifetime_budget_support import (
+        _cancellation_count,
+        _is_new_caller_cancellation,
+    )
+
+    async def run_case() -> None:
+        """Compare the running count against baselines on either side of it."""
+        current = asyncio.current_task()
+        assert current is not None
+        current.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.sleep(0)
+        kept = _cancellation_count()
+        assert kept > 0, "the test must keep a cancellation count"
+        assert not _is_new_caller_cancellation(kept), (
+            "a count already at the baseline is kept history, not a new request"
+        )
+        assert _is_new_caller_cancellation(kept - 1), (
+            "a count above the baseline is a cancellation delivered during the join"
+        )
 
     asyncio.run(run_case())
 

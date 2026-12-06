@@ -113,22 +113,35 @@ def _remaining_budget(
     return max(0.0, deadline - clock())
 
 
-def _caller_cancelled() -> bool:
-    """Whether the current task has an outstanding cancellation request.
+def _cancellation_count() -> int:
+    """Return the current task's outstanding cancellation count.
 
-    ``Task.cancelling()`` is the only reliable witness when the awaited task
-    finishes as cancelled at the same instant the caller's cancellation is
-    delivered: the surfaced ``CancelledError`` alone cannot say which source it
-    came from.
+    Returns
+    -------
+    int
+        ``Task.cancelling()`` for the running task, or ``0`` when there is no
+        running task to ask.
+    """
+    current = asyncio.current_task()
+    return 0 if current is None else current.cancelling()
+
+
+def _is_new_caller_cancellation(baseline: int) -> bool:
+    """Whether a caller cancellation arrived after *baseline* was sampled.
+
+    The baseline is taken before the join. A count above it is a cancellation
+    delivered during this join; a count already at or above it is history the
+    caller has kept, not a fresh request. ``Task.cancelling()`` is the only
+    witness when the awaited task finishes as cancelled at the same instant the
+    caller's cancellation is delivered, because the surfaced ``CancelledError``
+    alone cannot say which source it came from.
 
     Returns
     -------
     bool
-        ``True`` when this task has been asked to cancel and has not yet
-        cleared the request.
+        ``True`` when the running task has been cancelled since *baseline*.
     """
-    current = asyncio.current_task()
-    return current is not None and current.cancelling() > 0
+    return _cancellation_count() > baseline
 
 
 async def _absorb_shielded[T](
@@ -139,8 +152,9 @@ async def _absorb_shielded[T](
 
     The loop re-enters ``asyncio.shield`` after every cancellation, so a second
     request cannot leave the task unobserved while it is still unwinding. A
-    caller cancellation is recorded even when the task finishes as cancelled at
-    the same instant; the task's own cancellation alone is not recorded. A
+    caller cancellation delivered during this join is recorded even when the
+    task finishes as cancelled at the same instant; a count the caller kept
+    from before the join, and the task's own cancellation, are not recorded. A
     failure the task itself raised ends the loop; the caller reads it from the
     task rather than receiving it here, because the documented precedence has
     to weigh it against the block's error.
@@ -150,11 +164,12 @@ async def _absorb_shielded[T](
     asyncio.CancelledError | None
         The first caller cancellation absorbed.
     """
+    baseline = _cancellation_count()
     while not task.done():
         try:
             await asyncio.shield(task)
         except asyncio.CancelledError as exc:
-            if _caller_cancelled():
+            if _is_new_caller_cancellation(baseline):
                 cancellation = cancellation or exc
             if task.cancelled():
                 break
@@ -221,6 +236,7 @@ class _RaceOutcome[T]:
     value: T | None
     cancellation: asyncio.CancelledError | None
     block_error: BaseException | None
+    kept_cancelled: bool = False
 
 
 async def _reap_interaction[T](
@@ -273,6 +289,17 @@ def _cancel_unless_already(
         _cancel_pending(interaction)
 
 
+def _ended_cancelled(interaction: asyncio.Task[typ.Any] | None) -> bool:
+    """Whether *interaction* finished as cancelled.
+
+    Returns
+    -------
+    bool
+        ``True`` when the task exists and reports a cancellation.
+    """
+    return interaction is not None and interaction.cancelled()
+
+
 async def _race_interaction[T](
     handle: RunningCommand,
     watchdog: asyncio.Task[CommandResult],
@@ -296,6 +323,7 @@ async def _race_interaction[T](
     value: T | None = None
     keep_interaction = False
     interaction_cancelled = False
+    kept_cancelled = False
     try:
         async with handle:
             interaction = asyncio.create_task(interact())
@@ -327,9 +355,14 @@ async def _race_interaction[T](
         cancellation,
         block_error,
     )
-    if value is None:
+    if keep_interaction and _ended_cancelled(interaction):
+        # The composition did not cancel it: the interaction ended on its own
+        # as cancelled. That is an outcome, not a successful value, so it is
+        # returned as the block error rather than as ``None`` success.
+        kept_cancelled = True
+    if value is None and not kept_cancelled:
         value = reaped
-    return _RaceOutcome(value, cancellation, block_error)
+    return _RaceOutcome(value, cancellation, block_error, kept_cancelled)
 
 
 def _start_watchdog(
@@ -374,6 +407,8 @@ async def _run_watchdog[T](
     """Run the race, join the watchdog, and apply the documented precedence."""
     outcome = await _race_interaction(handle, watchdog, interact)
     cancellation, expiry = await _join_task(watchdog, outcome.cancellation)
+    if outcome.kept_cancelled:
+        raise asyncio.CancelledError
     _raise_for_outcome(cancellation, outcome.block_error, expiry)
     return typ.cast("T", outcome.value)
 

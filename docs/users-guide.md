@@ -1981,19 +1981,20 @@ async def _join(task, cancellation):
     return cancellation, task.exception()
 
 
-def _caller_cancelled():
-    """Whether this task has an outstanding cancellation request."""
+def _cancellation_count():
+    """Return this task's outstanding cancellation count."""
     current = asyncio.current_task()
-    return current is not None and current.cancelling() > 0
+    return 0 if current is None else current.cancelling()
 
 
 async def _reap(task, cancellation):
     """Join an already-cancelled task, returning any unwinding failure."""
+    baseline = _cancellation_count()
     while not task.done():
         try:
             await asyncio.shield(task)
         except asyncio.CancelledError as exc:
-            if _caller_cancelled():
+            if _cancellation_count() > baseline:
                 cancellation = cancellation or exc
             if task.cancelled():
                 break
@@ -2060,6 +2061,9 @@ async def _bounded(handle, deadline, interact):
         cancellation, reaped = await _reap(interaction, cancellation)
         if block_error is None and reaped is not None:
             block_error = reaped
+        if keep_interaction and interaction.cancelled():
+            # Kept, yet ended on its own as cancelled: an outcome, not success.
+            raise asyncio.CancelledError
         if (
             value is None
             and interaction.done()
@@ -2203,14 +2207,17 @@ its own `TimeoutExpired`. The interaction must finish once the child has
 settled: the join is cancellation-resistant, so a caller that cannot guarantee
 that must bound the interaction itself. Neither the context exit nor the outer
 cancellation handler cancels the interaction a second time. When the caller's
-cancellation coincides with the interaction finishing as cancelled,
-`Task.cancelling()` distinguishes them, so the caller's cancellation is still
-the one raised. The example joins the watchdog through cancellation, retrying
-`asyncio.shield` until the task is done, and applies this precedence: the
-caller's cancellation, then the lifetime `TimeoutExpired` (with a block error
-chained as its cause), then the block error, then any other watchdog failure.
-Leaving the `async with` block remains the cleanup guarantee; the watchdog is
-merely one more caller of the same settlement.
+cancellation coincides with the interaction finishing as cancelled, a
+cancellation count sampled before the join distinguishes them, so a
+cancellation delivered during the join is still the one raised, and a count the
+caller already kept is not mistaken for a new one. A kept interaction that ends
+on its own as cancelled is an outcome, not a successful value. The example
+joins the watchdog through cancellation, retrying `asyncio.shield` until the
+task is done, and applies this precedence: the caller's cancellation, then the
+lifetime `TimeoutExpired` (with a block error chained as its cause), then the
+block error, then any other watchdog failure. Leaving the `async with` block
+remains the cleanup guarantee; the watchdog is merely one more caller of the
+same settlement.
 
 The budget is a stop deadline for a child that is still running, not a minimum
 lifetime: early completion can stop the child sooner, and cleanup can finish

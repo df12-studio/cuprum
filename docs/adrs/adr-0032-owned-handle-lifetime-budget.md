@@ -182,8 +182,11 @@ handler cancels the interaction a second time, because a second cancellation
 would interrupt a cleanup that is still unwinding and could discard the failure
 it was about to raise. A caller cancellation still reaches the caller after
 both tasks are joined, including when it coincides with the interaction
-finishing as cancelled: `Task.cancelling()` is the witness, because the surfaced
-`CancelledError` alone cannot distinguish the two sources.
+finishing as cancelled: a `Task.cancelling()` count sampled before the join is
+the witness, because the surfaced `CancelledError` alone cannot distinguish the
+two sources, and a count the caller already kept is history rather than a new
+request. A kept interaction that ends on its own as cancelled is an outcome,
+not a successful value.
 
 ### Overshoot and containment
 
