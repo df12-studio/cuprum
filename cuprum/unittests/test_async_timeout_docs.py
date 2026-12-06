@@ -17,7 +17,7 @@ from tests.helpers.docs import assert_documents
 
 _DEV_GUIDE = "docs/developers-guide.md"
 _ADR_007 = "docs/adrs/adr-0007-subprocess-execution-module-boundaries.md"
-_ADR_032 = "docs/adrs/adr-0032-owned-handle-lifetime-budget.md"
+_ADR_033 = "docs/adrs/adr-0033-owned-handle-lifetime-budget.md"
 
 _ASYNC_POLICY_HEADING = "Ruff `ASYNC` (flake8-async) policy"
 _TIMEOUT_OBSERVABILITY_HEADING = "Subprocess timeout observability"
@@ -307,7 +307,7 @@ def test_users_guide_documents_timeout_metrics(
         "end-of-file",
         "wall-clock promise",
         "asyncio.timeout",
-        "[ADR-032](adrs/adr-0032-owned-handle-lifetime-budget.md)",
+        "[ADR-033](adrs/adr-0033-owned-handle-lifetime-budget.md)",
     ],
 )
 def test_users_guide_documents_owned_handle_lifetime_budget(
@@ -340,8 +340,8 @@ def test_users_guide_documents_owned_handle_lifetime_budget(
     ],
 )
 def test_adr_032_documents_the_lifetime_budget_contract(term: str) -> None:
-    """ADR-032 must record the deadline, observation, limits, and rejections."""
-    assert_documents(read_doc(_ADR_032), term)
+    """ADR-033 must record the deadline, observation, limits, and rejections."""
+    assert_documents(read_doc(_ADR_033), term)
 
 
 @pytest.mark.parametrize(

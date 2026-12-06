@@ -2273,7 +2273,7 @@ than only stopping the child, losing the interaction's partial state and the
 distinction between expiry and interaction failure.
 
 The composition is recorded in
-[ADR-032](adrs/adr-0032-owned-handle-lifetime-budget.md). It is a documented
+[ADR-033](adrs/adr-0033-owned-handle-lifetime-budget.md). It is a documented
 use of the existing wait, not a new lifetime option on `start()`; the
 wait-relative contract above is unchanged.
 

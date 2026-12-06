@@ -10937,7 +10937,7 @@ the aggregate fallback unreachable rather than measuring it late.
 **The published lifetime-budget recipe depends on four handle guarantees.** The
 recipe is a caller-owned watchdog that calls `wait(timeout=remaining)` against
 a deadline sampled before `start()`; it is stated in
-[ADR-032](adrs/adr-0032-owned-handle-lifetime-budget.md) and tested in
+[ADR-033](adrs/adr-0033-owned-handle-lifetime-budget.md) and tested in
 `cuprum/unittests/test_running_command_lifetime_budget.py`. Because it adds no
 runtime API, changing any of the four below can break a documented contract
 without changing a public signature:
