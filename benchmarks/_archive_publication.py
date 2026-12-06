@@ -25,6 +25,7 @@ from benchmarks._archive_cleanup import (
     remove_prepared_temps,
 )
 from benchmarks._archive_manifests import (
+    existing_backups,
     update_backup_manifest,
     write_backup_manifest,
     write_unresolved_manifest,
@@ -40,7 +41,16 @@ if typ.TYPE_CHECKING:
 
 
 class RollbackIncompleteError(RuntimeError):
-    """Publication rollback could not restore every destination."""
+    """Publication rollback could not restore every destination.
+
+    Attributes
+    ----------
+    staging_dir : pathlib.Path
+        Staging directory retaining the recovery manifests.
+    unresolved : tuple[pathlib.Path, ...]
+        Outputs whose removal or ownership could not be settled; these are
+        distinct from the backups listed in the recovery manifest.
+    """
 
     def __init__(
         self,
@@ -50,8 +60,9 @@ class RollbackIncompleteError(RuntimeError):
     ) -> None:
         """Record the staging directory and any unresolved outputs."""
         self.staging_dir = staging_dir
+        self.unresolved = tuple(unresolved)
         manifest = staging_dir / "backup" / "manifest.json"
-        pending = ", ".join(sorted(str(path) for path in unresolved))
+        pending = ", ".join(sorted(str(path) for path in self.unresolved))
         detail = f"; unresolved: {pending}" if pending else ""
         super().__init__(
             f"rollback incomplete; recovery manifest retained in "
@@ -276,19 +287,14 @@ def _recover_publication(
             remove_prepared_temps(progress.prepared)
         pending = set(progress.published) - state.resolved
         unresolved = state.removals | state.unknown | pending
-        remaining = {
-            destination: backup
-            for destination, backup in progress.backups.items()
-            if backup.exists()
-        }
-        with suppress(OSError):
+        with suppress(BaseException):
             update_backup_manifest(
-                remaining,
+                existing_backups(progress.backups),
                 staging_dir=staging_dir,
                 output_root=output_root,
             )
         if unresolved:
-            with suppress(OSError):
+            with suppress(BaseException):
                 write_unresolved_manifest(
                     staging_dir,
                     removals=state.removals,

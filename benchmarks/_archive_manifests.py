@@ -10,10 +10,39 @@ from __future__ import annotations
 
 import json
 import typing as typ
+from contextlib import suppress
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import pathlib as pth
+
+
+def _write_json(path: pth.Path, payload: cabc.Mapping[str, object]) -> None:
+    """Write *payload* to *path* through a sibling temporary file."""
+    temporary = path.with_name(f".{path.name}.tmp")
+    try:
+        temporary.write_text(
+            json.dumps(payload, indent=2, sort_keys=True),
+            encoding="utf-8",
+        )
+        temporary.replace(path)
+    finally:
+        with suppress(OSError):
+            temporary.unlink(missing_ok=True)
+
+
+def existing_backups(
+    backups: cabc.Mapping[pth.Path, pth.Path],
+) -> dict[pth.Path, pth.Path]:
+    """Return backups that still exist, keeping entries that cannot be checked."""
+    remaining: dict[pth.Path, pth.Path] = {}
+    for destination, backup in backups.items():
+        try:
+            if backup.exists():
+                remaining[destination] = backup
+        except OSError:
+            remaining[destination] = backup
+    return remaining
 
 
 def write_backup_manifest(
@@ -44,10 +73,7 @@ def write_backup_manifest(
         str(backup): str(destination.relative_to(output_root))
         for destination, backup in backups.items()
     }
-    (backup_dir / "manifest.json").write_text(
-        json.dumps(manifest, indent=2, sort_keys=True),
-        encoding="utf-8",
-    )
+    _write_json(backup_dir / "manifest.json", manifest)
 
 
 def update_backup_manifest(
@@ -56,15 +82,27 @@ def update_backup_manifest(
     staging_dir: pth.Path,
     output_root: pth.Path,
 ) -> None:
-    """Rewrite the backup manifest to list only the backups that remain."""
+    """Rewrite the backup manifest to list only the backups that remain.
+
+    Parameters
+    ----------
+    backups : collections.abc.Mapping[pathlib.Path, pathlib.Path]
+        Destination paths mapped to the backups that still exist.
+    staging_dir : pathlib.Path
+        Staging directory whose ``backup`` directory must already exist.
+    output_root : pathlib.Path
+        Resolved output directory; destinations are recorded relative to it.
+
+    Raises
+    ------
+    OSError
+        If the manifest cannot be written.
+    """  # ruff: ignore[docstring-extraneous-exception] - writes raise OSError.
     manifest = {
         str(backup): str(destination.relative_to(output_root))
         for destination, backup in backups.items()
     }
-    (staging_dir / "backup" / "manifest.json").write_text(
-        json.dumps(manifest, indent=2, sort_keys=True),
-        encoding="utf-8",
-    )
+    _write_json(staging_dir / "backup" / "manifest.json", manifest)
 
 
 def write_unresolved_manifest(
@@ -93,7 +131,4 @@ def write_unresolved_manifest(
         "removals": sorted(str(destination) for destination in removals),
         "unknown": sorted(str(destination) for destination in unknown),
     }
-    (staging_dir / "backup" / "unresolved.json").write_text(
-        json.dumps(manifest, indent=2, sort_keys=True),
-        encoding="utf-8",
-    )
+    _write_json(staging_dir / "backup" / "unresolved.json", manifest)

@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import pathlib as pth
+import typing as typ
 
 import pytest
 
@@ -31,6 +32,131 @@ from cuprum.unittests._artefact_archive_support import (
     zip_bytes as _zip_bytes,
 )
 
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+_REAL_UNLINK = pth.Path.unlink
+_REAL_EXISTS = pth.Path.exists
+
+
+def _two_member_archive() -> bytes:
+    """Return an archive with two baseline members."""
+    return _zip_bytes({
+        "a.json": b'{"new": true}',
+        "b.json": b'{"second": true}',
+    })
+
+
+def _three_member_archive() -> bytes:
+    """Return an archive with three baseline members."""
+    return _zip_bytes({
+        "a.json": b'{"a": true}',
+        "b.json": b'{"b": true}',
+        "c.json": b'{"c": true}',
+    })
+
+
+def _single_staging_dir(output_dir: pth.Path) -> pth.Path:
+    """Return the one retained staging directory."""
+    staging_dirs = list(output_dir.glob(".artefact-*"))
+    assert len(staging_dirs) == 1, "the staging directory must be retained"
+    return staging_dirs[0]
+
+
+def _refuse_output_unlink(self: pth.Path, *, missing_ok: bool = False) -> None:
+    """Refuse to unlink the newly published output."""
+    if self.name == "a.json":
+        msg = "cannot remove"
+        raise OSError(msg)
+    _REAL_UNLINK(self, missing_ok=missing_ok)
+
+
+def _refuse_backup_unlink(self: pth.Path, *, missing_ok: bool = False) -> None:
+    """Refuse to unlink recovery backups."""
+    if ".backup" in self.name:
+        msg = "busy"
+        raise OSError(msg)
+    _REAL_UNLINK(self, missing_ok=missing_ok)
+
+
+def _is_a_restore(
+    fail_a_restore: bool,
+    source: pth.Path,
+    destination: pth.Path,
+) -> bool:
+    """Return whether this replacement restores a.json's backup."""
+    if not fail_a_restore:
+        return False
+    return ".backup" in source.name and destination.name == "a.json"
+
+
+def _fail_publication(
+    state: dict[str, bool],
+    *,
+    fail_name: str,
+    fail_a_restore: bool = False,
+) -> cabc.Callable[[pth.Path, pth.Path], None]:
+    """Return a replacement that fails the named publication."""
+
+    def replace(source: pth.Path, destination: pth.Path) -> None:
+        """Fail the configured publication or restore."""
+        if destination.name == fail_name:
+            state["rollback"] = True
+            msg = "publication failed"
+            raise OSError(msg)
+        if _is_a_restore(fail_a_restore, source, destination):
+            msg = "restore failed"
+            raise OSError(msg)
+        _real_replace_path(source, destination)
+
+    return replace
+
+
+def _fail_a_inspection(
+    state: dict[str, bool],
+    target: pth.Path,
+) -> cabc.Callable[..., tuple[int, int, int] | None]:
+    """Return a signature lookup that fails for *target* during rollback."""
+
+    def signature(
+        path: pth.Path,
+        *,
+        follow_symlinks: bool = True,
+    ) -> tuple[int, int, int] | None:
+        """Fail for the target during rollback."""
+        if path == target and state.get("rollback"):
+            msg = "signature unavailable"
+            raise OSError(msg)
+        return _real_file_signature(path, follow_symlinks=follow_symlinks)
+
+    return signature
+
+
+def _stateful_exists(
+    state: dict[str, bool],
+) -> cabc.Callable[[pth.Path], bool]:
+    """Return an existence check that fails for backups during rollback."""
+
+    def exists(self: pth.Path) -> bool:
+        """Refuse backup inspection during rollback."""
+        if state.get("rollback") and ".backup" in self.name:
+            msg = "permission denied"
+            raise PermissionError(msg)
+        return _REAL_EXISTS(self)
+
+    return exists
+
+
+def _raise_oserror(*_args: object, **_kwargs: object) -> None:
+    """Raise an I/O failure."""
+    msg = "no space left"
+    raise OSError(msg)
+
+
+def _raise_interrupt(*_args: object, **_kwargs: object) -> None:
+    """Interrupt the operation."""
+    raise KeyboardInterrupt
+
 
 def test_unremovable_new_output_is_recorded(
     monkeypatch: pytest.MonkeyPatch,
@@ -39,49 +165,26 @@ def test_unremovable_new_output_is_recorded(
     """A published file that rollback cannot unlink is recorded for removal."""
     output_dir = tmp_path / "output"
     output_dir.mkdir()
-    archive_bytes = _zip_bytes({
-        "a.json": b'{"new": true}',
-        "b.json": b'{"second": true}',
-    })
-    real_unlink = pth.Path.unlink
-
-    def fail_unlink(self: pth.Path, *, missing_ok: bool = False) -> None:
-        """Refuse to remove the published new output."""
-        if self.name == "a.json":
-            msg = "cannot remove"
-            raise OSError(msg)
-        real_unlink(self, missing_ok=missing_ok)
-
-    def flaky_replace(source: pth.Path, destination: pth.Path) -> None:
-        """Fail the second publication so rollback starts."""
-        if destination.name == "b.json":
-            msg = "publication failed"
-            raise OSError(msg)
-        _real_replace_path(source, destination)
-
-    monkeypatch.setattr(pth.Path, "unlink", fail_unlink)
+    monkeypatch.setattr(pth.Path, "unlink", _refuse_output_unlink)
     monkeypatch.setattr(
         "benchmarks._archive_publication._replace_path",
-        flaky_replace,
+        _fail_publication({}, fail_name="b.json"),
     )
 
     with pytest.raises(RollbackIncompleteError, match="rollback incomplete"):
         extract_artefact_archive(
-            archive_bytes=archive_bytes,
+            archive_bytes=_two_member_archive(),
             output_dir=output_dir,
             limits=_limits(),
         )
 
-    staging_dirs = list(output_dir.glob(".artefact-*"))
-    assert len(staging_dirs) == 1, "the staging directory must be retained"
+    staging = _single_staging_dir(output_dir)
     unresolved = json.loads(
-        (staging_dirs[0] / "backup" / "unresolved.json").read_text(encoding="utf-8")
+        (staging / "backup" / "unresolved.json").read_text(encoding="utf-8")
     )
-    assert unresolved == {
-        "removals": [str(output_dir / "a.json")],
-        "unknown": [],
-    }, "the manifest must name the published file that still needs removal"
-    assert (output_dir / "a.json").exists(), "the unremovable output must remain"
+    assert unresolved == {"removals": [str(output_dir / "a.json")], "unknown": []}, (
+        "the manifest must name the published file that still needs removal"
+    )
 
 
 def test_unresolved_manifest_failure_still_retains_staging(
@@ -91,51 +194,25 @@ def test_unresolved_manifest_failure_still_retains_staging(
     """A manifest write failure still raises the incomplete-rollback error."""
     output_dir = tmp_path / "output"
     output_dir.mkdir()
-    archive_bytes = _zip_bytes({
-        "a.json": b'{"new": true}',
-        "b.json": b'{"second": true}',
-    })
-    real_unlink = pth.Path.unlink
-
-    def fail_unlink(self: pth.Path, *, missing_ok: bool = False) -> None:
-        """Refuse to remove the published new output."""
-        if self.name == "a.json":
-            msg = "cannot remove"
-            raise OSError(msg)
-        real_unlink(self, missing_ok=missing_ok)
-
-    def flaky_replace(source: pth.Path, destination: pth.Path) -> None:
-        """Fail the second publication so rollback starts."""
-        if destination.name == "b.json":
-            msg = "publication failed"
-            raise OSError(msg)
-        _real_replace_path(source, destination)
-
-    def fail_manifest(*_args: object, **_kwargs: object) -> None:
-        """Fail the unresolved manifest write."""
-        msg = "no space left"
-        raise OSError(msg)
-
-    monkeypatch.setattr(pth.Path, "unlink", fail_unlink)
+    monkeypatch.setattr(pth.Path, "unlink", _refuse_output_unlink)
     monkeypatch.setattr(
         "benchmarks._archive_publication._replace_path",
-        flaky_replace,
+        _fail_publication({}, fail_name="b.json"),
     )
     monkeypatch.setattr(
         "benchmarks._archive_publication.write_unresolved_manifest",
-        fail_manifest,
+        _raise_oserror,
     )
 
     with pytest.raises(RollbackIncompleteError, match="rollback incomplete"):
         extract_artefact_archive(
-            archive_bytes=archive_bytes,
+            archive_bytes=_two_member_archive(),
             output_dir=output_dir,
             limits=_limits(),
         )
 
-    staging_dirs = list(output_dir.glob(".artefact-*"))
-    assert len(staging_dirs) == 1, "the staging directory must be retained"
-    assert (staging_dirs[0] / "backup" / "manifest.json").exists(), (
+    staging = _single_staging_dir(output_dir)
+    assert (staging / "backup" / "manifest.json").exists(), (
         "the backup manifest must survive a removals-manifest failure"
     )
 
@@ -147,52 +224,27 @@ def test_unknown_destination_ownership_is_recorded(
     """A destination that cannot be inspected is recorded for the operator."""
     output_dir = tmp_path / "output"
     output_dir.mkdir()
-    archive_bytes = _zip_bytes({
-        "a.json": b'{"new": true}',
-        "b.json": b'{"second": true}',
-    })
-    state = {"rollback": False}
     published = output_dir / "a.json"
-
-    def flaky_signature(
-        path: pth.Path,
-        *,
-        follow_symlinks: bool = True,
-    ) -> tuple[int, int, int] | None:
-        """Fail when inspecting the published output during rollback."""
-        if path == published and state["rollback"]:
-            msg = "signature unavailable"
-            raise OSError(msg)
-        return _real_file_signature(path, follow_symlinks=follow_symlinks)
-
-    def flaky_replace(source: pth.Path, destination: pth.Path) -> None:
-        """Fail the second publication so rollback starts."""
-        if destination.name == "b.json":
-            state["rollback"] = True
-            msg = "publication failed"
-            raise OSError(msg)
-        _real_replace_path(source, destination)
-
+    state: dict[str, bool] = {}
     monkeypatch.setattr(
         "benchmarks._archive_publication._file_signature",
-        flaky_signature,
+        _fail_a_inspection(state, published),
     )
     monkeypatch.setattr(
         "benchmarks._archive_publication._replace_path",
-        flaky_replace,
+        _fail_publication(state, fail_name="b.json"),
     )
 
     with pytest.raises(RollbackIncompleteError, match="rollback incomplete"):
         extract_artefact_archive(
-            archive_bytes=archive_bytes,
+            archive_bytes=_two_member_archive(),
             output_dir=output_dir,
             limits=_limits(),
         )
 
-    staging_dirs = list(output_dir.glob(".artefact-*"))
-    assert len(staging_dirs) == 1, "the staging directory must be retained"
+    staging = _single_staging_dir(output_dir)
     unresolved = json.loads(
-        (staging_dirs[0] / "backup" / "unresolved.json").read_text(encoding="utf-8")
+        (staging / "backup" / "unresolved.json").read_text(encoding="utf-8")
     )
     assert unresolved == {"removals": [], "unknown": [str(published)]}, (
         "the manifest must record the uninspectable destination"
@@ -209,20 +261,11 @@ def test_leftover_backup_is_reported(
     output_dir.mkdir()
     existing = output_dir / "a.json"
     existing.write_text("keep", encoding="utf-8")
-    real_unlink = pth.Path.unlink
-
-    def fail_backup_unlink(self: pth.Path, *, missing_ok: bool = False) -> None:
-        """Refuse to remove a recovery backup."""
-        if ".backup" in self.name:
-            msg = "busy"
-            raise OSError(msg)
-        real_unlink(self, missing_ok=missing_ok)
-
-    monkeypatch.setattr(pth.Path, "unlink", fail_backup_unlink)
+    monkeypatch.setattr(pth.Path, "unlink", _refuse_backup_unlink)
 
     with caplog.at_level(logging.WARNING):
         extract_artefact_archive(
-            archive_bytes=_zip_bytes({"a.json": b'{"new": true}'}),
+            archive_bytes=_two_member_archive(),
             output_dir=output_dir,
             limits=_limits(),
         )
@@ -244,39 +287,85 @@ def test_partial_restore_manifest_lists_only_remaining_backups(
     output_dir.mkdir()
     for name in ("a.json", "b.json", "c.json"):
         (output_dir / name).write_text("keep", encoding="utf-8")
-    archive_bytes = _zip_bytes({
-        "a.json": b'{"a": true}',
-        "b.json": b'{"b": true}',
-        "c.json": b'{"c": true}',
-    })
-
-    def flaky_replace(source: pth.Path, destination: pth.Path) -> None:
-        """Fail c.json publication and the a.json backup restore."""
-        if destination.name == "c.json":
-            msg = "publication failed"
-            raise OSError(msg)
-        if ".backup" in source.name and destination.name == "a.json":
-            msg = "restore failed"
-            raise OSError(msg)
-        _real_replace_path(source, destination)
-
     monkeypatch.setattr(
         "benchmarks._archive_publication._replace_path",
-        flaky_replace,
+        _fail_publication({}, fail_name="c.json", fail_a_restore=True),
     )
 
     with pytest.raises(RollbackIncompleteError, match="rollback incomplete"):
         extract_artefact_archive(
-            archive_bytes=archive_bytes,
+            archive_bytes=_three_member_archive(),
             output_dir=output_dir,
             limits=_limits(),
         )
 
-    staging_dirs = list(output_dir.glob(".artefact-*"))
-    assert len(staging_dirs) == 1, "the staging directory must be retained"
+    staging = _single_staging_dir(output_dir)
     manifest = json.loads(
-        (staging_dirs[0] / "backup" / "manifest.json").read_text(encoding="utf-8")
+        (staging / "backup" / "manifest.json").read_text(encoding="utf-8")
     )
     destinations = set(manifest.values())
     assert "a.json" in destinations, "the failed restore's backup must remain"
     assert "b.json" not in destinations, "the consumed backup must be removed"
+
+
+def test_inaccessible_backup_is_retained(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """A backup that cannot be inspected stays listed instead of vanishing."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    existing = output_dir / "a.json"
+    existing.write_text("keep", encoding="utf-8")
+    state: dict[str, bool] = {}
+    monkeypatch.setattr(pth.Path, "exists", _stateful_exists(state))
+    monkeypatch.setattr(
+        "benchmarks._archive_publication._replace_path",
+        _fail_publication(state, fail_name="b.json", fail_a_restore=True),
+    )
+
+    with pytest.raises(RollbackIncompleteError, match="rollback incomplete"):
+        extract_artefact_archive(
+            archive_bytes=_two_member_archive(),
+            output_dir=output_dir,
+            limits=_limits(),
+        )
+
+    staging = _single_staging_dir(output_dir)
+    manifest = json.loads(
+        (staging / "backup" / "manifest.json").read_text(encoding="utf-8")
+    )
+    assert "a.json" in set(manifest.values()), (
+        "the inaccessible backup must remain listed"
+    )
+
+
+def test_interrupted_manifest_update_retains_staging(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """An interrupt during manifest bookkeeping still retains staging."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    monkeypatch.setattr(pth.Path, "unlink", _refuse_output_unlink)
+    monkeypatch.setattr(
+        "benchmarks._archive_publication._replace_path",
+        _fail_publication({}, fail_name="b.json"),
+    )
+    monkeypatch.setattr(
+        "benchmarks._archive_publication.update_backup_manifest",
+        _raise_interrupt,
+    )
+    monkeypatch.setattr(
+        "benchmarks._archive_publication.write_unresolved_manifest",
+        _raise_interrupt,
+    )
+
+    with pytest.raises(RollbackIncompleteError, match="rollback incomplete"):
+        extract_artefact_archive(
+            archive_bytes=_two_member_archive(),
+            output_dir=output_dir,
+            limits=_limits(),
+        )
+
+    _single_staging_dir(output_dir)

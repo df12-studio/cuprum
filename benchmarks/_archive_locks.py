@@ -82,7 +82,11 @@ def _windows_lock_path(output_root: pth.Path) -> pth.Path:
 def _windows_output_lock(output_root: pth.Path) -> cabc.Iterator[None]:
     """Hold an OS-managed byte-range lock for publication on Windows."""
     lock_module = typ.cast("_MsvcrtModule", msvcrt)
-    lock_fd = os.open(_windows_lock_path(output_root), os.O_CREAT | os.O_RDWR)
+    lock_path = _windows_lock_path(output_root)
+    if lock_path.is_symlink():
+        msg = f"refusing symbolic link at lock path {lock_path}"
+        raise ValueError(msg)
+    lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR)
     try:
         os.lseek(lock_fd, 0, os.SEEK_SET)
         try:
