@@ -283,79 +283,107 @@ def test_cross_thread_close_serializes_with_a_concurrent_open() -> None:
     ], f"the two leases must frame completely and in order; got {runner.kinds!r}"
 
 
+class _ContendedLease:
+    """Drive an opening and a release against a blocked opening write."""
+
+    def __init__(self, registry: _StopCommandLeases) -> None:
+        """Start with no frames, tokens, or errors."""
+        self.registry = registry
+        self.destination = io.StringIO()
+        self.events: list[str] = []
+        self.tokens: list[str] = []
+        self.errors: list[BaseException] = []
+        self.opening = threading.Event()
+        self.releaser = threading.Thread(target=self._release, name="releaser")
+        self.acquirer = threading.Thread(target=self._acquire, name="acquirer")
+        self._release_opening = threading.Event()
+
+    def _write(self, frames: tuple[str, ...]) -> None:
+        """Record one complete frame block."""
+        self.events.append("".join(frames))
+
+    def _opening_write(self, frames: tuple[str, ...]) -> None:
+        """Block the opening block until the test releases it."""
+        self.opening.set()
+        if not self._release_opening.wait(timeout=5.0):
+            raise TimeoutError
+        self._write(frames)
+
+    def _acquire(self) -> None:
+        """Open the lease, recording any failure."""
+        try:
+            self.tokens.append(
+                self.registry.acquire(
+                    self.destination,
+                    "token",
+                    opening=("::group::group\n", "::stop-commands::token\n"),
+                    write=self._opening_write,
+                )
+            )
+        except BaseException as error:  # ruff: ignore[blind-except] - surfaced below
+            self.errors.append(error)
+
+    def _release(self) -> None:
+        """Release the lease, recording any failure."""
+        try:
+            self.registry.release(
+                self.destination,
+                closing=("::token::\n", "::endgroup::\n"),
+                annotation=None,
+                write=self._write,
+            )
+        except BaseException as error:  # ruff: ignore[blind-except] - surfaced below
+            self.errors.append(error)
+
+    def start(self) -> None:
+        """Start the opening and wait until its write blocks."""
+        self.acquirer.start()
+        assert self.opening.wait(timeout=5.0), "the opening write must block"
+
+    def start_release(self) -> None:
+        """Start the release behind the blocked opening."""
+        self.releaser.start()
+
+    def finish(self) -> None:
+        """Release the opening and join whichever threads started."""
+        self._release_opening.set()
+        for thread in (self.acquirer, self.releaser):
+            if thread.ident is not None:
+                thread.join(timeout=5.0)
+
+    def assert_completed(self) -> None:
+        """Assert both threads finished cleanly and the frames stayed ordered."""
+        assert not self.errors, (
+            f"the coordinated threads must not fail; got {self.errors!r}"
+        )
+        assert not self.acquirer.is_alive(), "the acquirer must finish within the join"
+        assert not self.releaser.is_alive(), "the releaser must finish within the join"
+        assert self.tokens == ["token"], (
+            f"the lease must open once; got {self.tokens!r}"
+        )
+        assert self.events == [
+            "::group::group\n::stop-commands::token\n",
+            "::token::\n::endgroup::\n",
+        ], f"the release must publish after the opening; got {self.events!r}"
+
+
 def test_grouped_release_waits_for_a_blocked_opening(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A grouped release ignores the bounded wait and publishes after the opening."""
     caplog.set_level(logging.DEBUG, logger=_LOGGER)
-    registry = _StopCommandLeases(acquire_timeout_s=0.05)
-    destination = io.StringIO()
-    events: list[str] = []
-    opening = threading.Event()
-    release_opening = threading.Event()
-    tokens: list[str] = []
-    errors: list[BaseException] = []
-
-    def write(frames: tuple[str, ...]) -> None:
-        """Record one complete frame block."""
-        events.append("".join(frames))
-
-    def opening_write(frames: tuple[str, ...]) -> None:
-        """Block the opening block until the test releases it."""
-        opening.set()
-        if not release_opening.wait(timeout=5.0):
-            raise TimeoutError
-        write(frames)
-
-    def acquire() -> None:
-        """Open the lease, recording any failure."""
-        try:
-            tokens.append(
-                registry.acquire(
-                    destination,
-                    "token",
-                    opening=("::group::group\n", "::stop-commands::token\n"),
-                    write=opening_write,
-                )
-            )
-        except BaseException as error:  # ruff: ignore[blind-except] - surfaced below
-            errors.append(error)
-
-    def release() -> None:
-        """Release the lease, recording any failure."""
-        try:
-            registry.release(
-                destination,
-                closing=("::token::\n", "::endgroup::\n"),
-                annotation=None,
-                write=write,
-            )
-        except BaseException as error:  # ruff: ignore[blind-except] - surfaced below
-            errors.append(error)
-
-    acquirer = threading.Thread(target=acquire, name="acquirer")
-    releaser = threading.Thread(target=release, name="releaser")
+    lease = _ContendedLease(_StopCommandLeases(acquire_timeout_s=0.05))
     try:
-        acquirer.start()
-        assert opening.wait(timeout=5.0), "the opening write must block"
-        releaser.start()
+        lease.start()
+        lease.start_release()
         _wait_for_operation(caplog, "contend")
-        releaser.join(timeout=0.2)
-        assert releaser.is_alive(), (
+        lease.releaser.join(timeout=0.2)
+        assert lease.releaser.is_alive(), (
             "a grouped release must not abandon its holder share after the bound"
         )
     finally:
-        release_opening.set()
-        acquirer.join(timeout=5.0)
-        releaser.join(timeout=5.0)
-    assert not errors, f"the coordinated threads must not fail; got {errors!r}"
-    assert not acquirer.is_alive(), "the acquirer must finish within the join"
-    assert not releaser.is_alive(), "the releaser must finish within the join"
-    assert tokens == ["token"], f"the lease must open once; got {tokens!r}"
-    assert events == [
-        "::group::group\n::stop-commands::token\n",
-        "::token::\n::endgroup::\n",
-    ], f"the release must publish after the opening; got {events!r}"
+        lease.finish()
+    lease.assert_completed()
 
 
 def test_annotation_only_close_defers_behind_a_blocked_close(

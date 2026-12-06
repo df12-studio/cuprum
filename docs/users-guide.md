@@ -2787,11 +2787,15 @@ not retry on the same lease. Scan the affected step's section of the job log
 from its start: each step begins with command processing enabled, so an earlier
 step's stopped state does not carry over. The first `::stop-commands::<token>`
 in that step is interpreted and activates that token, and every command line
-after it is inert until a line matching that token exactly resumes
-interpretation. If the scan reaches the end while stopped, the step is
-shielded. Later stop commands are inert while stopped, so the last stop command
-in the step is not evidence that it resumed. Start a new step or job to regain
-workflow-command processing, because the runner's stop state lasts for the step.
+after it is inert until a line whose command matches that token,
+case-insensitively, resumes interpretation (`::ABCD::` resumes the token
+`AbCd`). If the scan reaches the end while stopped, the step is shielded. Later
+stop commands are inert while stopped, so the last stop command in the step is
+not evidence that it resumed. If the log masks the token, for example as
+`::***::`, the comparison cannot establish whether the runner resumed; treat
+the step's state as unknown rather than concluding either way. Start a new step
+or job to regain workflow-command processing, because the runner's stop state
+lasts for the step.
 
 ## Operational reference
 

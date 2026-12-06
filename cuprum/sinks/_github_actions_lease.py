@@ -31,6 +31,7 @@ import typing as typ
 from cuprum.sinks._github_actions_lease_log import (
     _LOGGING_OBSERVER,
     LeaseObserver,
+    _FailOpenObserver,
     _Failure,
     _retired,
     _Transition,
@@ -119,7 +120,7 @@ class _StopCommandLeases:
     ) -> None:
         """Start with no destinations, the bounded wait, and the observer."""
         self.acquire_timeout_s = acquire_timeout_s
-        self._observer = observer
+        self._observer = _FailOpenObserver(observer)
         self._entries: dict[int, _DestinationLease] = {}
         self._lock = threading.Lock()
 

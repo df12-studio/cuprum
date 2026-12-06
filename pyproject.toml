@@ -756,8 +756,10 @@ type = "method"
 full_name = [
     "cuprum.sinks._github_actions_lease_log._LoggingLeaseObserver.transition",
     "cuprum.sinks._github_actions_lease_log._LoggingLeaseObserver.failed",
+    "cuprum.sinks._github_actions_lease_log._FailOpenObserver.transition",
+    "cuprum.sinks._github_actions_lease_log._FailOpenObserver.failed",
 ]
-reason = "Reached through the `LeaseObserver` protocol: the coordinator calls `self._observer.transition(...)` and `self._observer.failed(...)` on its injected observer, and the reference graph does not follow a call through the protocol-typed attribute. The default observer is installed on every registry, so both methods run for every transition and failure record."
+reason = "Reached through the `LeaseObserver` protocol: the coordinator calls `self._observer.transition(...)` and `self._observer.failed(...)` on its injected observer, and the reference graph does not follow a call through the protocol-typed attribute. `_FailOpenObserver` wraps every injected observer and `_LoggingLeaseObserver` is the default, so both classes' methods run for every transition and failure record."
 
 # The code-duplication gate. `make duplication` and `make lint` run the pinned
 # `nose` binary through the installed `df12-duplication` command with these

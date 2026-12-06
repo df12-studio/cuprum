@@ -17,6 +17,8 @@ no handler or subscriber.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import dataclasses as dc
 import logging
 import typing as typ
@@ -102,6 +104,24 @@ class _LoggingLeaseObserver:
                 "destination_type": event.destination_type,
             },
         )
+
+
+class _FailOpenObserver:
+    """Guard an injected observer so its failures never change lease state."""
+
+    def __init__(self, observer: LeaseObserver) -> None:
+        """Wrap *observer* with the fail-open boundary."""
+        self._observer = observer
+
+    def transition(self, event: _Transition) -> None:
+        """Forward a transition without letting the observer raise."""
+        with contextlib.suppress(Exception, asyncio.CancelledError):
+            self._observer.transition(event)
+
+    def failed(self, event: _Failure) -> None:
+        """Forward a failure without letting the observer mask the cause."""
+        with contextlib.suppress(Exception, asyncio.CancelledError):
+            self._observer.failed(event)
 
 
 _LOGGING_OBSERVER: LeaseObserver = _LoggingLeaseObserver()

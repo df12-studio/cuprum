@@ -13,6 +13,7 @@ import contextlib
 import io
 import logging
 import threading
+import time
 import typing as typ
 
 import pytest
@@ -20,6 +21,7 @@ import pytest
 from cuprum.sinks._github_actions_lease import _StopCommandLeases
 from cuprum.unittests.test_sinks_github_actions_lease_lifecycle import (
     _close_in_thread,
+    _ContendedLease,
     _GatedLog,
 )
 from cuprum.unittests.test_sinks_github_actions_overlap import (
@@ -28,6 +30,7 @@ from cuprum.unittests.test_sinks_github_actions_overlap import (
     _RecordingLog,
     _runner,
     _sink,
+    _success,
 )
 
 if typ.TYPE_CHECKING:
@@ -427,3 +430,94 @@ def test_a_reentrant_handler_does_not_deadlock() -> None:
         "outer",
         "nested",
     ], "the annotations must keep their close order"
+
+
+class _RaisingObserver:
+    """Record each event and raise, proving the coordinator's guard."""
+
+    def __init__(self) -> None:
+        """Start with no recorded events."""
+        self.transitions: list[str] = []
+        self.failures: list[str] = []
+
+    def transition(self, event: _Transition) -> None:
+        """Record the transition, then raise like a broken observer."""
+        self.transitions.append(event.operation)
+        raise RuntimeError
+
+    def failed(self, event: _Failure) -> None:
+        """Record the failure, then raise like a broken observer."""
+        self.failures.append(event.operation)
+        raise RuntimeError
+
+
+def test_a_raising_observer_cannot_strand_a_join_holder() -> None:
+    """A raising join observer must not leave a holder that blocks the gate."""
+    registry = _StopCommandLeases(observer=_RaisingObserver())
+    log = io.StringIO()
+
+    first = _open(_sink(log, title="first", leases=registry))
+    second = _open(_sink(log, title="second", leases=registry))
+    first.close(_failure())
+    second.close(_failure())
+    fresh = _open(_sink(log, title="third", leases=registry))
+    fresh.close(_success())
+
+    runner = _runner(log.getvalue())
+    assert runner.kinds == [
+        "group",
+        "stop",
+        "resume",
+        "endgroup",
+        "error",
+        "error",
+        "group",
+        "stop",
+        "resume",
+        "endgroup",
+    ], (
+        "the exhausted lease must release and a fresh lease must open; "
+        f"got {runner.kinds!r}"
+    )
+
+
+def test_a_raising_observer_cannot_abandon_a_contended_release() -> None:
+    """A raising contend observer must not stop the release from waiting."""
+    observer = _RaisingObserver()
+    lease = _ContendedLease(
+        _StopCommandLeases(acquire_timeout_s=0.05, observer=observer)
+    )
+    try:
+        lease.start()
+        lease.start_release()
+        deadline = time.monotonic() + 5.0
+        while "contend" not in observer.transitions:
+            assert time.monotonic() < deadline, (
+                "the release must record contention before it waits"
+            )
+            time.sleep(0.01)
+        lease.releaser.join(timeout=0.2)
+        assert lease.releaser.is_alive(), (
+            "a raising observer must not let the release abandon its share"
+        )
+    finally:
+        lease.finish()
+    lease.assert_completed()
+
+
+def test_a_raising_observer_cannot_hide_a_publication_failure() -> None:
+    """A raising failure observer must not replace the original exception."""
+    registry = _StopCommandLeases(observer=_RaisingObserver())
+    log = _RecordingLog(fail_flush_number=2)
+
+    first = _open(_sink(typ.cast("typ.IO[str]", log), title="first", leases=registry))
+    second = _open(_sink(typ.cast("typ.IO[str]", log), title="second", leases=registry))
+    first.close(_failure())
+    with pytest.raises(BrokenPipeError):
+        second.close(_failure())
+
+    fresh = _open(_sink(typ.cast("typ.IO[str]", log), title="third", leases=registry))
+    assert fresh.stop_token != first.stop_token, (
+        "the failed lease must retire so a fresh lease can open"
+    )
+    fresh.close(_success())
