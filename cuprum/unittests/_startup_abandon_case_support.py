@@ -29,6 +29,7 @@ if typ.TYPE_CHECKING:
     import contextlib
 
     from cuprum._capture_types import CaptureSink
+    from cuprum._reclaim_reporting import _ReclaimFailure
     from cuprum._subprocess_execution import _SubprocessExecution
 
 __all__ = [
@@ -212,16 +213,9 @@ def _install_steps(stack: contextlib.ExitStack, case: _Case) -> None:
 def _install_reporter(stack: contextlib.ExitStack, run: _Run) -> None:
     """Replace the failure reporter with one that records the operation."""
 
-    def report(
-        _process: object,
-        _execution: object,
-        *,
-        operation: str,
-        error: BaseException,
-    ) -> None:
+    def report(failure: _ReclaimFailure) -> None:
         """Record the operation a suppressed failure was attributed to."""
-        del error
-        run.reported.append(operation)
+        run.reported.append(failure.operation)
 
     stack.enter_context(
         mock.patch.object(reclaim, "_report_reclaim_failure", report),

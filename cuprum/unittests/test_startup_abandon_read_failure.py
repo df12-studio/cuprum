@@ -52,6 +52,7 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import pathlib
 
+    from cuprum._reclaim_reporting import _ReclaimFailure
     from cuprum._subprocess_execution import _SubprocessExecution
 
 
@@ -264,16 +265,9 @@ class _RecordingReporter:
         """Start with nothing reported."""
         self.reports: list[tuple[str, BaseException]] = []
 
-    def __call__(
-        self,
-        _process: object,
-        _execution: object,
-        *,
-        operation: str,
-        error: BaseException,
-    ) -> None:
+    def __call__(self, failure: _ReclaimFailure) -> None:
         """Record the operation a suppressed failure was attributed to."""
-        self.reports.append((operation, error))
+        self.reports.append((failure.operation, failure.error))
 
     @property
     def operations(self) -> list[str]:

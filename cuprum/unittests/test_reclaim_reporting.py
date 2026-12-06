@@ -23,6 +23,7 @@ import pytest
 from cuprum._pipeline_types import _ExecutionHooks
 from cuprum._reclaim_reporting import (
     _TEARDOWN_OPERATIONS,
+    _ReclaimFailure,
     _ReclaimOperation,
     _report_reclaim_failure,
 )
@@ -83,10 +84,12 @@ def test_reclaim_failure_is_logged_with_its_operation(
 
     with capturing_logger("cuprum.reclaim") as capture:
         _report_reclaim_failure(
-            _fake_process(),
-            execution,
-            operation="terminate",
-            error=OSError("cannot signal"),
+            _ReclaimFailure(
+                _fake_process(),
+                execution,
+                operation="terminate",
+                error=OSError("cannot signal"),
+            )
         )
 
     assert len(capture.records) == 1, (
@@ -121,10 +124,12 @@ def test_reclaim_failure_emits_a_teardown_error_event(
     execution = _observing_execution(tmp_path, events)
 
     _report_reclaim_failure(
-        _fake_process(),
-        execution,
-        operation="capture_cleanup",
-        error=OSError("cannot remove"),
+        _ReclaimFailure(
+            _fake_process(),
+            execution,
+            operation="capture_cleanup",
+            error=OSError("cannot remove"),
+        )
     )
 
     assert len(events) == 1, f"expected one observe event, got {events!r}"
@@ -161,10 +166,12 @@ def test_a_failing_log_handler_does_not_displace_the_reported_error(
     logger.addHandler(handler)
     try:
         _report_reclaim_failure(
-            _fake_process(),
-            execution,
-            operation="stdin_close",
-            error=OSError("cannot close"),
+            _ReclaimFailure(
+                _fake_process(),
+                execution,
+                operation="stdin_close",
+                error=OSError("cannot close"),
+            )
         )
     finally:
         logger.removeHandler(handler)
@@ -189,10 +196,12 @@ def test_every_reclaim_operation_is_reported_verbatim(
 
     with capturing_logger("cuprum.reclaim") as capture:
         _report_reclaim_failure(
-            _fake_process(),
-            execution,
-            operation=typ.cast("typ.Any", operation),
-            error=OSError("failed"),
+            _ReclaimFailure(
+                _fake_process(),
+                execution,
+                operation=typ.cast("typ.Any", operation),
+                error=OSError("failed"),
+            )
         )
 
     assert vars(capture.records[0])["cuprum_operation"] == operation, (
