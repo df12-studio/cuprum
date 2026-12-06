@@ -300,22 +300,34 @@ def _ended_cancelled(interaction: asyncio.Task[typ.Any] | None) -> bool:
     return interaction is not None and interaction.cancelled()
 
 
-async def _race_interaction[T](
+@dc.dataclass(frozen=True, slots=True)
+class _ScopeOutcome[T]:
+    """What the owned scope produced when its race resolved."""
+
+    value: T | None
+    cancellation: asyncio.CancelledError | None
+    block_error: BaseException | None
+    interaction: asyncio.Task[T] | None
+    keep_interaction: bool
+    interaction_cancelled: bool
+
+
+async def _race_scope[T](
     handle: RunningCommand,
     watchdog: asyncio.Task[CommandResult],
     interact: cabc.Callable[[], cabc.Coroutine[typ.Any, typ.Any, T]],
-) -> _RaceOutcome[T]:
-    """Race the interaction against the watchdog and settle the context.
+) -> _ScopeOutcome[T]:
+    """Run the interaction inside the owned scope and resolve the race.
 
-    The interaction is cancelled before the context is left and joined after
-    it, so a cleanup that awaits the child's settlement cannot keep the child
-    alive until the watchdog's deadline.
+    The interaction is cancelled before the context is left when the watchdog
+    expires or the caller cancels, and joined after it.
 
     Returns
     -------
-    _RaceOutcome[T]
-        The interaction's value when it completed first, the cancellation the
-        composition absorbed, and the block error it ranked.
+    _ScopeOutcome[T]
+        The value an interaction delivered first, the cancellation and block
+        error the scope absorbed, and whether the interaction was kept or
+        cancelled.
     """
     cancellation: asyncio.CancelledError | None = None
     block_error: BaseException | None = None
@@ -323,7 +335,6 @@ async def _race_interaction[T](
     value: T | None = None
     keep_interaction = False
     interaction_cancelled = False
-    kept_cancelled = False
     try:
         async with handle:
             interaction = asyncio.create_task(interact())
@@ -350,16 +361,42 @@ async def _race_interaction[T](
     except BaseException as exc:  # ruff: ignore[blind-except] - ranked by the caller
         block_error = exc
         _cancel_unless_already(interaction, cancelled=interaction_cancelled)
-    cancellation, block_error, reaped = await _reap_interaction(
-        interaction,
+    return _ScopeOutcome(
+        value,
         cancellation,
         block_error,
+        interaction,
+        keep_interaction,
+        interaction_cancelled,
     )
-    if keep_interaction and _ended_cancelled(interaction):
+
+
+async def _race_interaction[T](
+    handle: RunningCommand,
+    watchdog: asyncio.Task[CommandResult],
+    interact: cabc.Callable[[], cabc.Coroutine[typ.Any, typ.Any, T]],
+) -> _RaceOutcome[T]:
+    """Race the interaction against the watchdog and settle the context.
+
+    Returns
+    -------
+    _RaceOutcome[T]
+        The interaction's value when it completed first, the cancellation the
+        composition absorbed, and the block error it ranked.
+    """
+    scope = await _race_scope(handle, watchdog, interact)
+    cancellation, block_error, reaped = await _reap_interaction(
+        scope.interaction,
+        scope.cancellation,
+        scope.block_error,
+    )
+    kept_cancelled = False
+    if scope.keep_interaction and _ended_cancelled(scope.interaction):
         # The composition did not cancel it: the interaction ended on its own
         # as cancelled. That is an outcome, not a successful value, so it is
         # returned as the block error rather than as ``None`` success.
         kept_cancelled = True
+    value = scope.value
     if value is None and not kept_cancelled:
         value = reaped
     return _RaceOutcome(value, cancellation, block_error, kept_cancelled)
