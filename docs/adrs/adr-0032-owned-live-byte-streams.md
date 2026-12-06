@@ -134,10 +134,11 @@ a failure that arrives after another state was published is retained for the
 run's settlement without rewriting the reader's closure or releasing bytes it
 is still owed.
 
-Early closure is platform-limited. Windows' asyncio named-pipe transport does
-not report a pipe closed by a still-running child as end-of-stream, so the
-early-close scenario is POSIX-only; a child or descendant that releases the
-last handle still ends the stream. The probe observed a live child closing its
+Early closure is platform-limited. Windows' asyncio named-pipe transport did
+not report, in the probe, a pipe closed by a still-running child as
+end-of-stream, so the early-close scenario is POSIX-only. The stream ends when
+the last process holding the pipe exits, and a descendant that retains it can
+delay that past the direct child's exit. The probe saw a live child closing its
 own stdout without an end-of-stream but did not separately establish that no
 other handle remained open, so the statement is scoped to the observed case.
 The restriction is documented in the users' guide rather than hidden.
@@ -242,10 +243,11 @@ fields only and no payload, raw error text, or unbounded label:
   from `_ReclaimFailure`, which carries the process, run, stage, error, and the
   optional start operation. The shared `_release_output_transports()` helper
   can also report a `transport_close` failure when another abandoning caller
-  releases pipes; that record may carry `cuprum_start_operation=None` and does
-  not add a note to the startup error. Filtering the reclaim log for
-  `start_bytes` therefore covers the handle's own two steps but can miss a
-  transport-close failure reported by that shared helper.
+  releases pipes, including when `_reclaim_failed_start` calls it during handle
+  reclaim; that record may carry `cuprum_start_operation=None` and does not add
+  a note to the startup error. Filtering the reclaim log for `start_bytes`
+  therefore covers the handle's own two steps but can miss a transport-close
+  failure reported by that shared helper.
 - A live consumer failure that stops a held child reports through
   `cuprum.stream` (`live_consumer_failed_child_stopped`) with `cuprum_exec_id`,
   `cuprum_stream`, and `cuprum_error_type`.

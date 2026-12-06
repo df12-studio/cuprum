@@ -2002,14 +2002,14 @@ outranks pending chunks, so a protocol consumer sees the failure rather than a
 silently shortened stream.
 
 One platform limit applies to early closure. On Windows, asyncio's named-pipe
-transport does not report a pipe closed by a still-running child as `EOF`, so
-stdout reaches `EOF` when the child, or the last process holding its pipe,
-exits. The probe behind this restriction saw a live child close its own stdout
-without an `EOF`; it did not separately establish that no other handle to the
-pipe remained open, so the restriction describes the observed transport
-behaviour rather than a proved guarantee about half-closed pipes. The POSIX
-early-close scenario is skipped there; stderr's independence and every other
-reader guarantee are unchanged.
+transport did not report, in the probe, a pipe closed by a still-running child
+as `EOF`, so stdout reaches `EOF` when the last process holding the pipe exits;
+a descendant that retains it can delay that past the direct child's exit. The
+probe saw a live child close its own stdout without an `EOF`; it did not
+separately establish that no other handle to the pipe remained open, so the
+restriction describes the observed transport behaviour rather than a proved
+guarantee about half-closed pipes. The POSIX early-close scenario is skipped
+there; stderr's independence and every other reader guarantee are unchanged.
 
 While a reader is live, delivery is lossless: a consumer that stops reading
 applies backpressure to the child rather than losing a byte. This is the
@@ -3398,11 +3398,12 @@ propagates, releases its stdin, stdout, and stderr pipes, and leaves no writer
 or consumer task behind. Any capture spill file that setup had already opened
 is removed too, so a failed start never leaves a temporary file behind. That
 guarantee holds on `run()`, `run_sync()`, `lines()`, and each stage of a
-pipeline. `start()` reaps the child and settles its tasks through a separate
-unwind helper that does not close an output transport, so a descendant that
-escaped the process group can hold the parent's descriptor open on that route
-until the transport is collected; that gap belongs to the running-command
-ownership work and is not covered by the startup reclaim.
+pipeline. `start()` and `start_bytes()` reap the child and settle its tasks
+through the guarded failed-start reclaim, which also attempts to release the
+output transports. The shared release helper may report an internal close
+failure without adding a note to the startup error, so a descendant that
+escaped the process group can still hold the parent's descriptor open on that
+route.
 
 A failure in the setup that follows the spawn — creating the stdin writer or
 starting a stream consumer — is reclaimed the same way on `run()`,

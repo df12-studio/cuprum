@@ -79,14 +79,15 @@ def run_scenario(
     timeout: float = 20.0,
     env: dict[str, str] | None = None,
 ) -> ScenarioResult:
-    """Run scenario *name* in its own session under a hard deadline.
+    """Run scenario *name* under a hard deadline, in its own session where one exists.
 
     Parameters
     ----------
     name : str
         The scenario name the child module dispatches.
     timeout : float, default=20.0
-        Seconds the scenario may run before its session is killed.
+        Seconds the scenario may run before the supervisor signals every
+        process group it can reach.
     env : dict[str, str] | None, default=None
         Extra environment entries for the scenario process.
 
@@ -130,8 +131,8 @@ def run_scenario(
             )
         except BaseException as interrupted:
             # A cancellation or interpreter exit must not leave the scenario's
-            # session running. The rescue is the deadline's, and its own
-            # failure cannot replace the error already unwinding.
+            # reachable process groups running. The rescue is the deadline's,
+            # and its own failure cannot replace the error already unwinding.
             try:
                 _kill_session(process)
                 _reclaim_owned_group(Path(marker_dir))
@@ -270,7 +271,7 @@ def _reclaim_owned_group(marker_dir: Path) -> None:
     """Kill a process group the scenario created outside its own session.
 
     A scenario that exercises ``OWN_GROUP`` makes its child the leader of a new
-    session, which the supervisor's session kill cannot reach. The scenario
+    session, which the supervisor's process-group kill cannot reach. The scenario
     publishes that group's identifier in the marker directory before it waits,
     so a rescued timeout does not leave the group running.
     """

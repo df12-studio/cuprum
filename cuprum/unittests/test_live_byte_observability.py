@@ -22,12 +22,16 @@ from cuprum._byte_stream.settlement import _stop_failed_child
 from cuprum._byte_stream.wiring import build_byte_streams
 from cuprum.unittests._adapter_test_support import capturing_logger
 from cuprum.unittests._running_command_support import _handle, _StubProcess
+from cuprum.unittests._stream_drain_support import captured
 
 if typ.TYPE_CHECKING:
     import asyncio as asyncio_typing
     import collections.abc as cabc
 
     import pytest
+
+    from cuprum._stream_drain_finish import _CapturedDrain
+    from cuprum.sh import BytesCommandResult
 
 
 def test_fail_live_retains_the_failed_stream_for_the_stop() -> None:
@@ -215,4 +219,52 @@ def test_a_raising_handler_does_not_skip_the_stop(
     asyncio.run(stop())
     assert terminated == ["stopped"], (
         f"the stop must run even when its record raises, got {terminated!r}"
+    )
+
+
+class _ByteStubProcess(_StubProcess):
+    """A stub with the output transports the reconcile hook inspects."""
+
+    stdout = None
+    stderr = None
+
+
+async def _byte_consumer() -> _CapturedDrain:
+    """Return an empty byte capture as a completed byte drain does."""
+    await asyncio.sleep(0)
+    return captured(b"")
+
+
+def test_a_raising_handler_does_not_stop_byte_settlement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A truncation record that raises still settles to the command result."""
+
+    async def scenario() -> BytesCommandResult:
+        """Settle a byte run whose truncation record raises."""
+        process = _ByteStubProcess()
+        run = _handle(process)._run
+        run = dc.replace(
+            run,
+            ownership=dc.replace(
+                run.ownership,
+                consumers=(
+                    asyncio.ensure_future(_byte_consumer()),
+                    asyncio.ensure_future(_byte_consumer()),
+                ),
+            ),
+        )
+        streams = dc.replace(build_byte_streams(4), exec_id="exec-1")
+        streams.begin_settlement()
+        await streams.stdout_queue.put(b"abcdef")
+        process.exit_with(0)
+        with _raising_handler("cuprum.stream"):
+            return await settlement_module._settle_bytes_handle_run(run, streams)
+
+    result = asyncio.run(scenario())
+    assert result.exit_code == 0, (
+        f"settlement must return the command result, got exit {result.exit_code}"
+    )
+    assert result.stdout == b"", (
+        f"the settled capture must be preserved, got {result.stdout!r}"
     )
