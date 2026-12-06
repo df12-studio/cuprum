@@ -2428,8 +2428,9 @@ The lease's structured records live in
 `CancelledError` raised by record formatting, filters, or handlers. It does not
 suppress other `BaseException` subclasses, so a handler raising `SystemExit` or
 `KeyboardInterrupt` still propagates. `cuprum/_timeout_reporting.py` uses the
-same boundary, so a diagnostic cannot change bookkeeping or replace the primary
-exception.
+same boundary, so an `Exception` or `CancelledError` raised by a diagnostic
+cannot change bookkeeping or replace the primary exception; a `SystemExit` or
+`KeyboardInterrupt` from a handler can still replace it.
 
 The coordinator captures an immutable transition or failure event while it
 holds its locks and hands it to a `LeaseObserver` only after releasing them, so
