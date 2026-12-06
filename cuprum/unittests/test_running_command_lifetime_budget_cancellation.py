@@ -189,11 +189,103 @@ def test_a_kept_interaction_cancelled_independently_is_not_success() -> None:
             )
             await interacting.wait()
             await handle.terminate()
+            await asyncio.sleep(0.05)
+            assert handle.result is not None, "the watchdog must complete first"
             release.set()
             with pytest.raises(asyncio.CancelledError):
                 await asyncio.wait_for(task, timeout=2.0)
             assert handle.result is not None
             assert handle.result.exit_code == _TERMINATED
+            assert_owned_cleanup(loop_messages)
+
+    asyncio.run(run_case())
+
+
+def test_a_teardown_failure_outranks_a_kept_cancellation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A context-exit failure is not replaced by a kept interaction's cancel.
+
+    The watchdog succeeds and keeps the interaction. The context exit then
+    raises a teardown failure and the composition cancels the pending
+    interaction. That failure must be ranked before the interaction's own
+    cancellation.
+    """
+    process = _StubProcess()
+
+    async def run_case() -> None:
+        """Raise from the context exit while a kept interaction is pending."""
+        with loop_task_exception_recorder() as loop_messages:
+            handle = _handle(process, _StubRunConfig(grace=0.1))
+            interacting = asyncio.Event()
+
+            async def interact() -> None:
+                """Settle the child, then remain pending until reaped."""
+                interacting.set()
+                await handle.terminate()
+                await asyncio.Event().wait()
+
+            async def failing_exit(
+                _self: object,
+                _exc_type: object,
+                _exc: object,
+                _traceback: object,
+            ) -> None:
+                """Fail the context exit after the block succeeded."""
+                await asyncio.sleep(0)
+                message = "teardown failed"
+                raise RuntimeError(message)
+
+            monkeypatch.setattr(type(handle), "__aexit__", failing_exit)
+            task = asyncio.create_task(
+                _bounded(handle, time.monotonic() + 30.0, interact)
+            )
+            await interacting.wait()
+            await asyncio.sleep(0.05)
+            with pytest.raises(RuntimeError, match="teardown failed"):
+                await asyncio.wait_for(task, timeout=2.0)
+            assert handle.result is not None
+            assert_owned_cleanup(loop_messages)
+
+    asyncio.run(run_case())
+
+
+def test_a_caller_cancellation_message_survives_a_kept_self_cancellation() -> None:
+    """A kept interaction that cancels itself cannot replace the caller's error.
+
+    The caller cancels during the join with a message, then the kept
+    interaction cancels itself. The caller's original ``CancelledError`` — with
+    its message — is the outcome, not a fresh cancellation.
+    """
+    process = _StubProcess()
+
+    async def run_case() -> None:
+        """Cancel the caller during the join, then let the interaction cancel."""
+        with loop_task_exception_recorder() as loop_messages:
+            handle = _handle(process, _StubRunConfig(grace=0.1))
+            settled = asyncio.Event()
+            release = asyncio.Event()
+
+            async def interact() -> None:
+                """Settle the child, then cancel this task after release."""
+                await handle.terminate()
+                settled.set()
+                await release.wait()
+                current = asyncio.current_task()
+                assert current is not None
+                current.cancel()
+
+            task = asyncio.create_task(
+                _bounded(handle, time.monotonic() + 30.0, interact)
+            )
+            await settled.wait()
+            await asyncio.sleep(0.05)
+            task.cancel("caller message")
+            release.set()
+            with pytest.raises(asyncio.CancelledError) as raised:
+                await asyncio.wait_for(task, timeout=2.0)
+            assert raised.value.args == ("caller message",)
+            assert handle.result is not None
             assert_owned_cleanup(loop_messages)
 
     asyncio.run(run_case())

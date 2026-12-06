@@ -2061,9 +2061,16 @@ async def _bounded(handle, deadline, interact):
         cancellation, reaped = await _reap(interaction, cancellation)
         if block_error is None and reaped is not None:
             block_error = reaped
-        if keep_interaction and interaction.cancelled():
+        if (
+            keep_interaction
+            and not interaction_cancelled
+            and interaction.cancelled()
+            and block_error is None
+        ):
             # Kept, yet ended on its own as cancelled: an outcome, not success.
-            raise asyncio.CancelledError
+            # It becomes the block error so precedence ranks it; it cannot
+            # displace a caller cancellation or a context-exit failure.
+            block_error = asyncio.CancelledError()
         if (
             value is None
             and interaction.done()

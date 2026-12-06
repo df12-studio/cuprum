@@ -236,7 +236,6 @@ class _RaceOutcome[T]:
     value: T | None
     cancellation: asyncio.CancelledError | None
     block_error: BaseException | None
-    kept_cancelled: bool = False
 
 
 async def _reap_interaction[T](
@@ -283,10 +282,19 @@ def _cancel_unless_already(
     interaction: asyncio.Task[typ.Any] | None,
     *,
     cancelled: bool,
-) -> None:
-    """Cancel *interaction* only when it has not already been cancelled."""
-    if not cancelled:
-        _cancel_pending(interaction)
+) -> bool:
+    """Cancel *interaction* only when it has not already been cancelled.
+
+    Returns
+    -------
+    bool
+        ``True`` when this call requested the cancellation.
+    """
+    if cancelled:
+        return False
+    pending = interaction is not None and not interaction.done()
+    _cancel_pending(interaction)
+    return pending
 
 
 def _ended_cancelled(interaction: asyncio.Task[typ.Any] | None) -> bool:
@@ -357,10 +365,14 @@ async def _race_scope[T](
                     interaction_cancelled = True
     except asyncio.CancelledError as exc:
         cancellation = exc
-        _cancel_unless_already(interaction, cancelled=interaction_cancelled)
+        interaction_cancelled = _cancel_unless_already(
+            interaction, cancelled=interaction_cancelled
+        )
     except BaseException as exc:  # ruff: ignore[blind-except] - ranked by the caller
         block_error = exc
-        _cancel_unless_already(interaction, cancelled=interaction_cancelled)
+        interaction_cancelled = _cancel_unless_already(
+            interaction, cancelled=interaction_cancelled
+        )
     return _ScopeOutcome(
         value,
         cancellation,
@@ -390,16 +402,21 @@ async def _race_interaction[T](
         scope.cancellation,
         scope.block_error,
     )
-    kept_cancelled = False
-    if scope.keep_interaction and _ended_cancelled(scope.interaction):
-        # The composition did not cancel it: the interaction ended on its own
-        # as cancelled. That is an outcome, not a successful value, so it is
-        # returned as the block error rather than as ``None`` success.
-        kept_cancelled = True
+    # The composition did not cancel it: the interaction ended on its own as
+    # cancelled. That is an outcome, not a successful value, so it becomes the
+    # block error and is ranked by the documented precedence. It never
+    # displaces a recorded caller cancellation or a context-exit failure.
+    independent_cancel = (
+        scope.keep_interaction
+        and not scope.interaction_cancelled
+        and _ended_cancelled(scope.interaction)
+    )
+    if independent_cancel and block_error is None:
+        block_error = asyncio.CancelledError()
     value = scope.value
-    if value is None and not kept_cancelled:
+    if value is None:
         value = reaped
-    return _RaceOutcome(value, cancellation, block_error, kept_cancelled)
+    return _RaceOutcome(value, cancellation, block_error)
 
 
 def _start_watchdog(
@@ -444,8 +461,6 @@ async def _run_watchdog[T](
     """Run the race, join the watchdog, and apply the documented precedence."""
     outcome = await _race_interaction(handle, watchdog, interact)
     cancellation, expiry = await _join_task(watchdog, outcome.cancellation)
-    if outcome.kept_cancelled:
-        raise asyncio.CancelledError
     _raise_for_outcome(cancellation, outcome.block_error, expiry)
     return typ.cast("T", outcome.value)
 
