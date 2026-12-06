@@ -80,18 +80,25 @@ wait has already elapsed, and the composition expires deterministically once
 the handle exists. A caller that needs `start()` itself bounded needs an outer
 deadline around that call, which is a separate question.
 
-The watchdog computes its remaining budget as
-`max(0.0, deadline - time.monotonic())`. Flooring at zero is required because a
-non-positive timeout means "already elapsed" to `wait()`, and preserves the
-deterministic expiry the streamed path documents for the same value.
+The watchdog coroutine computes its remaining budget as
+`max(0.0, deadline - time.monotonic())` when it starts. The budget is read at
+coroutine start rather than when the task is created, because a task may wait
+for its first scheduling step; computing at creation would overstate the
+remaining budget by that delay and let the run overshoot the deadline. Flooring
+at zero is required because a non-positive timeout means "already elapsed" to
+`wait()`, and preserves the deterministic expiry the streamed path documents
+for the same value.
 
 ### The watchdog
 
 The caller creates one named task before beginning the interaction:
 
 ```python
+async def _watchdog_wait() -> CommandResult:
+    return await handle.wait(timeout=max(0.0, deadline - time.monotonic()))
+
 watchdog = asyncio.create_task(
-    handle.wait(timeout=max(0.0, deadline - time.monotonic())),
+    _watchdog_wait(),
     name="owned-handle-lifetime-watchdog",
 )
 ```

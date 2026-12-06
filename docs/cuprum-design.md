@@ -5735,14 +5735,22 @@ executable recipe in the users' guide.
 
 The caller samples an absolute monotonic deadline *before* awaiting `start()`,
 so the budget includes admission, spawn, the `start` event, and task
-attachment. It then creates one named background task:
+attachment. It then creates one named background task whose coroutine reads the
+remaining budget when it starts:
 
 ```python
+async def _watchdog_wait() -> CommandResult:
+    return await handle.wait(timeout=max(0.0, deadline - time.monotonic()))
+
 watchdog = asyncio.create_task(
-    handle.wait(timeout=max(0.0, deadline - time.monotonic())),
+    _watchdog_wait(),
     name="owned-handle-lifetime-watchdog",
 )
 ```
+
+The budget is read at coroutine start, not when the task is created: a task may
+wait for its first scheduling step, and computing at creation would overstate
+the remaining budget by that delay and let the run overshoot the deadline.
 
 The watchdog is an ordinary per-caller wait. Its expiry stops the child down
 the existing `SIGTERM`, cancel-grace, `SIGKILL` path, drains the streams once,

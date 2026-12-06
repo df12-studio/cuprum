@@ -3,10 +3,13 @@
 The in-suite pytest timeout bounds a whole test, but a wedged recipe can block
 inside ``asyncio.run`` while the child it should have stopped keeps running.
 :class:`ExternalWatchdog` is independent of the event loop: a daemon thread
-kills every recorded PID when the bound expires, which unblocks the body, and
-the context manager then reports the expiry. It also kills and reports any
-recorded PID that survives an otherwise successful body, so a child,
-descendant, reader, or writer that outlived owned cleanup is never silent.
+kills every recorded process whose identity-safe handle was retained when the
+bound expires, which unblocks the body, and the context manager then reports
+the expiry. It also kills and reports any such process that survives an
+otherwise successful body, so a child, descendant, reader, or writer that
+outlived owned cleanup is never silent. A process recorded without a ``pidfd``
+is reported but never signalled by numeric PID, which may since have named an
+unrelated replacement.
 
 The task checks complement the process check. A run that leaves a reader,
 writer, or watchdog pending fails :func:`assert_owned_cleanup`, and the loop
@@ -43,10 +46,13 @@ class ExternalWatchdog:
     The in-suite pytest timeout bounds a whole test, but a wedged recipe can
     block inside ``asyncio.run`` while the child it should have stopped keeps
     running. This watchdog is independent of the event loop: a daemon thread
-    kills every recorded PID when the bound expires, which unblocks the body,
-    and the context manager then reports the expiry. It also kills and reports
-    any recorded PID that survives an otherwise successful body, so a child,
-    descendant, reader, or writer that outlived owned cleanup is never silent.
+    kills every recorded process whose identity-safe handle was retained when
+    the bound expires, which unblocks the body, and the context manager then
+    reports the expiry. It also kills and reports any such process that
+    survives an otherwise successful body, so a child, descendant, reader, or
+    writer that outlived owned cleanup is never silent. A process recorded
+    without a ``pidfd`` is reported but never signalled by numeric PID, which
+    may since have named an unrelated replacement.
 
     Record the direct child as soon as its PID is known, and record a
     descendant as soon as its pid file reveals it. The context manager checks
@@ -82,8 +88,10 @@ class ExternalWatchdog:
 
         A non-positive PID is refused: ``os.kill(-1, SIGKILL)`` would signal
         every process the test user may signal, and PID 0 the caller's own
-        process group. A PID recorded after expiry is killed immediately,
-        because the expiry snapshot has already been taken.
+        process group. A PID recorded after expiry is signalled immediately
+        through its retained ``pidfd``, because the expiry snapshot has already
+        been taken; without one, the guard refuses to signal it rather than
+        risk a recycled PID.
 
         Raises
         ------
@@ -120,19 +128,22 @@ class ExternalWatchdog:
         pids = self._snapshot()
         try:
             if self._expired.is_set():
-                self._kill_all(pids)
+                refused = self._kill_all(pids)
+                signalled = sorted(pid for pid in pids if pid not in refused)
                 message = (
                     f"{self._context}: external watchdog expired after "
-                    f"{self._seconds:.2f}s; killed {sorted(pids)}"
+                    f"{self._seconds:.2f}s; killed {signalled}"
                 )
+                message += _refusal_note(refused)
                 raise AssertionError(message) from exc
             survivors = [pid for pid in pids if not self._has_stopped(pid)]
             if survivors:
-                self._kill_all(survivors)
+                refused = self._kill_all(survivors)
                 message = (
                     f"{self._context}: recorded processes survived owned cleanup: "
                     f"{sorted(survivors)}"
                 )
+                message += _refusal_note(refused)
                 raise AssertionError(message) from exc
         finally:
             self._close_pidfds()
@@ -163,26 +174,28 @@ class ExternalWatchdog:
         with self._lock:
             return tuple(self._pids)
 
-    @staticmethod
-    def _kill(pid: int) -> None:
-        """Send ``SIGKILL`` to *pid*, ignoring a process that is already gone."""
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.kill(pid, signal.SIGKILL)
+    def _signal(self, pid: int) -> bool:
+        """Kill *pid* through its identity-safe handle, refusing only without one.
 
-    def _signal(self, pid: int) -> None:
-        """Kill *pid* through its identity-safe handle when one was retained."""
+        Returns
+        -------
+        bool
+            ``True`` when a ``pidfd`` was retained and the kill was attempted;
+            ``False`` when it was not, because a numeric PID may have been
+            recycled and signalling the replacement process is worse than
+            leaving cleanup unperformed.
+        """
         with self._lock:
             pidfd = self._pidfds.get(pid)
-        if pidfd is not None:
-            with contextlib.suppress(OSError):
-                signal.pidfd_send_signal(pidfd, signal.SIGKILL)
-            return
-        self._kill(pid)
+        if pidfd is None:
+            return False
+        with contextlib.suppress(OSError):
+            signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+        return True
 
-    def _kill_all(self, pids: cabc.Iterable[int]) -> None:
-        """Kill every PID in *pids*."""
-        for pid in pids:
-            self._signal(pid)
+    def _kill_all(self, pids: cabc.Iterable[int]) -> tuple[int, ...]:
+        """Kill every PID in *pids*, returning those with no safe handle."""
+        return tuple(pid for pid in pids if not self._signal(pid))
 
     def _close_pidfds(self) -> None:
         """Release every retained process handle."""
@@ -192,6 +205,14 @@ class ExternalWatchdog:
         for pidfd in pidfds:
             with contextlib.suppress(OSError):
                 os.close(pidfd)
+
+
+def _refusal_note(refused: cabc.Iterable[int]) -> str:
+    """Describe PIDs the guard declined to signal without a safe handle."""
+    pids = sorted(refused)
+    if not pids:
+        return ""
+    return f"; refused to signal {pids} without an identity-safe pidfd"
 
 
 def _open_pidfd(pid: int) -> int | None:
