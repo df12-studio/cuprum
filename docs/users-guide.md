@@ -2121,11 +2121,11 @@ Expiry is visible in two places, and in neither of the streamed paths' timeout
 diagnostics. The recorded result carries the real exit code (`-15` when the
 child took the `SIGTERM`, `-9` when the host's scheduling forced the
 escalation) and the drained output, and the `settled` event carries
-`terminal_outcome` of `timeout`; the `exit` event is retained. No ancillary
-`timeout` event is emitted and no `cuprum.timeout` record is written for a
-handle expiry. A later `wait()`, `terminate()`, `kill()`, or context exit reads
-the recorded result, and a concurrent unbounded `wait()` receives that same
-result rather than the expiry.
+`terminal_outcome` of `timeout`; the `exit` event is retained. The handle path
+emits no ancillary `timeout` event and writes no `cuprum.timeout` record for an
+expiry. A later `wait()`, `terminate()`, `kill()`, or context exit reads the
+recorded result, and a concurrent unbounded `wait()` receives that same result
+rather than the expiry.
 
 Cancelling the watchdog must not be used to end the scope. Cancelling it
 cancels only that caller's await of the shared settlement; the settlement is

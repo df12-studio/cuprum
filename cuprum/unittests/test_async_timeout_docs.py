@@ -292,7 +292,7 @@ def test_users_guide_documents_timeout_metrics(
         "asyncio.shield",
         "TimeoutExpired",
         "terminal_outcome",
-        "No ancillary `timeout` event",
+        "no ancillary `timeout` event",
         "cuprum.timeout",
         "INHERIT",
         "OWN_GROUP",
