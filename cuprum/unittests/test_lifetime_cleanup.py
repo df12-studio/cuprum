@@ -44,13 +44,15 @@ def test_a_pid_recorded_after_expiry_is_killed(
         pytest.raises(AssertionError, match="external watchdog expired"),
         ExternalWatchdog(0.1, context="late pid") as guard,
     ):
-        _record_after_expiry(guard)
-
-    assert killed.count(4321) >= 1, f"the late PID must be killed, got {killed!r}"
+        _record_after_expiry(guard, killed)
 
 
-def _record_after_expiry(guard: ExternalWatchdog) -> None:
-    """Wait for *guard* to expire, then register a late PID."""
+def _record_after_expiry(guard: ExternalWatchdog, killed: list[int]) -> None:
+    """Wait for *guard* to expire, register a late PID, and assert its kill."""
     while not guard._expired.is_set():
         time.sleep(0.005)
     guard.record(4321)
+    assert killed.count(4321) >= 1, (
+        "record() must kill a PID registered after expiry, before context exit; "
+        f"got {killed!r}"
+    )

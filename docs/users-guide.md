@@ -2074,7 +2074,7 @@ async def main() -> None:
         events: list[ExecEvent] = []
         with observe(events.append):
             deadline = time.monotonic() + BUDGET_S
-            handle = await child.start(context=ExecutionContext(cancel_grace=0.2))
+            handle = await child.start(context=ExecutionContext(cancel_grace=1.0))
             try:
                 await _bounded(handle, deadline, interact)
             except TimeoutExpired as expired:
@@ -2090,8 +2090,10 @@ async def main() -> None:
                 raise AssertionError("the spawn-inclusive budget must expire")
 
         result = handle.result
-        assert result is not None and result.exit_code == -15, result
-        assert (await handle.wait()).exit_code == -15, "a late wait reads the result"
+        assert result is not None and result.exit_code in (-15, -9), result
+        assert (await handle.wait()).exit_code in (-15, -9), (
+            "a late wait reads the result"
+        )
         settled = [event for event in events if event.phase == "settled"][-1]
         assert settled.terminal_outcome is TerminalOutcome.TIMEOUT, settled
         assert not any(event.phase == "timeout" for event in events), events
@@ -2116,13 +2118,14 @@ marker can be observed slightly after the line was flushed, so observation
 alone is not a reliable test of what the capture contains.
 
 Expiry is visible in two places, and in neither of the streamed paths' timeout
-diagnostics. The recorded result carries the real exit code (`-15` here) and
-the drained output, and the `settled` event carries `terminal_outcome` of
-`timeout`; the `exit` event is retained. No ancillary `timeout` event is
-emitted and no `cuprum.timeout` record is written for a handle expiry. A later
-`wait()`, `terminate()`, `kill()`, or context exit reads the recorded result,
-and a concurrent unbounded `wait()` receives that same result rather than the
-expiry.
+diagnostics. The recorded result carries the real exit code (`-15` when the
+child took the `SIGTERM`, `-9` when the host's scheduling forced the
+escalation) and the drained output, and the `settled` event carries
+`terminal_outcome` of `timeout`; the `exit` event is retained. No ancillary
+`timeout` event is emitted and no `cuprum.timeout` record is written for a
+handle expiry. A later `wait()`, `terminate()`, `kill()`, or context exit reads
+the recorded result, and a concurrent unbounded `wait()` receives that same
+result rather than the expiry.
 
 Cancelling the watchdog must not be used to end the scope. Cancelling it
 cancels only that caller's await of the shared settlement; the settlement is
@@ -2139,14 +2142,15 @@ allows the interaction a brief settlement grace to deliver an expiry of its own
 before reaping it; the grace does not delay the stop, which has already
 happened.
 
-The budget is a lower bound on how long the child is asked to live, not a
-wall-clock promise. Expiry begins cleanup, which can overshoot by the cancel
-grace, the direct reap after `SIGKILL`, the one-second cap on owned-group
-settlement, the 0.25 s capture end-of-file grace, the stdin writer's reclaim
-budget, and loop scheduling. Under the default `INHERIT` policy no process
-group is signalled, so a descendant that inherited the pipes can survive the
-expiry and hold them open; only the EOF grace bounds the wait. Under
-`OWN_GROUP` the group is signalled and descendants that stayed in it are
+The budget is a stop deadline for a child that is still running, not a minimum
+lifetime: early completion can stop the child sooner, and cleanup can finish
+later. It is not a wall-clock promise. Expiry begins cleanup, which can
+overshoot by the cancel grace, the direct reap after `SIGKILL`, the one-second
+cap on owned-group settlement, the 0.25 s capture end-of-file grace, the stdin
+writer's reclaim budget, and loop scheduling. Under the default `INHERIT`
+policy no process group is signalled, so a descendant that inherited the pipes
+can survive the expiry and hold them open; only the EOF grace bounds the wait.
+Under `OWN_GROUP` the group is signalled and descendants that stayed in it are
 reclaimed, subject to the identifier-reuse residual described under
 [process-group ownership](#reclaim-a-descendant-with-process-group-ownership),
 and a descendant that leaves the group is beyond reach. An outer

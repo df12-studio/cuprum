@@ -73,9 +73,14 @@ pytestmark = pytest.mark.skipif(
 )
 
 _BUDGET_S = 0.3
-_GRACE_S = 0.2
+_GRACE_S = 1.0
 _EXTERNAL_BOUND_S = 10.0
 _READY = "ready\n"
+
+#: A cooperative stop reports -15; a loaded host that cannot schedule the child
+#: in time forces the escalation and reports -9. Both are real stops; the exact
+#: cooperative signal is pinned deterministically by the settlement doubles.
+_STOPPED = (-15, -9)
 _SHORT_CHILD = "; ".join((
     "import pathlib, sys, time",
     "sys.stdout.write('ready' + chr(10))",
@@ -128,7 +133,11 @@ def _context() -> ExecutionContext:
     return ExecutionContext(cancel_grace=_GRACE_S)
 
 
-def _recorded(run: _LifetimeRun[object], *, code: int) -> CommandResult:
+def _recorded(
+    run: _LifetimeRun[object],
+    *,
+    code: int | tuple[int, ...],
+) -> CommandResult:
     """Return the result the case expects, asserting it was recorded.
 
     Returns
@@ -137,8 +146,9 @@ def _recorded(run: _LifetimeRun[object], *, code: int) -> CommandResult:
         The recorded outcome, once its exit code has been checked.
     """
     assert run.result is not None, "the stopped child must be recorded"
-    assert run.result.exit_code == code, (
-        f"the stop must report {code}, got {run.result.exit_code}"
+    expected = (code,) if isinstance(code, int) else code
+    assert run.result.exit_code in expected, (
+        f"the stop must report one of {expected}, got {run.result.exit_code}"
     )
     return run.result
 
@@ -162,7 +172,12 @@ async def _arm_after_ready(
         The handle, and the watchdog's expiry when the budget ended the run.
     """
     handle = await _start_launch(launch)
-    await ready()
+    try:
+        await ready()
+    except BaseException:
+        # A readiness failure must not leave the child running with no owner.
+        await handle.terminate()
+        raise
     try:
         await _bounded(handle, time.monotonic() + budget, interact)
     except TimeoutExpired as expiry:
@@ -201,7 +216,7 @@ def test_expiry_stops_a_child_with_no_foreground_wait(tmp_path: Path) -> None:
                 )
                 recorded = handle.result
                 assert recorded is not None, "the stopped child must be recorded"
-                assert recorded.exit_code == -15
+                assert recorded.exit_code in _STOPPED
                 assert recorded.stdout == _READY
                 assert (await handle.wait()) is recorded, (
                     "a late wait must read the recorded result"
@@ -239,20 +254,23 @@ def test_expiry_cancels_a_blocked_handshake_and_stops_the_child(
         async def run_case() -> None:
             """Drive the blocked-handshake expiry and record its cancellation."""
             with loop_task_exception_recorder() as loop_messages:
-                run = await _run_bounded(
+                handle, expiry = await _arm_after_ready(
                     _Launch(
                         _child(_SHORT_CHILD, marker),
                         _context(),
-                        lambda handle: guard.record(handle.pid),
+                        lambda child: guard.record(child.pid),
                     ),
-                    lambda _handle: _blocked_interaction(marker, cancelled),
-                    budget=_Budget(_BUDGET_S),
+                    lambda: _wait_for_marker(marker),
+                    lambda: _blocked_interaction(marker, cancelled),
+                    budget=_BUDGET_S,
                 )
-                assert run.expired
+                assert expiry is not None, "the lifetime budget must expire"
                 assert cancelled == [True], (
                     "the blocked interaction must be cancelled, not abandoned"
                 )
-                recorded = _recorded(run, code=-15)
+                recorded = handle.result
+                assert recorded is not None, "the stopped child must be recorded"
+                assert recorded.exit_code in _STOPPED
                 if recorded.pid is not None:
                     wait_for_process_death(recorded.pid)
                 assert not pending_tasks(), "the interaction task must be reaped"
@@ -276,7 +294,11 @@ def test_a_concurrent_unbounded_wait_receives_the_recorded_result(
         async def run_case() -> None:
             """Race the watchdog against a concurrent unbounded waiter."""
             with loop_task_exception_recorder() as loop_messages:
-                handle = await _child(_SHORT_CHILD, marker).start(context=_context())
+                # A SIGTERM-immune child keeps teardown in its grace window,
+                # so the second cancellation lands while cleanup is pending.
+                handle = await _PYTHON(*stubborn_child_argv(marker)).start(
+                    context=_context()
+                )
                 guard.record(handle.pid)
                 foreground = asyncio.create_task(handle.wait())
                 with pytest.raises(TimeoutExpired):
@@ -289,7 +311,7 @@ def test_a_concurrent_unbounded_wait_receives_the_recorded_result(
                 assert result is handle.result, (
                     "the unbounded waiter must read the one recorded result"
                 )
-                assert result.exit_code == -15
+                assert result.exit_code in _STOPPED
                 if handle.pid is not None:
                     wait_for_process_death(handle.pid)
                 assert_owned_cleanup(loop_messages)
@@ -369,7 +391,7 @@ def test_inherit_expiry_leaves_a_pipe_holding_descendant(tmp_path: Path) -> None
                 assert expiry is not None
                 recorded = handle.result
                 assert recorded is not None, "the stopped child must be recorded"
-                assert recorded.exit_code == -15
+                assert recorded.exit_code in _STOPPED
                 assert process_is_running(descendant), (
                     "INHERIT signals no group, so the pipe-holding descendant "
                     "survives; this is the documented limit, not a clean teardown"
@@ -414,7 +436,7 @@ def test_own_group_expiry_reclaims_a_pipe_holding_descendant(
                 assert expiry is not None
                 recorded = handle.result
                 assert recorded is not None, "the stopped child must be recorded"
-                assert recorded.exit_code == -15
+                assert recorded.exit_code in _STOPPED
                 wait_for_process_death(descendant, context="owned-group teardown")
                 assert_owned_cleanup(loop_messages)
 
@@ -443,7 +465,7 @@ def test_a_zero_budget_expires_deterministically(tmp_path: Path) -> None:
                 assert run.expiry.timeout == pytest.approx(0.0), (
                     "a zero budget must report the deadline it expired on"
                 )
-                recorded = _recorded(run, code=-15)
+                recorded = _recorded(run, code=_STOPPED)
                 if recorded.pid is not None:
                     wait_for_process_death(recorded.pid)
                 assert_owned_cleanup(loop_messages)
@@ -494,7 +516,11 @@ def test_explicit_termination_racing_the_watchdog_is_not_an_expiry(
         async def run_case() -> None:
             """Race the caller's stop against the watchdog deadline."""
             with loop_task_exception_recorder() as loop_messages:
-                handle = await _child(_SHORT_CHILD, marker).start(context=_context())
+                # A SIGTERM-immune child keeps teardown in its grace window,
+                # so the second cancellation lands while cleanup is pending.
+                handle = await _PYTHON(*stubborn_child_argv(marker)).start(
+                    context=_context()
+                )
                 guard.record(handle.pid)
 
                 async def stop_after_ready() -> CommandResult:
@@ -512,9 +538,9 @@ def test_explicit_termination_racing_the_watchdog_is_not_an_expiry(
                 # reaped after it has been delivered; the recorded result is
                 # authoritative either way, and no expiry is involved.
                 if value is not None:
-                    assert value.exit_code == -15
+                    assert value.exit_code in _STOPPED
                 assert handle.result is not None
-                assert handle.result.exit_code == -15
+                assert handle.result.exit_code in _STOPPED
                 if handle.pid is not None:
                     wait_for_process_death(handle.pid)
                 assert_owned_cleanup(loop_messages)
@@ -536,7 +562,11 @@ def test_repeated_cancellation_joins_the_watchdog(tmp_path: Path) -> None:
         async def run_case() -> None:
             """Cancel the owner twice while its teardown is unwinding."""
             with loop_task_exception_recorder() as loop_messages:
-                handle = await _child(_SHORT_CHILD, marker).start(context=_context())
+                # A SIGTERM-immune child keeps teardown in its grace window,
+                # so the second cancellation lands while cleanup is pending.
+                handle = await _PYTHON(*stubborn_child_argv(marker)).start(
+                    context=_context()
+                )
                 guard.record(handle.pid)
 
                 interacting = asyncio.Event()
@@ -562,7 +592,9 @@ def test_repeated_cancellation_joins_the_watchdog(tmp_path: Path) -> None:
                     await task
                 assert cancelled == [True], "the interaction must be cancelled once"
                 assert handle.result is not None, "the cancelled owner still settles"
-                assert handle.result.exit_code == -15
+                assert handle.result.exit_code == -9, (
+                    "the escalation must complete despite the second cancellation"
+                )
                 if handle.pid is not None:
                     wait_for_process_death(handle.pid)
                 assert not pending_tasks(), "the watchdog must not outlive the join"
@@ -593,7 +625,7 @@ def test_start_timeout_does_not_bound_a_held_child(tmp_path: Path) -> None:
                 "a held handle must not enforce its wait default as a lifetime bound"
             )
             result = await handle.terminate()
-            assert result.exit_code == -15
+            assert result.exit_code in _STOPPED
             if handle.pid is not None:
                 wait_for_process_death(handle.pid)
 
@@ -620,7 +652,7 @@ def test_an_explicit_wait_timeout_replaces_a_zero_default(tmp_path: Path) -> Non
             waiter = asyncio.create_task(handle.wait(timeout=5.0))
             await _wait_for_marker(marker)
             stopped = await handle.terminate()
-            assert stopped.exit_code == -15
+            assert stopped.exit_code in _STOPPED
             assert await waiter is stopped, (
                 "the explicit deadline must govern this wait, not start()'s zero"
             )

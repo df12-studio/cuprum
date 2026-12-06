@@ -180,9 +180,11 @@ cancellation still reaches the caller after both tasks are joined.
 
 ### Overshoot and containment
 
-The budget is a lower bound on the child's remaining lifetime, not a wall-clock
-promise. Expiry is a request to stop; the actual end can overshoot by at least
-the following, and the run cannot finish before the cleanup those steps require:
+The budget is a stop deadline for a child that is still running, not a minimum
+lifetime: early completion can stop the child sooner, and cleanup can finish
+later. It is not a wall-clock promise. Expiry is a request to stop; the actual
+end can overshoot by at least the following, and the run cannot finish before
+the cleanup those steps require:
 
 - the `cancel_grace` window between `SIGTERM` and `SIGKILL` (0.5 s by default);
 - the uncapped direct reap (`_await_process_exit`) after the forced signal;
@@ -195,8 +197,10 @@ the following, and the run cannot finish before the cleanup those steps require:
 - event-loop scheduling delays.
 
 No code path in the composition can enforce a hard wall-clock bound, and none
-claims to. A caller that needs one must treat the expiry as the start of
-cleanup and apply its own outer deadline to the interaction and the join.
+claims to. The join is cancellation-resistant, so an outer cancellation cannot
+bound it. A caller that needs a hard limit must treat the expiry as the start
+of cleanup and provide a separately enforceable supervision boundary, such as
+the external process watchdog the tests use.
 
 The published recipe fixes `INHERIT`, so the composition itself has no
 group-signalling path and cannot signal an unrelated process group. `OWN_GROUP`

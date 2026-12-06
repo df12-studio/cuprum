@@ -58,17 +58,19 @@ class _LifetimeRun[T]:
     """What one bounded run produced.
 
     ``expiry`` is the watchdog's own ``TimeoutExpired`` when the budget ended
-    the run, and ``None`` when the interaction completed first. ``result`` is
-    the handle's recorded outcome either way, so a case can assert what the
-    stop produced as well as that it happened. A block error or any other
-    watchdog failure is raised by the composition, not returned here, because
-    the documented precedence decides which exception the caller is owed.
+    the run, and ``None`` otherwise. A foreground wait's expiry is not the
+    watchdog's, so it is carried in ``raised`` instead. ``result`` is the
+    handle's recorded outcome either way, so a case can assert what the stop
+    produced as well as that it happened. A block error or any other watchdog
+    failure is raised by the composition, not returned here, because the
+    documented precedence decides which exception the caller is owed.
     """
 
     interaction: T | None
     result: CommandResult | None
     expiry: TimeoutExpired | None
     handle: RunningCommand
+    raised: BaseException | None = None
 
     @property
     def expired(self) -> bool:
@@ -272,6 +274,7 @@ async def _race_interaction[T](
                     value = interaction.result()
                 elif _watchdog_completed(watchdog):
                     await asyncio.wait({interaction}, timeout=_SETTLEMENT_GRACE_S)
+                    value = _completed_value(interaction)
             finally:
                 if not interaction.done():
                     interaction.cancel()
@@ -285,6 +288,52 @@ async def _race_interaction[T](
         block_error,
     )
     return _RaceOutcome(value, cancellation, block_error)
+
+
+def _start_watchdog(
+    handle: RunningCommand,
+    deadline: float,
+    clock: cabc.Callable[[], float],
+) -> asyncio.Task[CommandResult]:
+    """Arm the one named watchdog wait for *handle*.
+
+    Returns
+    -------
+    asyncio.Task[CommandResult]
+        The watchdog task, already scheduled.
+    """
+    return asyncio.create_task(
+        handle.wait(timeout=_remaining_budget(deadline, clock)),
+        name=_WATCHDOG_NAME,
+    )
+
+
+def _completed_value[T](interaction: asyncio.Task[T] | None) -> T | None:
+    """Return an interaction's successful value if it has one.
+
+    Returns
+    -------
+    T | None
+        The value when the task completed without cancellation or failure,
+        otherwise ``None``. A failure is read by the join, not here.
+    """
+    if interaction is None or not interaction.done():
+        return None
+    if interaction.cancelled() or interaction.exception() is not None:
+        return None
+    return interaction.result()
+
+
+async def _run_watchdog[T](
+    handle: RunningCommand,
+    watchdog: asyncio.Task[CommandResult],
+    interact: cabc.Callable[[], cabc.Coroutine[typ.Any, typ.Any, T]],
+) -> T:
+    """Run the race, join the watchdog, and apply the documented precedence."""
+    outcome = await _race_interaction(handle, watchdog, interact)
+    cancellation, expiry = await _join_task(watchdog, outcome.cancellation)
+    _raise_for_outcome(cancellation, outcome.block_error, expiry)
+    return typ.cast("T", outcome.value)
 
 
 async def _bounded[T](
@@ -334,14 +383,8 @@ async def _bounded[T](
         The block's error, or a non-expiry watchdog failure, in the documented
         precedence order.
     """  # ruff: ignore[docstring-extraneous-exception] - the precedence is the contract
-    watchdog = asyncio.create_task(
-        handle.wait(timeout=_remaining_budget(deadline, clock)),
-        name=_WATCHDOG_NAME,
-    )
-    outcome = await _race_interaction(handle, watchdog, interact)
-    cancellation, expiry = await _join_task(watchdog, outcome.cancellation)
-    _raise_for_outcome(cancellation, outcome.block_error, expiry)
-    return typ.cast("T", outcome.value)
+    watchdog = _start_watchdog(handle, deadline, clock)
+    return await _run_watchdog(handle, watchdog, interact)
 
 
 def _raise_for_outcome(
@@ -441,19 +484,21 @@ async def _run_bounded[T](
     """
     deadline = budget.deadline()
     handle = await _start_launch(launch)
+    watchdog = _start_watchdog(handle, deadline, budget.clock)
     try:
-        value = await _bounded(
-            handle,
-            deadline,
-            lambda: interact(handle),
-            clock=budget.clock,
-        )
-    except TimeoutExpired as expiry:
+        value = await _run_watchdog(handle, watchdog, lambda: interact(handle))
+    except TimeoutExpired as raised:
+        watchdog_expiry = None
+        if watchdog.done() and not watchdog.cancelled():
+            failure = watchdog.exception()
+            if isinstance(failure, TimeoutExpired):
+                watchdog_expiry = failure
         return _LifetimeRun(
             interaction=None,
             result=handle.result,
-            expiry=expiry,
+            expiry=watchdog_expiry,
             handle=handle,
+            raised=raised,
         )
     return _LifetimeRun(
         interaction=value,

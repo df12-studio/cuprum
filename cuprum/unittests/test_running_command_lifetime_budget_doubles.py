@@ -405,6 +405,36 @@ def test_an_awaited_cleanup_failure_survives_the_join() -> None:
     asyncio.run(run_case())
 
 
+def test_a_value_returned_during_the_grace_is_kept() -> None:
+    """A successful interaction value survives a watchdog that finished first.
+
+    The interaction stops the child, then finishes shortly after the watchdog
+    returns the recorded result. The settlement grace must both let it finish
+    and keep its value instead of returning ``None``.
+    """
+    process = _StubProcess()
+
+    async def run_case() -> None:
+        """Stop the child, then return a value inside the settlement grace."""
+        with loop_task_exception_recorder() as loop_messages:
+            handle = _handle(process, _StubRunConfig(grace=0.1))
+
+            async def interact() -> str:
+                """Stop the child, pause, and return a value."""
+                await asyncio.sleep(0.02)
+                await handle.terminate()
+                await asyncio.sleep(0.05)
+                return "late value"
+
+            value = await _bounded(handle, time.monotonic() + 30.0, interact)
+            assert value == "late value"
+            assert handle.result is not None
+            assert handle.result.exit_code == _TERMINATED
+            assert_owned_cleanup(loop_messages)
+
+    asyncio.run(run_case())
+
+
 def test_a_foreground_expiry_is_delivered_during_the_grace() -> None:
     """A foreground expiry unwinding beside the watchdog is not discarded.
 
