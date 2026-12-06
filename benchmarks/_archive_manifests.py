@@ -50,6 +50,23 @@ def write_backup_manifest(
     )
 
 
+def update_backup_manifest(
+    backups: cabc.Mapping[pth.Path, pth.Path],
+    *,
+    staging_dir: pth.Path,
+    output_root: pth.Path,
+) -> None:
+    """Rewrite the backup manifest to list only the backups that remain."""
+    manifest = {
+        str(backup): str(destination.relative_to(output_root))
+        for destination, backup in backups.items()
+    }
+    (staging_dir / "backup" / "manifest.json").write_text(
+        json.dumps(manifest, indent=2, sort_keys=True),
+        encoding="utf-8",
+    )
+
+
 def write_unresolved_manifest(
     staging_dir: pth.Path,
     *,

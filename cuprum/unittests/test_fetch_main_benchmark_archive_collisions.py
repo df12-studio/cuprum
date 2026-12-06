@@ -68,3 +68,13 @@ def test_extract_rejects_the_reserved_lock_name(tmp_path: pth.Path) -> None:
         limits=_limits(),
         match="reserved",
     )
+
+
+def test_extract_rejects_escaping_directory_members(tmp_path: pth.Path) -> None:
+    """A directory member cannot escape the output directory."""
+    assert_extraction_rejected(
+        tmp_path,
+        _zip_bytes({"../outside/": b""}),
+        limits=_limits(),
+        match="escapes output directory",
+    )

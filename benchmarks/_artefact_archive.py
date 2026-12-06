@@ -319,6 +319,10 @@ def _stage_artefact_members(
                 ),
             )
             if member.is_dir():
+                _artefact_member_path(
+                    output_dir=output_root,
+                    archive_name=member.filename,
+                )
                 stream_member_to_disk(compressed, member, _NullSink(), budget)
                 continue
             destination = _artefact_member_path(
@@ -376,7 +380,7 @@ def extract_artefact_archive(
     output_root = output_dir.resolve()
     with (
         exclusive_output_lock(output_root),
-        _staging_directory(output_dir) as staging_dir,
+        _staging_directory(output_root) as staging_dir,
     ):
         outputs = _stage_artefact_members(
             archive_bytes,

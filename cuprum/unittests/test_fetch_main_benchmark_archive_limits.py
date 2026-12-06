@@ -326,7 +326,7 @@ def test_extract_accepts_a_multi_chunk_member_within_both_budgets(
     tmp_path: pth.Path,
 ) -> None:
     """A member read over many chunks is charged once per chunk."""
-    member_bytes = b"a" * (1024 * 1024)
+    member_bytes = bytes(range(256)) * 4096
     archive_bytes = _zip_bytes({"large-baseline.json": member_bytes})
     output_dir = tmp_path / "output"
 
@@ -345,6 +345,9 @@ def test_extract_accepts_a_multi_chunk_member_within_both_budgets(
     )
     assert extracted[0].stat().st_size == len(member_bytes), (
         "the whole member should reach disk"
+    )
+    assert extracted[0].read_bytes() == member_bytes, (
+        "every chunk should reach disk with its own contents"
     )
 
 

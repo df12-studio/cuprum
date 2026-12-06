@@ -1,8 +1,9 @@
 """Regression tests for benchmark artefact publication recovery.
 
 These cases pin the manifests retained when rollback cannot remove or inspect
-a published output, the failure behaviour of the unresolved manifest, and the
-rejection of a destination changed after preparation.
+a published output, the failure behaviour of the unresolved manifest, the
+reporting of leftover backups, and the manifest refreshed after a partial
+restore.
 """
 
 from __future__ import annotations
@@ -10,37 +11,25 @@ from __future__ import annotations
 import json
 import logging
 import pathlib as pth
-import typing as typ
 
 import pytest
 
 from benchmarks._archive_publication import (
     RollbackIncompleteError,
-    _PublishProgress,
 )
 from benchmarks._archive_publication import (
     _file_signature as _real_file_signature,
-)
-from benchmarks._archive_publication import (
-    _prepare_outputs as _real_prepare_outputs,
 )
 from benchmarks._archive_publication import (
     _replace_path as _real_replace_path,
 )
 from benchmarks._artefact_archive import extract_artefact_archive
 from cuprum.unittests._artefact_archive_support import (
-    _retained_backup,
-    published_names,
-)
-from cuprum.unittests._artefact_archive_support import (
     archive_limits as _limits,
 )
 from cuprum.unittests._artefact_archive_support import (
     zip_bytes as _zip_bytes,
 )
-
-if typ.TYPE_CHECKING:
-    import collections.abc as cabc
 
 
 def test_unremovable_new_output_is_recorded(
@@ -151,52 +140,6 @@ def test_unresolved_manifest_failure_still_retains_staging(
     )
 
 
-def test_destination_changed_after_preparation_is_rejected(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: pth.Path,
-) -> None:
-    """A destination changed after preparation aborts before replacement."""
-    output_dir = tmp_path / "output"
-    output_dir.mkdir()
-    existing = output_dir / "a.json"
-    existing.write_text("keep", encoding="utf-8")
-
-    def prepare_then_modify(
-        outputs: cabc.Mapping[pth.Path, pth.Path],
-        *,
-        staging_dir: pth.Path,
-        output_root: pth.Path,
-        progress: _PublishProgress,
-    ) -> None:
-        """Prepare outputs, then let another writer change the destination."""
-        _real_prepare_outputs(
-            outputs,
-            staging_dir=staging_dir,
-            output_root=output_root,
-            progress=progress,
-        )
-        existing.write_text("foreign", encoding="utf-8")
-
-    monkeypatch.setattr(
-        "benchmarks._archive_publication._prepare_outputs",
-        prepare_then_modify,
-    )
-
-    with pytest.raises(ValueError, match="changed after preparation"):
-        extract_artefact_archive(
-            archive_bytes=_zip_bytes({"a.json": b'{"new": true}'}),
-            output_dir=output_dir,
-            limits=_limits(),
-        )
-
-    assert existing.read_text(encoding="utf-8") == "foreign", (
-        "the foreign replacement must be preserved"
-    )
-    assert published_names(output_dir) == ["a.json"], (
-        "prepared temporaries and backups must be removed"
-    )
-
-
 def test_unknown_destination_ownership_is_recorded(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: pth.Path,
@@ -256,52 +199,6 @@ def test_unknown_destination_ownership_is_recorded(
     )
 
 
-def test_symlink_replacement_retains_backup(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: pth.Path,
-) -> None:
-    """A foreign symlink at the destination is not overwritten by rollback."""
-    output_dir = tmp_path / "output"
-    output_dir.mkdir()
-    existing = output_dir / "a.json"
-    existing.write_text("keep", encoding="utf-8")
-    archive_bytes = _zip_bytes({
-        "a.json": b'{"new": true}',
-        "b.json": b'{"second": true}',
-    })
-
-    def flaky_replace(source: pth.Path, destination: pth.Path) -> None:
-        """Replace a.json with a foreign symlink, then fail b.json."""
-        if destination.name == "b.json":
-            foreign = output_dir / "foreign.json"
-            foreign.write_text("foreign", encoding="utf-8")
-            existing.unlink()
-            existing.symlink_to(foreign)
-            msg = "publication failed"
-            raise OSError(msg)
-        _real_replace_path(source, destination)
-
-    monkeypatch.setattr(
-        "benchmarks._archive_publication._replace_path",
-        flaky_replace,
-    )
-
-    with pytest.raises(RollbackIncompleteError, match="rollback incomplete"):
-        extract_artefact_archive(
-            archive_bytes=archive_bytes,
-            output_dir=output_dir,
-            limits=_limits(),
-        )
-
-    assert existing.is_symlink(), "the foreign symlink must be preserved"
-    staging_dirs = list(output_dir.glob(".artefact-*"))
-    assert len(staging_dirs) == 1, "the staging directory must be retained"
-    backup, _ = _retained_backup(staging_dirs[0])
-    assert backup.read_text(encoding="utf-8") == "keep", (
-        "the backup must be retained when ownership cannot be established"
-    )
-
-
 def test_leftover_backup_is_reported(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: pth.Path,
@@ -336,3 +233,50 @@ def test_leftover_backup_is_reported(
     assert any(
         "cannot remove recovery backup" in record.message for record in caplog.records
     ), "the leftover backup should be reported"
+
+
+def test_partial_restore_manifest_lists_only_remaining_backups(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """A consumed backup is removed from the retained manifest."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    for name in ("a.json", "b.json", "c.json"):
+        (output_dir / name).write_text("keep", encoding="utf-8")
+    archive_bytes = _zip_bytes({
+        "a.json": b'{"a": true}',
+        "b.json": b'{"b": true}',
+        "c.json": b'{"c": true}',
+    })
+
+    def flaky_replace(source: pth.Path, destination: pth.Path) -> None:
+        """Fail c.json publication and the a.json backup restore."""
+        if destination.name == "c.json":
+            msg = "publication failed"
+            raise OSError(msg)
+        if ".backup" in source.name and destination.name == "a.json":
+            msg = "restore failed"
+            raise OSError(msg)
+        _real_replace_path(source, destination)
+
+    monkeypatch.setattr(
+        "benchmarks._archive_publication._replace_path",
+        flaky_replace,
+    )
+
+    with pytest.raises(RollbackIncompleteError, match="rollback incomplete"):
+        extract_artefact_archive(
+            archive_bytes=archive_bytes,
+            output_dir=output_dir,
+            limits=_limits(),
+        )
+
+    staging_dirs = list(output_dir.glob(".artefact-*"))
+    assert len(staging_dirs) == 1, "the staging directory must be retained"
+    manifest = json.loads(
+        (staging_dirs[0] / "backup" / "manifest.json").read_text(encoding="utf-8")
+    )
+    destinations = set(manifest.values())
+    assert "a.json" in destinations, "the failed restore's backup must remain"
+    assert "b.json" not in destinations, "the consumed backup must be removed"

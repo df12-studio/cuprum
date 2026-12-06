@@ -25,6 +25,7 @@ from benchmarks._archive_cleanup import (
     remove_prepared_temps,
 )
 from benchmarks._archive_manifests import (
+    update_backup_manifest,
     write_backup_manifest,
     write_unresolved_manifest,
 )
@@ -116,6 +117,7 @@ class _RollbackState:
     failures: list[OSError] = dc.field(default_factory=list)
     removals: set[pth.Path] = dc.field(default_factory=set)
     unknown: set[pth.Path] = dc.field(default_factory=set)
+    resolved: set[pth.Path] = dc.field(default_factory=set)
 
 
 def _file_signature(
@@ -163,11 +165,11 @@ def _prepare_payload(
     destination.parent.mkdir(parents=True, exist_ok=True)
     progress.expected[destination] = _file_signature(destination)
     temporary = _sibling_path(destination, ".payload")
-    progress.prepared[destination] = temporary
     existing_mode = _existing_mode(destination)
     try:
         descriptor = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        with staged.open("rb") as source, os.fdopen(descriptor, "wb") as sink:
+        progress.prepared[destination] = temporary
+        with os.fdopen(descriptor, "wb") as sink, staged.open("rb") as source:
             shutil.copyfileobj(source, sink, length=_COPY_CHUNK_BYTES)
         if existing_mode is not None:
             temporary.chmod(existing_mode)
@@ -237,22 +239,24 @@ def _rollback_outputs(
         except OSError as exc:
             state.failures.append(exc)
             state.unknown.add(destination)
-            continue
-        if current_signature == signature:
-            _undo_owned_output(destination, backups, state)
-        elif current_signature == previous.get(destination):
-            # The replacement never took effect, so there is nothing to undo.
-            continue
-        elif destination in backups:
-            # Another writer owns the path; keep the backup and report it.
-            msg = f"cannot establish ownership of {destination}; backup retained"
-            state.failures.append(OSError(msg))
+        else:
+            if current_signature == signature:
+                _undo_owned_output(destination, backups, state)
+            elif current_signature == previous.get(destination):
+                # The replacement never took effect, so there is nothing to undo.
+                pass
+            elif destination in backups:
+                # Another writer owns the path; keep the backup and report it.
+                msg = f"cannot establish ownership of {destination}; backup retained"
+                state.failures.append(OSError(msg))
+        state.resolved.add(destination)
 
 
 def _recover_publication(
     progress: _PublishProgress,
     *,
     staging_dir: pth.Path,
+    output_root: pth.Path,
     cause: BaseException,
 ) -> None:
     """Roll back publication, retaining staging when recovery is incomplete."""
@@ -265,11 +269,24 @@ def _recover_publication(
             state,
         )
     except BaseException:  # ruff: ignore[blind-except] - interruptions must retain staging.
-        raise RollbackIncompleteError(staging_dir) from cause
+        pending = set(progress.published) - state.resolved
+        raise RollbackIncompleteError(staging_dir, unresolved=pending) from cause
     if state.failures:
         with suppress(BaseException):
             remove_prepared_temps(progress.prepared)
-        unresolved = state.removals | state.unknown
+        pending = set(progress.published) - state.resolved
+        unresolved = state.removals | state.unknown | pending
+        remaining = {
+            destination: backup
+            for destination, backup in progress.backups.items()
+            if backup.exists()
+        }
+        with suppress(OSError):
+            update_backup_manifest(
+                remaining,
+                staging_dir=staging_dir,
+                output_root=output_root,
+            )
         if unresolved:
             with suppress(OSError):
                 write_unresolved_manifest(
@@ -314,6 +331,9 @@ def _replace_prepared_output(
 ) -> None:
     """Atomically replace one destination with its prepared payload."""
     expected = progress.expected.get(destination)
+    if expected is not None and destination not in progress.backups:
+        msg = f"backup missing for {destination}"
+        raise ValueError(msg)
     if _file_signature(destination) != expected:
         msg = f"destination changed after preparation: {destination}"
         raise ValueError(msg)
@@ -364,6 +384,11 @@ def publish_staged_outputs(
         )
         _replace_prepared_outputs(progress)
     except BaseException as exc:
-        _recover_publication(progress, staging_dir=staging_dir, cause=exc)
+        _recover_publication(
+            progress,
+            staging_dir=staging_dir,
+            output_root=output_root,
+            cause=exc,
+        )
         raise
     discard_backups(progress.backups)
