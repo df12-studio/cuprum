@@ -195,12 +195,19 @@ repository, so the budgets are conservative rather than historical.
   `_cleanup_reporting.py` are documented. All six gates pass at this head
   (5,353 passed / 245 skipped / 3 deselected Python; 291 passed / 30 skipped
   Rust).
-- [ ] (2026-12-06) The refresh review at `1519519b6` raised two documentation
-  findings (the failed-stage note and the closed-reader outcome) and a
+- [x] (2026-12-06) `2af4419e2`: fixed the refresh review's two documentation
+  findings (the failed-stage note and the closed-reader outcome) and its
   Developer Documentation row (plan status, revision note, the ADR-0030
-  heading, and the spawn seam). Fix them, run the Markdown gates, and obtain
-  the approval; the code gates at `1519519b6` continue to cover the code, and
-  the merge is by squash with `--match-head-commit`.
+  heading, and the spawn seam).
+- [x] (2026-12-06) `7fda369fd`: stated that the shielded-cleanup record is
+  best-effort.
+- [x] (2026-12-06) `bd58411d0`: closed the approval check's last four items —
+  the failed-start and Windows early-closure wording, the process-group reach,
+  and a settlement-level raising-handler regression. All six gates pass with
+  5,354 passed / 245 skipped / 3 deselected Python and 291 / 30 Rust, and the
+  hosted checks are green.
+- [x] (2026-12-06) Squash-merged as `ab8e09bfd` with `--match-head-commit`;
+  `origin/main` now carries it.
 
 ## Surprises & discoveries
 
