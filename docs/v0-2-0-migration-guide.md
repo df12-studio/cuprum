@@ -171,12 +171,14 @@ and published in close order, and the session's `stop_token` reports the shared
 lease's active token.
 
 Hand every overlapping run the same destination object, such as the parent's
-stderr. Separate wrappers over one stream do not share a lease, so child output
-can be interpreted as workflow commands while another session is still open.
-The earlier advice to run overlapping grouped commands sequentially no longer
-applies. `GitHubActionsSink` and `GitHubActionsSession` also accept an internal
-`leases` registry, and lease records use the `cuprum.sinks.github_actions`
-logger; see the [users' guide](users-guide.md#diagnose-a-shielded-destination).
+stderr, and the same `leases` registry (the process-wide default when none is
+injected). Separate wrappers over one stream, or two registries over the same
+stream, do not share a lease, so child output can be interpreted as workflow
+commands while another session is still open. The earlier advice to run
+overlapping grouped commands sequentially no longer applies.
+`GitHubActionsSink` and `GitHubActionsSession` also accept an internal `leases`
+registry, and lease records use the `cuprum.sinks.github_actions` logger; see
+the [users' guide](users-guide.md#diagnose-a-shielded-destination).
 
 ### Consume now validates the buffer before the reader
 

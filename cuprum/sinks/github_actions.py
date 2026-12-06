@@ -264,12 +264,13 @@ class GitHubActionsSink:
     The sink holds only immutable configuration; every run gets a fresh
     :class:`GitHubActionsSession` from :meth:`open_session`, so one sink
     instance can serve many sequential or concurrent runs. Concurrent runs
-    whose sessions share a destination object share one stop-commands lease:
-    the first opens a single group, later sessions join it without writing,
-    and the lease shields every participant until the last close. Failure
-    annotations raised meanwhile are published after the release, in close
-    order. Hand concurrent runs the same stream instance; separate wrappers
-    over one underlying stream are not recognized as the same destination.
+    whose sessions share both a destination object and a lease registry share
+    one stop-commands lease: the first opens a single group, later sessions
+    join it without writing, and the lease shields every participant until the
+    last close. Failure annotations raised meanwhile are published after the
+    release, in close order. Hand concurrent runs the same stream instance and
+    registry; separate wrappers over one stream, or separate registries over
+    one stream, are not recognized as sharing a lease.
 
     ``emit_group`` and ``emit_annotation`` independently control whether the
     session writes the collapsible group frame and failure annotation.
@@ -316,7 +317,8 @@ class GitHubActionsSink:
         the bounded fallback label, applied before workflow-command escaping.
         Defaults to ``None``. Mirrored child output is unchanged.
     leases:
-        Internal coordination registry; ``None`` uses the process-wide one.
+        Internal coordination registry. ``None`` uses the process-wide one;
+        sessions coordinate only when they share the destination and it.
 
     Raises
     ------
