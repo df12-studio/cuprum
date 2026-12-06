@@ -128,7 +128,7 @@ def _proc_state(pid: int) -> str | None:
     return fields[0] if fields else None
 
 
-def has_ended(pid: int) -> bool:
+def has_ended(pid: int, *, timeout: float | None = None) -> bool:
     """Return whether *pid* has ended, counting a zombie as ended.
 
     A directly owned child must disappear: its owner reaps it, so a surviving
@@ -138,12 +138,20 @@ def has_ended(pid: int) -> bool:
     procfs where it exists and falls back to ``ps`` elsewhere, so macOS gets
     the same answer as Linux.
 
+    Parameters
+    ----------
+    pid : int
+        The process to ask about.
+    timeout : float | None, default=None
+        The most seconds the ``ps`` fallback may take. ``None`` uses the
+        probe's fixed bound.
+
     Returns
     -------
     bool
         ``True`` when the process has exited or is a zombie.
     """
-    observation = observe_exit(pid)
+    observation = observe_exit(pid, timeout=timeout)
     if observation is ExitObservation.EXITED:
         return True
     if observation is ExitObservation.RUNNING:
@@ -152,13 +160,24 @@ def has_ended(pid: int) -> bool:
 
 
 def wait_ended(pid: int, timeout: float) -> bool:
-    """Wait up to *timeout* seconds for *pid* to end, zombies included."""
+    """Wait up to *timeout* seconds for *pid* to end, zombies included.
+
+    Each probe is capped by the time left, so a wedged ``ps`` cannot make the
+    wait outlive the deadline it was given.
+
+    Returns
+    -------
+    bool
+        ``True`` when the process ended within the deadline.
+    """
     deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if has_ended(pid):
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        if has_ended(pid, timeout=remaining):
             return True
-        time.sleep(0.05)
-    return has_ended(pid)
+        time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
 
 
 def wait_dead(pid: int, timeout: float) -> bool:

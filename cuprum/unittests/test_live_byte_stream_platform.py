@@ -281,6 +281,34 @@ def test_an_interrupted_supervision_rescues_the_session(
     )
 
 
+@pytest.mark.skipif(os.name != "nt", reason="the orphan-pipe deadlock is Windows-only")
+@pytest.mark.timeout(60)
+def test_a_rescued_scenario_with_an_orphaned_pipe_returns(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A rescue returns while an orphan outside the tree holds stdout open.
+
+    The scenario spawns an intermediary that spawns a grandchild inheriting
+    the captured stdout, then exits. The grandchild is outside the scenario's
+    process tree, so the Windows tree kill cannot reach it and the pipe stays
+    open until the grandchild finishes. The test proves the supervisor returns
+    with the collection abandoned instead of blocking on that pipe. The
+    grandchild's own fixed sleep ends it, because Windows offers no way to
+    kill a reparented process without a job object.
+    """
+    monkeypatch.setattr(
+        _supervised,
+        "_SCENARIO_MODULE",
+        "tests.helpers.live_byte_orphan_scenario",
+    )
+    result = _supervised.run_scenario("orphan", timeout=2.0)
+    assert result.timed_out, "the orphan scenario must be rescued at its deadline"
+    assert result.collection_abandoned, (
+        "the orphan holds stdout open, so collection must be abandoned"
+    )
+    assert result.ok is False, "a rescued scenario must never report success"
+
+
 @pytest.mark.skipif(os.name != "posix", reason="the ps fallback is POSIX-only")
 @pytest.mark.timeout(10)
 def test_the_ps_fallback_counts_a_zombie(

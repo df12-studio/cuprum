@@ -55,14 +55,36 @@ def _pid_is_absent(pid: int) -> bool:
     return False
 
 
-def _observe_exit_through_ps(pid: int) -> ExitObservation:
+def _bounded_ps_timeout(timeout: float | None) -> float:
+    """Return the ``ps`` bound, capped by a caller's remaining deadline.
+
+    Parameters
+    ----------
+    timeout : float | None
+        The caller's remaining seconds, or ``None`` for the default bound.
+
+    Returns
+    -------
+    float
+        A positive bound no larger than :data:`_PS_TIMEOUT_S`.
+    """
+    if timeout is None:
+        return _PS_TIMEOUT_S
+    return max(0.001, min(_PS_TIMEOUT_S, timeout))
+
+
+def _observe_exit_through_ps(
+    pid: int,
+    *,
+    timeout: float | None = None,
+) -> ExitObservation:
     """Classify *pid* from the state letter ``ps`` prints for it."""
     try:
         completed = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed ps argv.
             ["ps", "-o", "stat=", "-p", str(pid)],  # ruff: ignore[start-process-with-partial-path] - ps is resolved from PATH on every supported host.
             capture_output=True,
             text=True,
-            timeout=_PS_TIMEOUT_S,
+            timeout=_bounded_ps_timeout(timeout),
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -80,13 +102,20 @@ def _observe_exit_through_ps(pid: int) -> ExitObservation:
     return ExitObservation.UNOBSERVABLE
 
 
-def observe_exit(pid: int) -> ExitObservation:
+def observe_exit(
+    pid: int,
+    *,
+    timeout: float | None = None,
+) -> ExitObservation:
     """Report whether *pid* has exited, counting an unreaped zombie as exited.
 
     Parameters
     ----------
     pid:
         The process to ask about. It need not be a child of the caller.
+    timeout:
+        The most seconds a ``ps`` fallback may take, normally the caller's
+        remaining deadline. ``None`` uses the fixed probe bound.
 
     Returns
     -------
@@ -104,4 +133,4 @@ def observe_exit(pid: int) -> ExitObservation:
     state = process_state(pid)
     if state.available:
         return ExitObservation.EXITED if state.exited else ExitObservation.RUNNING
-    return _observe_exit_through_ps(pid)
+    return _observe_exit_through_ps(pid, timeout=timeout)

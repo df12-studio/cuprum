@@ -248,7 +248,15 @@ def _kill_session(
     *,
     platform: str = os.name,
 ) -> None:
-    """Kill the scenario's whole session where the platform provides one."""
+    """Kill what the platform lets the supervisor reach for a rescued scenario.
+
+    On POSIX this signals the scenario's process group; a group the scenario
+    published for an ``OWN_GROUP`` run is reclaimed separately by
+    :func:`_reclaim_owned_group`, and a descendant that moved itself into
+    another group of the same session is outside this reach. On Windows it
+    kills the process tree, which likewise cannot reach a process that left
+    the tree.
+    """
     if platform == "posix":
         try:
             os.killpg(process.pid, signal.SIGKILL)
