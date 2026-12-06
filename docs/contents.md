@@ -158,11 +158,16 @@ and the content boundary.
   proposed decision to keep the serial one-process-per-entry suite, ship an
   opt-in layout runner and session-evidence plugin, and adopt consolidation or
   selective `pytest-xdist` only on matched CI evidence.
+- [ADR-032: Expose bounded live byte streams through an owned handle][adr-032] -
+  accepted decision to add `SafeCmd.start_bytes()` and a separately typed
+  `RunningBytesCommand`, with independent per-stream readers fed from the
+  existing single drain, lossless byte-bounded queues while live, and explicit
+  truncation once settlement begins.
 - [ADR-031: Retain default nextest scheduling][adr-031] - accepted decision to
   keep nextest's default ordering, grouping, and concurrency, closing #606 as
   superseded because ADR-027 removed the `compile_tests` binaries it proposed
   to re-order.
-- [ADR-032: Bound an owned handle's lifetime independently of wait][adr-032] -
+- [ADR-033: Bound an owned handle's lifetime independently of wait][adr-033] -
   accepted decision to compose a caller-owned, spawn-inclusive watchdog from
   `RunningCommand.wait(timeout=...)`, preserving the wait-relative timeout
   contract and adding no runtime API.
@@ -253,7 +258,8 @@ and the content boundary.
 [adr-029]: adrs/adr-0029-shared-build-resources-and-prepared-cargo-state.md
 [adr-030]: adrs/adr-0030-pytest-session-layout-is-deferred.md
 [adr-031]: adrs/adr-0031-retain-default-nextest-scheduling.md
-[adr-032]: adrs/adr-0032-owned-handle-lifetime-budget.md
+[adr-032]: adrs/adr-0032-owned-live-byte-streams.md
+[adr-033]: adrs/adr-0033-owned-handle-lifetime-budget.md
 [local-validation]: local-validation-of-github-actions-with-act-and-pytest.md
 [migration-020]: v0-2-0-migration-guide.md
 [rstest-bdd-guide]: rstest-bdd-users-guide.md

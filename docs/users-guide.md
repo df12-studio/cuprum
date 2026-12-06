@@ -43,7 +43,8 @@ Or jump straight to a task:
   [launch a detached command](#launch-a-detached-command).
 - **Limit what may run:** [apply a policy](#apply-a-policy).
 - **Supervise a long-running child:**
-  [hold a running child](#hold-a-running-child-and-decide-when-to-stop-it).
+  [hold a running child](#hold-a-running-child-and-decide-when-to-stop-it) or
+  [consume its output as bytes](#consume-output-from-a-running-child-as-bytes).
 - **Watch runs in production:**
   [observe production runs](#observe-production-runs).
 - **Something went wrong:** [troubleshoot a run](#troubleshoot-a-run).
@@ -2276,6 +2277,191 @@ The composition is recorded in
 use of the existing wait, not a new lifetime option on `start()`; the
 wait-relative contract above is unchanged.
 
+### Consume output from a running child as bytes
+
+`start_bytes()` is the live counterpart of `start()`. It spawns the child,
+returns an owned `RunningBytesCommand`, and exposes the child's `stdout` and
+`stderr` as independent `ByteStreamReader` objects. Each reader yields
+`ByteChunk` values — the stream name, the child's bytes untouched, and a
+per-stream sequence number — while the child is still running.
+
+This interface is **Unreleased**. It is not part of `0.2.0-beta2`, and no
+released wheel provides `start_bytes()`.
+
+<!-- tested-example: live-byte-streams -->
+
+```python
+import asyncio
+import sys
+
+from cuprum import Program, ProgramCatalogue, StreamClosure, sh
+
+catalogue = ProgramCatalogue.from_programs(sys.executable, name="live-bytes")
+python = sh.make(Program(sys.executable), catalogue=catalogue)
+CHILD = (
+    "import sys\n"
+    "sys.stdout.buffer.write(b'\\xff\\xfe')\n"
+    "sys.stdout.buffer.flush()\n"
+    "sys.stderr.buffer.write(b'note')\n"
+    "sys.stderr.buffer.flush()\n"
+)
+
+
+async def read_live() -> tuple[bytes, bytes]:
+    async with await python("-c", CHILD).start_bytes() as handle:
+        stdout = bytearray()
+        async for chunk in handle.stdout:
+            stdout.extend(chunk.data)
+        assert handle.stdout.at_eof
+        assert handle.stdout.closure is StreamClosure.EOF
+        stderr = bytearray()
+        async for chunk in handle.stderr:
+            stderr.extend(chunk.data)
+        result = await handle.wait()
+        assert result.stdout == bytes(stdout)
+        assert result.stderr == bytes(stderr)
+        return bytes(stdout), bytes(stderr)
+
+
+assert asyncio.run(read_live()) == (b"\xff\xfe", b"note")
+```
+
+Consume each stream concurrently when both may produce more than a pipe buffer;
+reading one to end-of-file first is safe only while the other cannot fill its
+pipe and block the child. `asyncio.gather()` over two reader loops is the
+straightforward shape for a protocol that uses both streams.
+
+Per-stream order is guaranteed. There is no total cross-stream order: two
+drains read the two pipes independently, and a chunk boundary is the parent's
+read boundary, not the child's write boundary. A protocol consumer must not
+infer record boundaries from chunks.
+
+Each reader reaches its own end independently of the other stream and of the
+process. `wait_eof()` waits for this stream's terminal state and returns it;
+`at_eof` reports whether that state is `EOF`; `closure` reports the terminal
+state or `None` while the reader is live; `capacity_waiting` reports whether
+the drain is parked waiting for this reader to make room. `aclose()` closes one
+reader without stopping the child, the other stream, or the capture.
+`capacity_waiting` is diagnostic only: a full queue is not by itself proof of
+backpressure, because a read can end exactly at the bound, whereas the flag is
+true only while a `put` is parked with no space. It clears when the consumer
+frees space, not when the notified producer resumes.
+
+`StreamClosure` has four members:
+
+- `EOF` — the drain observed the stream's end and nothing was discarded.
+- `READER_CLOSED` — `aclose()` released the reader; queued bytes are discarded
+  and later live bytes are dropped from the reader while capture continues.
+- `TRUNCATED_BY_SETTLEMENT` — settlement began before the reader reached a
+  clean end. Bytes that did not fit the queue afterwards exist only in the
+  run's capture.
+- `FAILED` — the drain or the supervisor failed. Iteration and `wait_eof()`
+  raise `LiveStreamError`, chained to the original cause.
+
+Normal terminal states drain queued chunks before iteration stops. `FAILED`
+outranks pending chunks, so a protocol consumer sees the failure rather than a
+silently shortened stream.
+
+One platform limit applies to early closure. On Windows, asyncio's named-pipe
+transport did not report, in the probe, a pipe closed by a still-running child
+as `EOF`, so stdout reaches `EOF` when the last process holding the pipe exits;
+a descendant that retains it can delay that past the direct child's exit. The
+probe saw a live child close its own stdout without an `EOF`; it did not
+separately establish that no other handle to the pipe remained open, so the
+restriction describes the observed transport behaviour rather than a proved
+guarantee about half-closed pipes. The POSIX early-close scenario is skipped
+there; stderr's independence and every other reader guarantee are unchanged.
+
+While a reader is live, delivery is lossless: a consumer that stops reading
+applies backpressure to the child rather than losing a byte. This is the
+opposite of `BoundedDelivery`, which governs _echo_ and must drop rather than
+stall the run; the live queue bounds observation, and the two policies are
+independent. `max_buffered_bytes` (64 KiB by default) is the payload-byte bound
+for each stream's queue and also caps each stream's read size. The bound covers
+queued live bytes only: it excludes the capture policy's retention, the chunk
+being written, transport buffers, and the operating system's pipe buffer.
+
+Once settlement begins, a queue that has not reached a clean end stops waiting
+for capacity: a chunk that still fits is enqueued, the remainder is discarded
+and counted, and a blocked producer is woken. `terminate()`, `kill()`, and the
+`async with` teardown release both queues before the child is stopped, so a
+child that writes a shutdown trailer from its signal handler is not blocked
+behind a full queue; the trailer reaches the capture, and the live reader may
+report truncation. The reader reports `EOF` only when the drain observed the
+stream's end, finalized its capture successfully, and discarded no byte. A
+reader that never reaches an end before reconciliation finishes, one whose
+drain fails finalization, or one whose discarded remainder was non-empty,
+reports `FAILED` or `TRUNCATED_BY_SETTLEMENT` as appropriate. Queue release
+does not change capture, so the settled `BytesCommandResult` reports whatever
+the active capture policy retained: `FullCapture` keeps every byte, while a
+bounded or file-backed policy may discard or spill and records that on its
+capture record. Consume to end-of-stream before awaiting the result when the
+live stream and the capture must agree; a `wait()` that starts first is already
+a settlement.
+
+Settlement that discarded live bytes writes one `cuprum.stream` warning per
+affected stream, naming the execution, the stream, and the discarded byte
+count; the payload itself is never logged. The warning can also accompany
+`READER_CLOSED` or `FAILED`: a reader closed with `aclose()`, or failed by its
+drain, may still have live bytes arriving that it will not receive, and the
+count reports those late drops. The closure name remains the one the reader
+published, so only `TRUNCATED_BY_SETTLEMENT` means settlement truncated a
+reader that was still live. A live drain failure that stops a held child writes
+one `cuprum.stream` warning naming the execution, the failed stream, and the
+error category. Neither record replaces the reader contract: the consumer still
+observes `READER_CLOSED`, `TRUNCATED_BY_SETTLEMENT`, or `LiveStreamError` as
+appropriate. No new metric is emitted for either event.
+
+A cancellation request on one `wait()` caller cancels only that caller's await.
+The shielded settlement keeps running because the handle still owns the child;
+a later `wait()`, `terminate()`, `kill()`, or the `async with` teardown settles
+it. `signal()` deliberately does not. Cancelling the task that holds the handle
+_inside_ `async with` is what stops and settles it, and repeated cancellation
+is absorbed the same way.
+
+The boundary is the context, not the cancellation. A handle held outside
+`async with` is settled only by an explicit `wait()`, `terminate()`, `kill()`,
+or teardown call on that handle; cancelling some other task, or cancelling the
+task that merely stored the handle, does not settle it. `signal()` does not
+settle it. Keep the handle owned by an `async with` block, or call one of those
+methods, so every exit path still stops and reaps the child.
+
+A `StdinStream` producer that fails while the handle is merely held also
+requests an immediate stop, so the child cannot stay blocked on input nobody
+will send. Settlement then raises `StdinSourceError`, and the failure keeps its
+precedence over a consumer failure. A child that closes its stdin early remains
+a non-fatal observation.
+
+`start_bytes()` accepts the same `StdinSource` as `run()`: a complete
+`StdinInput` payload or a `StdinStream` producer. A streaming producer is
+pulled one chunk at a time, so a consumer can observe an output prefix, release
+a producer through an `asyncio.Event`, and only then send the token the child
+is waiting for.
+
+`wait(timeout=...)` bounds one caller's wait exactly as it does on
+`RunningCommand`, and a `timeout` passed to `start_bytes()` is the default
+deadline for every `wait()` on that handle. Expiry stops the child, reaps it,
+records the outcome, and raises `TimeoutExpired` with the bytes captured
+through teardown. That is the capture retained after the child was stopped, so
+a child that writes from its `SIGTERM` handler can add bytes written after the
+deadline.
+
+Capture defaults on and is byte-exact, but a byte handle honours an explicit
+`capture=False` or per-stream opt-out: the live readers are its primary
+channel, and a protocol client may want to avoid retaining a full capture. Both
+streams are still read through library-owned pipes, and a non-pipe target is
+refused. A caller-supplied `on_line` observer is refused with `ValueError`,
+because decoded text and byte-exact capture would give one stream two
+contradictory contracts; registered observe hooks still receive decoded lines.
+A redirected stdout or stderr target is refused for the same reason `start()`
+refuses one. `terminate()`, `kill()`, `signal()`, `result`, and the
+`async with` teardown are the same as on `RunningCommand`.
+
+Containment has the documented limits. `ProcessGroupPolicy.OWN_GROUP` reaches a
+descendant that stays in the child's group; a descendant that leaves the group
+is outside the guarantee. On Windows, a timed-out live-byte run can stop the
+direct child but cannot reap a descendant that inherited a pipe.
+
 ### Restrict a block of code to specific programs
 
 A scope narrows which catalogued programs may run inside a `with` block.
@@ -3595,11 +3781,12 @@ propagates, releases its stdin, stdout, and stderr pipes, and leaves no writer
 or consumer task behind. Any capture spill file that setup had already opened
 is removed too, so a failed start never leaves a temporary file behind. That
 guarantee holds on `run()`, `run_sync()`, `lines()`, and each stage of a
-pipeline. `start()` reaps the child and settles its tasks through a separate
-unwind helper that does not close an output transport, so a descendant that
-escaped the process group can hold the parent's descriptor open on that route
-until the transport is collected; that gap belongs to the running-command
-ownership work and is not covered by the startup reclaim.
+pipeline. `start()` and `start_bytes()` reap the child and settle its tasks
+through the guarded failed-start reclaim, which also attempts to release the
+output transports. The shared release helper may report an internal close
+failure without adding a note to the startup error, so a descendant that
+escaped the process group can still hold the parent's descriptor open on that
+route.
 
 A failure in the setup that follows the spawn — creating the stdin writer or
 starting a stream consumer — is reclaimed the same way on `run()`,

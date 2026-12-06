@@ -1,4 +1,6 @@
-# Architectural decision record (ADR) 032: Bound an owned handle's lifetime independently of wait
+# Architectural decision record (ADR) 033: Bound an owned handle's lifetime independently of wait
+
+Renumbered from 0032 on 2026-12-06 (duplicate number).
 
 ## Status
 
