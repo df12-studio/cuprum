@@ -2210,14 +2210,16 @@ cancellation handler cancels the interaction a second time. When the caller's
 cancellation coincides with the interaction finishing as cancelled, a
 cancellation count sampled before the join distinguishes them, so a
 cancellation delivered during the join is still the one raised, and a count the
-caller already kept is not mistaken for a new one. A kept interaction that ends
-on its own as cancelled is an outcome, not a successful value. The example
-joins the watchdog through cancellation, retrying `asyncio.shield` until the
-task is done, and applies this precedence: the caller's cancellation, then the
-lifetime `TimeoutExpired` (with a block error chained as its cause), then the
-block error, then any other watchdog failure. Leaving the `async with` block
-remains the cleanup guarantee; the watchdog is merely one more caller of the
-same settlement.
+caller already kept is not mistaken for a new one. A caller that catches
+`CancelledError` and continues must clear the count with `Task.uncancel()`;
+otherwise the count it kept is history, not a new request. A kept interaction
+that ends on its own as cancelled is an outcome, not a successful value. The
+example joins the watchdog through cancellation, retrying `asyncio.shield`
+until the task is done, and applies this precedence: the caller's cancellation,
+then the lifetime `TimeoutExpired` (with a block error chained as its cause),
+then the block error, then any other watchdog failure. Leaving the `async with`
+block remains the cleanup guarantee; the watchdog is merely one more caller of
+the same settlement.
 
 The budget is a stop deadline for a child that is still running, not a minimum
 lifetime: early completion can stop the child sooner, and cleanup can finish

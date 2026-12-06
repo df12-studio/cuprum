@@ -5774,9 +5774,10 @@ deadline or be interrupted while it is still unwinding. both tasks are joined,
 including when it coincides with the interaction finishing as cancelled: a
 `Task.cancelling()` count sampled before the join is the witness, because the
 surfaced `CancelledError` alone cannot distinguish the two sources, and a count
-the caller already kept is history rather than a new request. A kept
-interaction that ends on its own as cancelled is an outcome, not a successful
-value.
+the caller already kept is history rather than a new request; a caller that
+catches `CancelledError` and continues must clear the count with
+`Task.uncancel()`. A kept interaction that ends on its own as cancelled is an
+outcome, not a successful value.
 
 The budget is spawn-inclusive but not a hard wall-clock bound. Expiry begins
 cleanup, and the run can overshoot by the cancel grace, the uncapped direct

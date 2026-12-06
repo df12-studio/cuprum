@@ -185,8 +185,10 @@ both tasks are joined, including when it coincides with the interaction
 finishing as cancelled: a `Task.cancelling()` count sampled before the join is
 the witness, because the surfaced `CancelledError` alone cannot distinguish the
 two sources, and a count the caller already kept is history rather than a new
-request. A kept interaction that ends on its own as cancelled is an outcome,
-not a successful value.
+request. A caller that catches `CancelledError` and continues must clear the
+count with `Task.uncancel()`; otherwise the precondition for that distinction
+does not hold. A kept interaction that ends on its own as cancelled is an
+outcome, not a successful value.
 
 ### Overshoot and containment
 
