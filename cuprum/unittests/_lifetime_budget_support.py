@@ -46,12 +46,6 @@ __all__ = [
 #: The name the published recipe gives the watchdog task.
 _WATCHDOG_NAME = "owned-handle-lifetime-watchdog"
 
-#: How long a non-expiring watchdog lets an unwinding interaction finish.
-#: The child has already settled, so this is not a budget: it is the window in
-#: which a foreground ``wait(timeout=...)`` that expired first can deliver its
-#: own outcome before the composition reaps it.
-_SETTLEMENT_GRACE_S = 0.25
-
 
 @dc.dataclass(frozen=True, slots=True)
 class _LifetimeRun[T]:
@@ -212,21 +206,22 @@ async def _reap_interaction[T](
     interaction: asyncio.Task[T] | None,
     cancellation: asyncio.CancelledError | None,
     block_error: BaseException | None,
-) -> tuple[asyncio.CancelledError | None, BaseException | None]:
-    """Join the cancelled interaction and rank any failure it raised.
+) -> tuple[asyncio.CancelledError | None, BaseException | None, T | None]:
+    """Join the interaction and rank any failure it raised.
 
     Returns
     -------
-    tuple[asyncio.CancelledError | None, BaseException | None]
-        The first cancellation absorbed and the block error, which the
-        interaction's unwinding failure supplies only when nothing else did.
+    tuple[asyncio.CancelledError | None, BaseException | None, T | None]
+        The first cancellation absorbed, the block error (which the
+        interaction's unwinding failure supplies only when nothing else did),
+        and the interaction's successful value when it produced one.
     """
     if interaction is None:
-        return cancellation, block_error
+        return cancellation, block_error, None
     cancellation, reaped = await _reap_task(interaction, cancellation)
     if block_error is None and reaped is not None:
         block_error = reaped
-    return cancellation, block_error
+    return cancellation, block_error, _completed_value(interaction)
 
 
 def _watchdog_completed(watchdog: asyncio.Task[CommandResult]) -> bool:
@@ -239,6 +234,12 @@ def _watchdog_completed(watchdog: asyncio.Task[CommandResult]) -> bool:
         failure. A lifetime expiry is a failure, so it returns ``False``.
     """
     return watchdog.done() and not watchdog.cancelled() and watchdog.exception() is None
+
+
+def _cancel_pending(interaction: asyncio.Task[typ.Any] | None) -> None:
+    """Cancel *interaction* when it is still pending."""
+    if interaction is not None and not interaction.done():
+        interaction.cancel()
 
 
 async def _race_interaction[T](
@@ -262,6 +263,7 @@ async def _race_interaction[T](
     block_error: BaseException | None = None
     interaction: asyncio.Task[T] | None = None
     value: T | None = None
+    keep_interaction = False
     try:
         async with handle:
             interaction = asyncio.create_task(interact())
@@ -273,20 +275,27 @@ async def _race_interaction[T](
                 if interaction in done:
                     value = interaction.result()
                 elif _watchdog_completed(watchdog):
-                    await asyncio.wait({interaction}, timeout=_SETTLEMENT_GRACE_S)
-                    value = _completed_value(interaction)
+                    # The child settled without the watchdog expiring. The
+                    # interaction must deliver its own outcome: a foreground
+                    # wait may be about to raise its expiry, so it is joined
+                    # rather than reaped on a fixed window.
+                    keep_interaction = True
             finally:
-                if not interaction.done():
+                if not interaction.done() and not keep_interaction:
                     interaction.cancel()
     except asyncio.CancelledError as exc:
         cancellation = exc
+        _cancel_pending(interaction)
     except BaseException as exc:  # ruff: ignore[blind-except] - ranked by the caller
         block_error = exc
-    cancellation, block_error = await _reap_interaction(
+        _cancel_pending(interaction)
+    cancellation, block_error, reaped = await _reap_interaction(
         interaction,
         cancellation,
         block_error,
     )
+    if value is None:
+        value = reaped
     return _RaceOutcome(value, cancellation, block_error)
 
 
@@ -350,10 +359,12 @@ async def _bounded[T](
     context settles a child that is still live, so an interaction that finishes
     first still ends the child rather than leaving it to the watchdog.
 
-    The interaction is cancelled *before* the context is left and joined after
-    it. A cleanup that awaits the child's settlement therefore cannot keep the
-    child alive until the watchdog's deadline: the context exit stops the child
-    first, and only then is the cleanup awaited.
+    The interaction is cancelled before the context is left when the watchdog
+    expires or the caller cancels, and joined after it. A cleanup that awaits
+    the child's settlement therefore cannot keep the child alive until the
+    deadline. When the watchdog completes successfully, the child has already
+    settled, so the interaction is joined instead of cancelled; its own outcome
+    is delivered to the caller.
 
     Parameters
     ----------

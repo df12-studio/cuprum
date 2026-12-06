@@ -2006,6 +2006,8 @@ async def _bounded(handle, deadline, interact):
     cancellation = None
     block_error = None
     interaction = None
+    value = None
+    keep_interaction = False
     try:
         async with handle:
             interaction = asyncio.create_task(interact())
@@ -2014,27 +2016,42 @@ async def _bounded(handle, deadline, interact):
                     {interaction, watchdog}, return_when=asyncio.FIRST_COMPLETED
                 )
                 if interaction in done:
-                    interaction.result()
+                    value = interaction.result()
                 elif (
                     watchdog.done()
                     and not watchdog.cancelled()
                     and watchdog.exception() is None
                 ):
-                    # The child settled without the watchdog expiring. Give an
-                    # unwinding interaction the brief grace in which a
-                    # foreground wait's own expiry can still be delivered.
-                    await asyncio.wait({interaction}, timeout=0.25)
+                    # The child settled without the watchdog expiring. The
+                    # interaction is joined, not reaped, so a foreground wait
+                    # can still deliver its own outcome.
+                    keep_interaction = True
             finally:
-                if interaction is not None and not interaction.done():
+                if (
+                    interaction is not None
+                    and not interaction.done()
+                    and not keep_interaction
+                ):
                     interaction.cancel()
     except asyncio.CancelledError as exc:
         cancellation = cancellation or exc
+        if interaction is not None and not interaction.done():
+            interaction.cancel()
     except BaseException as exc:
         block_error = exc
+        if interaction is not None and not interaction.done():
+            interaction.cancel()
     if interaction is not None:
         cancellation, reaped = await _reap(interaction, cancellation)
         if block_error is None and reaped is not None:
             block_error = reaped
+        if (
+            value is None
+            and interaction.done()
+            and not interaction.cancelled()
+            and interaction.exception() is None
+        ):
+            value = interaction.result()
     cancellation, expiry = await _join(watchdog, cancellation)
     if cancellation is not None:
         raise cancellation
@@ -2046,6 +2063,7 @@ async def _bounded(handle, deadline, interact):
         raise block_error
     if expiry is not None:
         raise expiry
+    return value
 
 
 async def main() -> None:
@@ -2129,18 +2147,20 @@ rather than the expiry.
 
 Cancelling the watchdog must not be used to end the scope. Cancelling it
 cancels only that caller's await of the shared settlement; the settlement is
-shielded and keeps the child running. The example cancels the interaction
-before leaving the context and joins it afterwards, so a cleanup that awaits
-the child's settlement cannot keep the child alive until the deadline. It then
-joins the watchdog through cancellation, retrying `asyncio.shield` until the
-task is done, and applies this precedence: the caller's cancellation, then the
-lifetime `TimeoutExpired` (with a block error chained as its cause), then the
-block error, then any other watchdog failure. Leaving the `async with` block
-remains the cleanup guarantee; the watchdog is merely one more caller of the
-same settlement. When the watchdog completes without expiring, the composition
-allows the interaction a brief settlement grace to deliver an expiry of its own
-before reaping it; the grace does not delay the stop, which has already
-happened.
+shielded and keeps the child running. When the watchdog expires or the caller
+cancels, the example cancels the interaction before leaving the context and
+joins it afterwards, so a cleanup that awaits the child's settlement cannot
+keep the child alive until the deadline. When the watchdog completes without
+expiring, the child has already settled; the interaction is joined rather than
+reaped, so a foreground `wait(timeout=...)` that expired first still delivers
+its own `TimeoutExpired`. The interaction must finish once the child has
+settled: the join is cancellation-resistant, so a caller that cannot guarantee
+that must bound the interaction itself. The example joins the watchdog through
+cancellation, retrying `asyncio.shield` until the task is done, and applies
+this precedence: the caller's cancellation, then the lifetime `TimeoutExpired`
+(with a block error chained as its cause), then the block error, then any other
+watchdog failure. Leaving the `async with` block remains the cleanup guarantee;
+the watchdog is merely one more caller of the same settlement.
 
 The budget is a stop deadline for a child that is still running, not a minimum
 lifetime: early completion can stop the child sooner, and cleanup can finish

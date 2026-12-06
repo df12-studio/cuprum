@@ -113,11 +113,12 @@ def test_a_deadline_landing_during_the_drain_is_not_a_timeout(
         handle = _handle(process, _StubRunConfig(drain_delay=0.2))
         with loop_task_exception_recorder() as loop_messages:
 
-            async def interact() -> None:
-                """End the child, let the slow drain run, then block."""
+            async def interact() -> str:
+                """End the child and return while the slow drain runs."""
                 process.exit_with(_EARLY_EXIT)
                 process.kernel_exit_code = _EARLY_EXIT
-                await asyncio.Event().wait()
+                await asyncio.sleep(0)
+                return "exited first"
 
             await _bounded(
                 handle,
@@ -405,17 +406,17 @@ def test_an_awaited_cleanup_failure_survives_the_join() -> None:
     asyncio.run(run_case())
 
 
-def test_a_value_returned_during_the_grace_is_kept() -> None:
+def test_a_value_returned_after_the_watchdog_is_kept() -> None:
     """A successful interaction value survives a watchdog that finished first.
 
     The interaction stops the child, then finishes shortly after the watchdog
-    returns the recorded result. The settlement grace must both let it finish
-    and keep its value instead of returning ``None``.
+    returns the recorded result. The join must keep its value instead of
+    returning ``None``.
     """
     process = _StubProcess()
 
     async def run_case() -> None:
-        """Stop the child, then return a value inside the settlement grace."""
+        """Stop the child, then return a value after the watchdog completes."""
         with loop_task_exception_recorder() as loop_messages:
             handle = _handle(process, _StubRunConfig(grace=0.1))
 
@@ -435,12 +436,53 @@ def test_a_value_returned_during_the_grace_is_kept() -> None:
     asyncio.run(run_case())
 
 
-def test_a_foreground_expiry_is_delivered_during_the_grace() -> None:
+def test_a_foreground_expiry_survives_a_long_unwind() -> None:
+    """A foreground expiry is preserved however long its cleanup takes.
+
+    The foreground wait expires, then holds its unwinding past any fixed
+    window before re-raising the original exception. The composition joins it
+    rather than cancelling it, so the original ``TimeoutExpired`` is delivered.
+    """
+    process = _StubProcess()
+
+    async def run_case() -> None:
+        """Hold the foreground cleanup past any scheduling window."""
+        with loop_task_exception_recorder() as loop_messages:
+            handle = _handle(process)
+            original: list[TimeoutExpired] = []
+            unwound = asyncio.Event()
+
+            async def interact() -> None:
+                """Expire, hold the cleanup, then re-raise the original error."""
+                try:
+                    await handle.wait(timeout=0)
+                except TimeoutExpired as expired:
+                    original.append(expired)
+                    raise
+                finally:
+                    await asyncio.sleep(0.4)
+                    unwound.set()
+
+            with pytest.raises(TimeoutExpired) as raised:
+                await _bounded(handle, time.monotonic() + 30.0, interact)
+            assert original, "the foreground wait must have expired"
+            assert raised.value is original[0], (
+                "the original foreground expiry must be the one raised"
+            )
+            assert unwound.is_set(), "the composition must wait for the cleanup"
+            assert handle.result is not None
+            assert handle.result.exit_code == _TERMINATED
+            assert_owned_cleanup(loop_messages)
+
+    asyncio.run(run_case())
+
+
+def test_a_foreground_expiry_is_delivered_before_the_join() -> None:
     """A foreground expiry unwinding beside the watchdog is not discarded.
 
     The foreground wait stops the child and raises, but its cleanup is still
-    unwinding when the watchdog returns the recorded result. The composition's
-    settlement grace must let the expiry be delivered as the block error.
+    unwinding when the watchdog returns the recorded result. The composition
+    joins it, so the expiry is delivered as the block error.
     """
     process = _StubProcess()
 

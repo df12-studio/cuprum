@@ -153,14 +153,15 @@ this order:
 4. Any other watchdog failure.
 5. A foreground `wait(timeout=...)` is an interaction operation, not a fifth
    source of authority. If its clock expires first, it stops the child and
-   unwinds; when the watchdog completes without expiring, the composition gives
-   the interaction a brief settlement grace so that expiry is delivered as the
-   block error under rule 3. The grace is a scheduling window, not a second
-   deadline: it neither extends the budget nor delays the stop, which has
-   already happened. If the watchdog's own expiry wins, it is authoritative; a
-   foreground wait that has not yet raised may be reaped, and the recorded
-   result is authoritative. A caller that must observe its own wait expiry
-   issues that wait as the raced interaction.
+   unwinds; when the watchdog completes without expiring, the composition joins
+   the interaction rather than reaping it, so that expiry is delivered as the
+   block error under rule 3. The interaction must finish once the child has
+   settled. The join is cancellation-resistant, so a caller that cannot
+   guarantee the interaction finishes must bound it itself. If the watchdog's
+   own expiry wins, it is authoritative; a foreground wait that has not yet
+   raised may be reaped, and the recorded result is authoritative. A caller
+   that must observe its own wait expiry issues that wait as the raced
+   interaction.
 
 The watchdog is always joined before any of these is raised, so its exception
 is retrieved and no "Task exception was never retrieved" report is left behind.
@@ -170,13 +171,16 @@ completion is not a cancellation: the watchdog completes with the recorded
 result once the context exit has settled the child, and that result is joined
 and reaped in the same way.
 
-The interaction is cancelled *before* the ownership context is left and joined
-after it. A cleanup that awaits the child's settlement therefore cannot keep
-the child alive until the deadline: the context exit stops the child first, and
-only then is the cleanup awaited. The join does not cancel the interaction a
-second time, because a second cancellation would interrupt a cleanup that is
-still unwinding and could discard the failure it was about to raise. A caller
-cancellation still reaches the caller after both tasks are joined.
+The interaction is cancelled before the ownership context is left when the
+watchdog expires or the caller cancels, and joined after it. A cleanup that
+awaits the child's settlement therefore cannot keep the child alive until the
+deadline: the context exit stops the child first, and only then is the cleanup
+awaited. When the watchdog completes without expiring, the child has already
+settled, so the interaction is joined without being cancelled and its own
+outcome is delivered. The join does not cancel the interaction a second time,
+because a second cancellation would interrupt a cleanup that is still unwinding
+and could discard the failure it was about to raise. A caller cancellation
+still reaches the caller after both tasks are joined.
 
 ### Overshoot and containment
 
