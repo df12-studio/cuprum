@@ -113,6 +113,24 @@ def _remaining_budget(
     return max(0.0, deadline - clock())
 
 
+def _caller_cancelled() -> bool:
+    """Whether the current task has an outstanding cancellation request.
+
+    ``Task.cancelling()`` is the only reliable witness when the awaited task
+    finishes as cancelled at the same instant the caller's cancellation is
+    delivered: the surfaced ``CancelledError`` alone cannot say which source it
+    came from.
+
+    Returns
+    -------
+    bool
+        ``True`` when this task has been asked to cancel and has not yet
+        cleared the request.
+    """
+    current = asyncio.current_task()
+    return current is not None and current.cancelling() > 0
+
+
 async def _absorb_shielded[T](
     task: asyncio.Task[T],
     cancellation: asyncio.CancelledError | None,
@@ -121,6 +139,8 @@ async def _absorb_shielded[T](
 
     The loop re-enters ``asyncio.shield`` after every cancellation, so a second
     request cannot leave the task unobserved while it is still unwinding. A
+    caller cancellation is recorded even when the task finishes as cancelled at
+    the same instant; the task's own cancellation alone is not recorded. A
     failure the task itself raised ends the loop; the caller reads it from the
     task rather than receiving it here, because the documented precedence has
     to weigh it against the block's error.
@@ -134,9 +154,10 @@ async def _absorb_shielded[T](
         try:
             await asyncio.shield(task)
         except asyncio.CancelledError as exc:
+            if _caller_cancelled():
+                cancellation = cancellation or exc
             if task.cancelled():
                 break
-            cancellation = cancellation or exc
         except BaseException:  # ruff: ignore[blind-except] - the task's own outcome is read by the caller
             break
     return cancellation

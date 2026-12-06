@@ -1981,15 +1981,22 @@ async def _join(task, cancellation):
     return cancellation, task.exception()
 
 
+def _caller_cancelled():
+    """Whether this task has an outstanding cancellation request."""
+    current = asyncio.current_task()
+    return current is not None and current.cancelling() > 0
+
+
 async def _reap(task, cancellation):
     """Join an already-cancelled task, returning any unwinding failure."""
     while not task.done():
         try:
             await asyncio.shield(task)
         except asyncio.CancelledError as exc:
+            if _caller_cancelled():
+                cancellation = cancellation or exc
             if task.cancelled():
                 break
-            cancellation = cancellation or exc
         except BaseException:
             break
     if task.cancelled():
@@ -2074,20 +2081,49 @@ async def _bounded(handle, deadline, interact):
     return value
 
 
+def _blocking_child(marker: Path):
+    """Return a child that announces readiness and then blocks."""
+    return python(
+        "-c",
+        "; ".join((
+            "import pathlib, sys, time",
+            "sys.stdout.write('ready\\n')",
+            "sys.stdout.flush()",
+            "pathlib.Path(sys.argv[1]).write_text('ready')",
+            "time.sleep(30)",
+        )),
+        str(marker),
+    )
+
+
+async def _cancel_owner(marker: Path) -> None:
+    """Run a second child whose owner is cancelled while it waits."""
+    handle = await _blocking_child(marker).start(
+        context=ExecutionContext(cancel_grace=1.0)
+    )
+    started = asyncio.Event()
+
+    async def interact() -> None:
+        started.set()
+        await asyncio.Event().wait()
+
+    task = asyncio.create_task(_bounded(handle, time.monotonic() + 30.0, interact))
+    await started.wait()
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+    else:
+        raise AssertionError("the caller's cancellation must reach it")
+    assert handle.result is not None
+    assert handle.result.exit_code in (-15, -9), handle.result
+
+
 async def main() -> None:
     with tempfile.TemporaryDirectory() as directory:
         marker = Path(directory) / "ready"
-        child = python(
-            "-c",
-            "; ".join((
-                "import pathlib, sys, time",
-                "sys.stdout.write('ready\\n')",
-                "sys.stdout.flush()",
-                "pathlib.Path(sys.argv[1]).write_text('ready')",
-                "time.sleep(30)",
-            )),
-            str(marker),
-        )
+        child = _blocking_child(marker)
 
         ready = False
 
@@ -2123,6 +2159,8 @@ async def main() -> None:
         settled = [event for event in events if event.phase == "settled"][-1]
         assert settled.terminal_outcome is TerminalOutcome.TIMEOUT, settled
         assert not any(event.phase == "timeout" for event in events), events
+
+        await _cancel_owner(Path(directory) / "cancel-ready")
 
 
 asyncio.run(main())
@@ -2164,13 +2202,15 @@ reaped, so a foreground `wait(timeout=...)` that expired first still delivers
 its own `TimeoutExpired`. The interaction must finish once the child has
 settled: the join is cancellation-resistant, so a caller that cannot guarantee
 that must bound the interaction itself. Neither the context exit nor the outer
-cancellation handler cancels the interaction a second time. The example joins
-the watchdog through cancellation, retrying `asyncio.shield` until the task is
-done, and applies this precedence: the caller's cancellation, then the lifetime
-`TimeoutExpired` (with a block error chained as its cause), then the block
-error, then any other watchdog failure. Leaving the `async with` block remains
-the cleanup guarantee; the watchdog is merely one more caller of the same
-settlement.
+cancellation handler cancels the interaction a second time. When the caller's
+cancellation coincides with the interaction finishing as cancelled,
+`Task.cancelling()` distinguishes them, so the caller's cancellation is still
+the one raised. The example joins the watchdog through cancellation, retrying
+`asyncio.shield` until the task is done, and applies this precedence: the
+caller's cancellation, then the lifetime `TimeoutExpired` (with a block error
+chained as its cause), then the block error, then any other watchdog failure.
+Leaving the `async with` block remains the cleanup guarantee; the watchdog is
+merely one more caller of the same settlement.
 
 The budget is a stop deadline for a child that is still running, not a minimum
 lifetime: early completion can stop the child sooner, and cleanup can finish

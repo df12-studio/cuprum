@@ -291,6 +291,8 @@ def test_users_guide_documents_timeout_metrics(
         "owned-handle-lifetime-watchdog",
         "keep_interaction",
         "interaction_cancelled",
+        "_caller_cancelled",
+        "cancelling()",
         "asyncio.shield",
         "TimeoutExpired",
         "terminal_outcome",

@@ -181,7 +181,9 @@ outcome is delivered. Neither the context exit nor the outer cancellation
 handler cancels the interaction a second time, because a second cancellation
 would interrupt a cleanup that is still unwinding and could discard the failure
 it was about to raise. A caller cancellation still reaches the caller after
-both tasks are joined.
+both tasks are joined, including when it coincides with the interaction
+finishing as cancelled: `Task.cancelling()` is the witness, because the surfaced
+`CancelledError` alone cannot distinguish the two sources.
 
 ### Overshoot and containment
 

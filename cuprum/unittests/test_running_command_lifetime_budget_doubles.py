@@ -361,6 +361,49 @@ def test_a_foreground_wait_timeout_is_the_block_error() -> None:
     asyncio.run(run_case())
 
 
+def test_caller_cancellation_coinciding_with_the_interaction_is_recorded() -> None:
+    """A caller cancellation survives a coincident interaction cancellation.
+
+    The watchdog expires and the composition cancels the interaction. The
+    interaction's cleanup then cancels the composition at the instant it
+    finishes as cancelled, so both cancellations surface together. The caller's
+    cancellation must still be recorded and raised instead of the expiry.
+    """
+    process = _StubProcess()
+
+    async def run_case() -> None:
+        """Cancel the caller from the interaction's final cleanup step."""
+        with loop_task_exception_recorder() as loop_messages:
+            handle = _handle(process, _StubRunConfig(grace=0.1))
+            interacting = asyncio.Event()
+            release = asyncio.Event()
+            owner: list[asyncio.Task[None]] = []
+
+            async def interact() -> None:
+                """Block, then cancel the owner as the interaction finishes."""
+                interacting.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    await release.wait()
+                    owner[0].cancel()
+
+            task = asyncio.create_task(
+                _bounded(handle, time.monotonic() + 0.01, interact)
+            )
+            owner.append(task)
+            await interacting.wait()
+            await asyncio.sleep(0.05)
+            release.set()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert handle.result is not None
+            assert handle.result.exit_code == _TERMINATED
+            assert_owned_cleanup(loop_messages)
+
+    asyncio.run(run_case())
+
+
 def test_a_caller_cancellation_does_not_cancel_twice() -> None:
     """Cleanup pending after settlement is not interrupted a second time.
 
