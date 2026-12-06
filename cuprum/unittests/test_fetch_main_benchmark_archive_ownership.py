@@ -197,12 +197,16 @@ def test_interrupted_rollback_reports_pending_outputs(
         interrupt_rollback,
     )
 
-    with pytest.raises(RollbackIncompleteError, match="unresolved:"):
+    with pytest.raises(RollbackIncompleteError, match="unresolved:") as excinfo:
         extract_artefact_archive(
             archive_bytes=archive_bytes,
             output_dir=output_dir,
             limits=_limits(),
         )
+
+    assert output_dir / "a.json" in excinfo.value.unresolved, (
+        "the interrupted output must be named in the error"
+    )
 
     staging_dirs = list(output_dir.glob(".artefact-*"))
     assert len(staging_dirs) == 1, "the staging directory must be retained"

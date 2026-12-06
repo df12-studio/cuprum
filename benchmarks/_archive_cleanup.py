@@ -33,6 +33,21 @@ def remove_prepared_temps(prepared: cabc.Mapping[pth.Path, pth.Path]) -> None:
             temporary.unlink(missing_ok=True)
 
 
+def _remove_backup(backup: pth.Path) -> bool:
+    """Remove *backup*, clearing a read-only copy but never a hard link."""
+    try:
+        backup.unlink(missing_ok=True)
+    except OSError:
+        try:
+            if backup.stat().st_nlink > 1:
+                return False
+            backup.chmod(0o600)
+            backup.unlink(missing_ok=True)
+        except OSError:
+            return False
+    return True
+
+
 def discard_backups(backups: cabc.Mapping[pth.Path, pth.Path]) -> None:
     """Remove recovery backups, reporting any that remain.
 
@@ -43,9 +58,7 @@ def discard_backups(backups: cabc.Mapping[pth.Path, pth.Path]) -> None:
         be removed is reported through the module logger.
     """
     for backup in backups.values():
-        try:
-            backup.unlink(missing_ok=True)
-        except OSError:
+        if not _remove_backup(backup):
             _LOGGER.warning("cannot remove recovery backup %s", backup)
 
 

@@ -36,7 +36,7 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 _REAL_UNLINK = pth.Path.unlink
-_REAL_EXISTS = pth.Path.exists
+_REAL_STAT = pth.Path.stat
 
 
 def _two_member_archive() -> bytes:
@@ -132,19 +132,19 @@ def _fail_a_inspection(
     return signature
 
 
-def _stateful_exists(
+def _stateful_stat(
     state: dict[str, bool],
-) -> cabc.Callable[[pth.Path], bool]:
-    """Return an existence check that fails for backups during rollback."""
+) -> cabc.Callable[[pth.Path], object]:
+    """Return a stat lookup that fails for backups during rollback."""
 
-    def exists(self: pth.Path) -> bool:
+    def stat(self: pth.Path) -> object:
         """Refuse backup inspection during rollback."""
         if state.get("rollback") and ".backup" in self.name:
             msg = "permission denied"
             raise PermissionError(msg)
-        return _REAL_EXISTS(self)
+        return _REAL_STAT(self)
 
-    return exists
+    return stat
 
 
 def _raise_oserror(*_args: object, **_kwargs: object) -> None:
@@ -318,7 +318,7 @@ def test_inaccessible_backup_is_retained(
     existing = output_dir / "a.json"
     existing.write_text("keep", encoding="utf-8")
     state: dict[str, bool] = {}
-    monkeypatch.setattr(pth.Path, "exists", _stateful_exists(state))
+    monkeypatch.setattr(pth.Path, "stat", _stateful_stat(state))
     monkeypatch.setattr(
         "benchmarks._archive_publication._replace_path",
         _fail_publication(state, fail_name="b.json", fail_a_restore=True),

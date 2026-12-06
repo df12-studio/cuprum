@@ -33,6 +33,7 @@ _Figure 1: Simplified repository tree for contributor orientation._
 | `benchmarks/`                        | Benchmark drivers, profiling helpers, deterministic fixtures, and benchmark validation code.                                                  |
 | `benchmarks/_archive_cleanup.py`     | Payload, backup, and created-directory cleanup for publication.                                                                               |
 | `benchmarks/_archive_limits.py`      | Expanded-size and member-count ceilings shared by the streaming reader and the extraction preflight.                                          |
+| `benchmarks/_archive_state.py`       | Publication progress, rollback state, and file identity signatures.                                                                           |
 | `benchmarks/_archive_stream.py`      | Bounded STORED/DEFLATE member decompression, declared-size and CRC validation, and zlib-error translation.                                    |
 | `benchmarks/_archive_locks.py`       | Exclusive output-directory locking for publication on POSIX and Windows hosts.                                                                |
 | `benchmarks/_archive_manifests.py`   | Backup and unresolved-removal manifests for publication recovery.                                                                             |

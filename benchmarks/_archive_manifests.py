@@ -38,9 +38,12 @@ def existing_backups(
     remaining: dict[pth.Path, pth.Path] = {}
     for destination, backup in backups.items():
         try:
-            if backup.exists():
-                remaining[destination] = backup
+            backup.stat()
+        except FileNotFoundError:
+            continue
         except OSError:
+            remaining[destination] = backup
+        else:
             remaining[destination] = backup
     return remaining
 
