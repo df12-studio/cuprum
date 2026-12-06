@@ -30,6 +30,7 @@ from cuprum._subprocess_timeout import _emit_run_exit_event
 
 if typ.TYPE_CHECKING:
     from cuprum._process_handle.tasks import _HandleRun
+    from cuprum._rusage import ChildResourceUsage
     from cuprum._subprocess_outcome import _SharedResultFields
     from cuprum._subprocess_wait_types import _DrainPair, _StreamPayload
     from cuprum.capture_policy import CapturedStream
@@ -40,6 +41,8 @@ __all__ = [
     "_assemble_handle_result",
     "_build_handle_result",
     "_handle_outcome",
+    "_publish_handle_exit",
+    "_publish_handle_result",
 ]
 
 
@@ -90,22 +93,65 @@ class _HandleOutcome:
     captures: tuple[CapturedStream | None, CapturedStream | None] = (None, None)
 
 
+def _publish_handle_exit(
+    run: _HandleRun,
+    outcome: _HandleOutcome,
+) -> ChildResourceUsage | None:
+    """Measure the child and publish the run's single exit event.
+
+    Settlement calls this exactly once per run, after the drain has settled
+    and before assembly. Keeping it out of the assembler is what makes the one
+    emission point visible: assembly is pure and can be exercised without an
+    observation stream, and no route can emit the event twice by assembling a
+    result twice.
+
+    The ``None`` before-snapshot is deliberate rather than an omission: it
+    selects the child's own ``wait4`` figure, which the kernel attributes to
+    this PID whenever the wait began, and it makes the aggregate
+    ``RUSAGE_CHILDREN`` delta unreachable — that variant needs a before-spawn
+    snapshot this path has no honest way to take, so it yields ``None`` instead
+    of a figure measuring a window that would not be the child's. Reporting
+    nothing at all was the wrong default for the backend that can answer: it
+    left ``max_rss_bytes`` unavailable on a handle result while ``run()``
+    reported it for the same command.
+
+    Returns
+    -------
+    ChildResourceUsage | None
+        The child's own measurement, or ``None`` where the backend cannot
+        provide one. The caller passes it to
+        :func:`_assemble_handle_result`, so the event and the result carry the
+        same figures.
+    """
+    resource_usage = _wait4_spawn.resource_usage_for(run.process, None)
+    _emit_run_exit_event(
+        run.execution,
+        outcome,
+        pid=run.process.pid,
+        resource_usage=resource_usage,
+    )
+    return resource_usage
+
+
 def _build_handle_result(
     run: _HandleRun,
     outcome: _HandleOutcome,
+    resource_usage: ChildResourceUsage | None,
     *,
     capture_bytes: bool,
 ) -> CommandResult | BytesCommandResult:
-    """Publish the run's exit event and assemble its result.
+    """Assemble a settled handle result from facts already measured.
 
-    The event and the result are built together so a consumer observes the
-    same exit code the caller's result carries. The result's ``duration`` is
-    measured from the spawn, so it spans the time the handle was held — the
-    child's lifetime, not the caller's wait.
+    Pure: it reads the run's record and the supplied measurement, and performs
+    no clock read, resource probe, or event emission. *resource_usage* is the
+    value :func:`_publish_handle_exit` measured and published, so the caller's
+    result and the exit event cannot disagree about the child's figures.
 
-    The shared fields are assembled once and each mode adds only its own
-    narrowing of the two payloads. A text handle narrows to ``str``; a byte
-    handle narrows to ``bytes``. Neither computes a measurement twice.
+    The result's ``duration`` is measured from the spawn, so it spans the time
+    the handle was held — the child's lifetime, not the caller's wait. The
+    shared fields are assembled once and each mode adds only its own narrowing
+    of the two payloads. A text handle narrows to ``str``; a byte handle
+    narrows to ``bytes``. Neither computes a measurement twice.
 
     Returns
     -------
@@ -116,32 +162,16 @@ def _build_handle_result(
         relay-diagnostic fields the run recorded.
     """
     execution = run.execution
-    # The ``None`` before-snapshot is deliberate rather than an omission: it
-    # selects the child's own ``wait4`` figure, which the kernel attributes to
-    # this PID whenever the wait began, and it makes the aggregate
-    # ``RUSAGE_CHILDREN`` delta unreachable — that variant needs a before-spawn
-    # snapshot this path has no honest way to take, so it yields ``None``
-    # instead of a figure measuring a window that would not be the child's.
-    # Reporting nothing at all was the wrong default for the backend that can
-    # answer: it left ``max_rss_bytes`` unavailable on a handle result while
-    # ``run()`` reported it for the same command.
-    rusage = _wait4_spawn.resource_usage_for(run.process, None)
-    _emit_run_exit_event(
-        execution,
-        outcome,
-        pid=run.process.pid,
-        resource_usage=rusage,
-    )
     # The same measurement record the direct run builds, so the handle cannot
     # report a figure the same command's ``run()`` reports differently. The
-    # exit event above carries those figures too, which is what lets a consumer
-    # of the event stream agree with the caller's result without correlating
-    # two records.
+    # exit event carries those figures too, which is what lets a consumer of
+    # the event stream agree with the caller's result without correlating two
+    # records.
     measurements = _RunMeasurements(
         pid=run.process.pid if run.process.pid is not None else -1,
         started_at=run.wall_clock_started_at,
         duration=max(0.0, outcome.exited_at - run.started_at),
-        rusage=rusage,
+        rusage=resource_usage,
         # Carried through from the observation for the same reason ``run()``
         # carries it: the handle spawns the bound executable, so a result that
         # reported ``None`` here would claim no binding applied while the
@@ -179,6 +209,7 @@ def _build_handle_result(
 def _assemble_handle_result(
     run: _HandleRun,
     outcome: _HandleOutcome,
+    resource_usage: ChildResourceUsage | None,
     *,
     capture_bytes: typ.Literal[False],
 ) -> CommandResult: ...
@@ -188,6 +219,7 @@ def _assemble_handle_result(
 def _assemble_handle_result(
     run: _HandleRun,
     outcome: _HandleOutcome,
+    resource_usage: ChildResourceUsage | None,
     *,
     capture_bytes: typ.Literal[True],
 ) -> BytesCommandResult: ...
@@ -196,10 +228,15 @@ def _assemble_handle_result(
 def _assemble_handle_result(
     run: _HandleRun,
     outcome: _HandleOutcome,
+    resource_usage: ChildResourceUsage | None,
     *,
     capture_bytes: bool,
 ) -> CommandResult | BytesCommandResult:
     """Build and narrow a settled handle result for its output mode.
+
+    Pure, for the same reason :func:`_build_handle_result` is: the caller
+    publishes the exit event and supplies the measurement it published, so
+    assembling a result never measures or publishes anything itself.
 
     The narrowing helpers live in ``cuprum._bytes_run``, which imports the
     ``cuprum.sh`` result modules. They are imported here, not at module scope,
@@ -220,8 +257,64 @@ def _assemble_handle_result(
 
     if capture_bytes:
         return _require_bytes_command_result(
-            _build_handle_result(run, outcome, capture_bytes=True)
+            _build_handle_result(
+                run,
+                outcome,
+                resource_usage,
+                capture_bytes=True,
+            )
         )
     return _require_command_result(
-        _build_handle_result(run, outcome, capture_bytes=False)
+        _build_handle_result(
+            run,
+            outcome,
+            resource_usage,
+            capture_bytes=False,
+        )
+    )
+
+
+@typ.overload
+def _publish_handle_result(
+    run: _HandleRun,
+    outcome: _HandleOutcome,
+    *,
+    capture_bytes: typ.Literal[False],
+) -> CommandResult: ...
+
+
+@typ.overload
+def _publish_handle_result(
+    run: _HandleRun,
+    outcome: _HandleOutcome,
+    *,
+    capture_bytes: typ.Literal[True],
+) -> BytesCommandResult: ...
+
+
+def _publish_handle_result(
+    run: _HandleRun,
+    outcome: _HandleOutcome,
+    *,
+    capture_bytes: bool,
+) -> CommandResult | BytesCommandResult:
+    """Publish the run's exit event and assemble its settled result.
+
+    The order is the contract, and stating it once is what keeps the two
+    settlement paths from drifting: the measurement is taken and the event is
+    emitted exactly once, and assembly receives the same measurement the event
+    carried. Neither settlement path can assemble without publishing, or
+    publish twice, because both call this seam rather than repeating the pair.
+
+    Returns
+    -------
+    CommandResult | BytesCommandResult
+        The settled result for the run's output mode.
+    """
+    resource_usage = _publish_handle_exit(run, outcome)
+    return _assemble_handle_result(
+        run,
+        outcome,
+        resource_usage,
+        capture_bytes=capture_bytes,
     )

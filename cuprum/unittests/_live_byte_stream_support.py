@@ -19,12 +19,9 @@ from cuprum import (
     ProgramCatalogue,
     sh,
 )
-from cuprum._process_handle.base import _OwnedCommandHandle
 
 if typ.TYPE_CHECKING:
-    import pytest
-
-    from cuprum._process_lifecycle import _TerminationOutcome
+    from cuprum._process_handle.base import _OwnedCommandHandle
     from cuprum.sh import BytesCommandResult, SafeCmdBuilder
     from tests.helpers.supervised_scenario import ScenarioResult
 
@@ -95,31 +92,32 @@ def _wait_for_marker(marker: Path, timeout: float = 10.0) -> None:
 
 
 def _mark_teardown_started(
-    monkeypatch: pytest.MonkeyPatch,
+    handle: _OwnedCommandHandle[BytesCommandResult],
 ) -> asyncio.Event:
-    """Record the shared handle teardown's first step.
+    """Observe the handle's stop-start hook, which teardown runs first.
 
-    The handle clears its cancellation and then stops the child, so wrapping
-    ``_stop`` marks the earliest point at which teardown is provably running,
-    on every platform. The monkeypatch restores the method when the test ends.
+    The shared handle runs its optional ``before_stop`` hook immediately before
+    either stop operation signals the child; a live byte handle uses it to
+    release its queues. Composing an observation around that hook is the
+    observable seam this module uses instead of patching a private stop method,
+    and it marks the earliest point at which teardown is provably running, on
+    every platform.
 
     Returns
     -------
     asyncio.Event
-        The event set when teardown begins.
+        The event set when teardown's stop begins.
     """
     started = asyncio.Event()
-    original = _OwnedCommandHandle._stop
+    release = handle._before_stop
 
-    async def marked(
-        handle: _OwnedCommandHandle[BytesCommandResult],
-        grace: float | None,
-    ) -> _TerminationOutcome:
-        """Mark teardown as started, then run the real stop."""
+    def observe() -> None:
+        """Mark the stop as started, then run the handle's own release."""
         started.set()
-        return await original(handle, grace)
+        if release is not None:
+            release()
 
-    monkeypatch.setattr(_OwnedCommandHandle, "_stop", marked)
+    handle._before_stop = observe
     return started
 
 

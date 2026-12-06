@@ -42,6 +42,7 @@ import contextlib
 import signal
 import typing as typ
 
+from cuprum._cleanup_reporting import _report_discarded_cleanup
 from cuprum._group_teardown import (
     signal_target_or_report,
 )
@@ -270,19 +271,24 @@ async def _settle_shielded[T](task: asyncio.Task[T]) -> T | None:
     unretrieved task exception. ``asyncio.wait`` is what does that waiting: it
     returns when the task finishes without raising the task's own exception, so
     a cleanup that fails while the caller is cancelled cannot replace the
-    cancellation the caller is owed. The outcome is read after the loop and is
-    discarded on that path, exactly as a task failure is discarded for a
-    cancelled caller everywhere else in this module.
+    cancellation the caller is owed.
+
+    A cancelled task is silent; a failed one is recorded rather than discarded
+    with the task, so every cleanup call site has an explicit failure record.
 
     Returns
     -------
     T | None
-        What the task produced, or ``None`` when it produced nothing.
+        What the task produced, or ``None`` when it produced nothing or failed.
     """
     while not task.done():
         with contextlib.suppress(asyncio.CancelledError):
             await asyncio.wait((task,))
-    if task.cancelled() or task.exception() is not None:
+    if task.cancelled():
+        return None
+    failure = task.exception()
+    if failure is not None:
+        _report_discarded_cleanup(failure)
         return None
     return task.result()
 

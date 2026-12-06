@@ -128,6 +128,19 @@ def run_scenario(
                 timed_out=True,
                 collection_abandoned=abandoned,
             )
+        except BaseException as interrupted:
+            # A cancellation or interpreter exit must not leave the scenario's
+            # session running. The rescue is the deadline's, and its own
+            # failure cannot replace the error already unwinding.
+            try:
+                _kill_session(process)
+                _reclaim_owned_group(Path(marker_dir))
+                _stdout, _stderr, abandoned = _collect_after_kill(process)
+                if not abandoned:
+                    _close_after_collection(process)
+            except Exception as cleanup_error:  # ruff: ignore[blind-except] - the original exception is the outcome
+                interrupted.add_note(f"scenario cleanup raised {cleanup_error!r}")
+            raise
         _close_after_collection(process)
         return ScenarioResult(name, process.returncode, stdout, stderr, timed_out=False)
 

@@ -2034,6 +2034,14 @@ capture record. Consume to end-of-stream before awaiting the result when the
 live stream and the capture must agree; a `wait()` that starts first is already
 a settlement.
 
+Settlement that discarded live bytes writes one `cuprum.stream` warning per
+affected stream, naming the execution, the stream, and the discarded byte
+count; the payload itself is never logged. A live drain failure that stops a
+held child writes one `cuprum.stream` warning naming the execution, the failed
+stream, and the error category. Neither record replaces the reader contract:
+the consumer still observes `TRUNCATED_BY_SETTLEMENT` or `LiveStreamError`. No
+new metric is emitted for either event.
+
 A cancellation request on one `wait()` caller cancels only that caller's await.
 The shielded settlement keeps running because the handle still owns the child;
 a later `wait()`, `terminate()`, `kill()`, or the `async with` teardown settles

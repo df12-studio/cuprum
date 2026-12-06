@@ -44,8 +44,8 @@ import typing as typ
 
 from cuprum._delivery_lifecycle import _close_delivery_worker
 from cuprum._process_handle.results import (
-    _assemble_handle_result,
     _handle_outcome,
+    _publish_handle_result,
 )
 from cuprum._process_handle.tasks import _HandleRun, _launch_idle_monitor
 from cuprum._process_lifecycle import _shielded_cleanup, _terminate_process
@@ -307,8 +307,5 @@ async def _settle_handle_run(run: _HandleRun) -> CommandResult:
         preserve=True,
     )
     await _close_handle_delivery(execution)
-    return _assemble_handle_result(
-        run,
-        _handle_outcome(exit_code, exited_at, drained),
-        capture_bytes=False,
-    )
+    outcome = _handle_outcome(exit_code, exited_at, drained)
+    return _publish_handle_result(run, outcome, capture_bytes=False)

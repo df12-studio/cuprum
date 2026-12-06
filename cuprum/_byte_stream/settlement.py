@@ -18,6 +18,7 @@ from __future__ import annotations
 import functools
 import typing as typ
 
+from cuprum._live_task_outcomes import _report_live_consumer_stop
 from cuprum._process_handle.control import _terminate_shielded
 from cuprum._process_handle.coordinator import (
     _close_handle_delivery,
@@ -25,8 +26,8 @@ from cuprum._process_handle.coordinator import (
     _ReconcileHooks,
 )
 from cuprum._process_handle.results import (
-    _assemble_handle_result,
     _handle_outcome,
+    _publish_handle_result,
 )
 from cuprum._process_handle.settlement import _expiry_error, _SettlementPlan
 from cuprum._process_handle.tasks import _HandleRun, _launch_idle_monitor
@@ -72,13 +73,19 @@ def bytes_settlement_plan(
     )
 
 
-async def _stop_failed_child(run: _HandleRun) -> None:
+async def _stop_failed_child(run: _HandleRun, streams: _ByteStreams) -> None:
     """Stop and reap the child after a live consumer publishes a failure.
 
     A reader iterating a live stream has not asked for an outcome, so nothing
     else would stop the child when its drain fails. The stop takes the run's
     lock, so it is serialized with every public control operation and with
     settlement's own escalation; a child already gone makes it a no-op.
+
+    When the stop was requested by a consumer failure, the stop records which
+    stream failed and the failure's category. This is the one point where the
+    execution id and the failed stream are both known: the done callback sees
+    the failure but not the run, and settlement sees the run but reports the
+    failure through the reader's closure.
     """
     async with run.stop_lock:
         await _terminate_shielded(
@@ -87,6 +94,10 @@ async def _stop_failed_child(run: _HandleRun) -> None:
             owns_group=run.execution.owns_process_group,
             observation=run.execution.observation,
         )
+        failure = streams.stop.consumer_failure
+        if failure is not None:
+            index, cause = failure
+            _report_live_consumer_stop(run.execution, _STREAM_NAMES[index], cause)
 
 
 def _reconcile_hooks(
@@ -264,11 +275,8 @@ async def _settle_bytes_handle_run(
     _raise_late_failure(_finish_live_readers(run.ownership, streams))
 
     await _close_handle_delivery(execution)
-    return _assemble_handle_result(
-        run,
-        _handle_outcome(exit_code, exited_at, drained),
-        capture_bytes=True,
-    )
+    outcome = _handle_outcome(exit_code, exited_at, drained)
+    return _publish_handle_result(run, outcome, capture_bytes=True)
 
 
 def _publish_early_failure(

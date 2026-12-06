@@ -3816,6 +3816,11 @@ The shared seams the byte path builds on, with their responsibilities, are
 listed in
 [repository layout](repository-layout.md#owned-live-byte-stream-seams).
 
+The failure boundaries record bounded structured fields on `cuprum.stream`
+(consumer stop and settlement truncation) and `cuprum.reclaim` (failed-start
+reclaim). ADR-0032's observability amendment lists each record and its fields,
+and states why no metric counter accompanies them.
+
 Re-use policy: a new live-reader behaviour belongs in the queue or the drain
 tap, not in a second pipe reader; a new terminal state belongs in
 `StreamClosure` and must be added to the queue's publish rule and the reader's
@@ -3849,15 +3854,12 @@ bounded: a scenario whose pipes stay open because a descendant left the killed
 group is reported with `collection_abandoned` instead of holding the supervisor
 open, and the abandoned pipes are deliberately not closed on the supervisor's
 thread, because a timed-out `communicate()` can leave a reader thread holding
-the stream's buffered-I/O lock. The scenarios themselves live in
-`tests/helpers/live_byte_scenarios.py` (the dispatcher and portable stories),
-`live_byte_blocking_scenarios.py` (cancellation and stalls),
-`live_byte_failure_scenarios.py` (held-handle failures), and
-`live_byte_descendant_scenarios.py` (POSIX descendant containment), over the
-shared probes in `live_byte_support.py`. Setting
-`CUPRUM_LIVE_SCENARIO_WAIT_ROUTE=fallback` makes the dispatcher select the
-asyncio reaping route instead of `wait4`, which is how the POSIX scenarios are
-run under both routes.
+the stream's buffered-I/O lock. The scenario modules and their responsibilities
+are listed under
+[live-byte supervised scenario modules](repository-layout.md#live-byte-supervised-scenario-modules);
+setting `CUPRUM_LIVE_SCENARIO_WAIT_ROUTE=fallback` makes the dispatcher select
+the asyncio reaping route instead of `wait4`, which is how the POSIX scenarios
+are run under both routes.
 
 Re-use policy: a new scenario is one function in the module that owns its
 category, registered in the dispatcher and in the portable or POSIX tuple; it

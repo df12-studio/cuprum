@@ -197,7 +197,14 @@ class _OwnedBytesStart:
             _resolve_timeout(timeout=timeout, context=context),
         )
         run = await _spawn_owned_run(cmd, state, live=streams.sinks)
+        # Stamped after the spawn because the execution id is minted while the
+        # run is prepared; the queues, readers, and stop request are the same
+        # objects, so the handle and its settlement share them.
+        streams = dc.replace(
+            streams,
+            exec_id=str(run.execution.observation.exec_id),
+        )
         # Bound after the spawn because the stop needs the run; a failure that
         # arrived before this line sets its request and is started by bind().
-        streams.stop.bind(functools.partial(_stop_failed_child, run))
+        streams.stop.bind(functools.partial(_stop_failed_child, run, streams))
         return RunningBytesCommand(run, streams)

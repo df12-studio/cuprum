@@ -113,6 +113,24 @@ dispatcher against it, are described under
 
 [dispatch-oracle]: developers-guide.md#verifying-dispatch-against-a-specification-oracle
 
+## Live-byte supervised scenario modules
+
+| Module                                            | Responsibility                                                        |
+| ------------------------------------------------- | --------------------------------------------------------------------- |
+| `tests/helpers/supervised_scenario.py`            | Runs one scenario in a new session and rescues it at a hard deadline. |
+| `tests/helpers/live_byte_scenarios.py`            | Dispatcher and the portable scenario stories.                         |
+| `tests/helpers/live_byte_blocking_scenarios.py`   | Cancellation and stalled-consumer scenarios.                          |
+| `tests/helpers/live_byte_failure_scenarios.py`    | Held-handle failure scenarios.                                        |
+| `tests/helpers/live_byte_descendant_scenarios.py` | POSIX descendant containment scenarios.                               |
+| `tests/helpers/live_byte_orphan_scenario.py`      | Windows orphan-pipe rescue regression.                                |
+| `tests/helpers/live_byte_support.py`              | Shared probes the scenario modules use.                               |
+
+_Table 4: The supervised live-byte scenario modules and their jobs._
+
+`CUPRUM_LIVE_SCENARIO_WAIT_ROUTE=fallback` makes the dispatcher select the
+asyncio reaping route instead of `wait4`, which is how the POSIX scenarios run
+under both routes.
+
 ## Conventions
 
 Source code for the Python package belongs under `cuprum/`. The Rust workspace

@@ -30,6 +30,12 @@ class _StopRequest:
     failure records a request; once the handle binds its stop callable, the
     request becomes one task. Settlement awaits that task before reconciling,
     so the child is always stopped and reaped exactly once.
+
+    ``consumer_failure`` is observability state, not settlement precedence. A
+    consumer failure is already published on its reader and re-raised by
+    settlement; the retained index and cause let the stop report *which*
+    stream failed and which failure category requested it, without being
+    mistaken for the ``failure`` a producer recorded for settlement.
     """
 
     callback: cabc.Callable[[], cabc.Awaitable[None]] | None = None
@@ -38,6 +44,22 @@ class _StopRequest:
     #: The failure that requested the stop, retained so settlement can raise
     #: it even when the stop makes the child exit first.
     failure: BaseException | None = None
+    #: The first live consumer failure that requested a stop, with its stream
+    #: index, kept only for the stop's diagnostic.
+    consumer_failure: tuple[int, BaseException] | None = None
+
+    def note_consumer_failure(self, index: int, cause: BaseException) -> None:
+        """Retain the first live consumer failure that requested the stop.
+
+        Parameters
+        ----------
+        index : int
+            ``0`` for stdout, ``1`` for stderr.
+        cause : BaseException
+            The consumer task's failure, retained for the log record only.
+        """
+        if self.consumer_failure is None:
+            self.consumer_failure = (index, cause)
 
     def bind(self, callback: cabc.Callable[[], cabc.Awaitable[None]]) -> None:
         """Bind the stop callable, honouring a request made before binding."""

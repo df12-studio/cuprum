@@ -85,12 +85,13 @@ def _teardown_operation_label(operation: object) -> str:
     return _TEARDOWN_OPERATION_FALLBACK
 
 
-def _emit_reclaim_log(
+def _emit_reclaim_log(  # ruff: ignore[too-many-arguments] - the five facts are the record's whole content; bundling them into a one-use record would hide each field's provenance.
     *,
     exec_id: str,
     pid: int | None,
     operation: _ReclaimOperation,
     error_type: str,
+    start_operation: str | None = None,
 ) -> None:
     """Emit the structured log record for a suppressed reclaim failure.
 
@@ -99,29 +100,39 @@ def _emit_reclaim_log(
     still to run. ``CancelledError`` is suppressed alongside ``Exception``
     because it derives from ``BaseException``; this body has no ``await``, so
     the reachable case is a handler that raises it.
+
+    *start_operation* names the public operation whose start was being
+    reclaimed when the step failed (``start_bytes`` for a byte handle). It is a
+    bounded literal at every call site, like the reclaim categories, and it
+    travels only on the log record: the ``teardown_error`` event keeps its
+    existing step vocabulary.
     """
     with contextlib.suppress(Exception, asyncio.CancelledError):
         _LOGGER.warning(
-            "subprocess_reclaim_failed exec_id=%s pid=%s operation=%s error=%s",
+            "subprocess_reclaim_failed exec_id=%s pid=%s operation=%s "
+            "start_operation=%s error=%s",
             exec_id,
             pid,
             operation,
+            start_operation,
             error_type,
             extra={
                 "cuprum_exec_id": exec_id,
                 "cuprum_pid": pid,
                 "cuprum_operation": operation,
+                "cuprum_start_operation": start_operation,
                 "cuprum_error_type": error_type,
             },
         )
 
 
-def _report_reclaim_failure(
+def _report_reclaim_failure(  # ruff: ignore[too-many-arguments] - the process, run, stage, error, and start operation are the five facts the record names; grouping them would create a record used once.
     process: asyncio.subprocess.Process,
     execution: _SubprocessExecution,
     *,
     operation: _ReclaimOperation,
     error: BaseException,
+    start_operation: str | None = None,
 ) -> None:
     """Report one suppressed reclaim failure without displacing the caller's.
 
@@ -138,6 +149,9 @@ def _report_reclaim_failure(
     error : BaseException
         The failure being suppressed. Only its class name is recorded, so a
         message carrying a path or command payload never reaches a log.
+    start_operation : str | None, default=None
+        The public operation whose start was being reclaimed, when the caller
+        has one to name.
     """
     error_type = type(error).__name__
     _emit_reclaim_log(
@@ -145,6 +159,7 @@ def _report_reclaim_failure(
         pid=process.pid,
         operation=operation,
         error_type=error_type,
+        start_operation=start_operation,
     )
     _safe_emit(
         execution.observation,

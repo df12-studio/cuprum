@@ -62,7 +62,6 @@ def test_a_cancelled_waiter_leaves_the_settlement_running() -> None:
 @pytest.mark.timeout(20)
 def test_repeated_cancellation_during_teardown_still_settles(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Cancelling the owning context again during teardown still settles once."""
     counting = _FD_DIRECTORY.is_dir()
@@ -93,7 +92,7 @@ def test_repeated_cancellation_during_teardown_still_settles(
             async with handle:
                 await asyncio.sleep(30)
 
-        started = _mark_teardown_started(monkeypatch)
+        started = _mark_teardown_started(handle)
         holder = asyncio.create_task(hold())
         await asyncio.sleep(0.05)
         holder.cancel()

@@ -225,3 +225,33 @@ presentation.
   clean up a descendant that inherited a pipe.
 - `aclose()` is cooperative. A producer blocked on a full queue is woken by the
   release, but caller code awaiting the drain is not forcibly stopped.
+
+### Amendment (2026-12-06): observability signals for the live-byte path
+
+The accepted decision left four failure boundaries without an explicit record.
+Each is now recorded on an existing structured logging channel, with bounded
+fields only and no payload, raw error text, or unbounded label:
+
+- A failed-start reclaim reports through `cuprum.reclaim`
+  (`subprocess_reclaim_failed`) with `cuprum_exec_id`, `cuprum_pid`,
+  `cuprum_operation` (the failed stage, `terminate` or `transport_close`),
+  `cuprum_start_operation` (`start` or `start_bytes`), and `cuprum_error_type`,
+  in addition to the note attached to the startup error.
+- A live consumer failure that stops a held child reports through
+  `cuprum.stream` (`live_consumer_failed_child_stopped`) with `cuprum_exec_id`,
+  `cuprum_stream`, and `cuprum_error_type`.
+- Settlement that discarded live bytes reports through `cuprum.stream`
+  (`live_stream_truncated_by_settlement`) once per affected stream, with
+  `cuprum_exec_id`, `cuprum_stream`, and `cuprum_discarded_bytes`.
+- A shielded cleanup that failed after its caller was cancelled is recorded
+  through the process-lifecycle module logger (`shielded_cleanup_failed`) with
+  `cuprum_error_type`, because the caller's cancellation outranks the failure
+  and the failure would otherwise vanish with the task's unread exception.
+
+No metric counter was added for truncation or stop-on-failure. Truncation is
+already part of the caller-visible contract as
+`StreamClosure.TRUNCATED_BY_SETTLEMENT`, and a consumer failure is raised as
+`LiveStreamError`; a counter would duplicate those signals and would need a new
+metric event whose labels (stream and outcome) the records already carry. The
+decision is revisited if an operator needs aggregate rates rather than per-run
+records.

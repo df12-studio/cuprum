@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import dataclasses as dc
 import functools
+import logging
 
 from cuprum._byte_stream.byte_queue import _ByteQueue, _validate_buffered_bytes
 from cuprum._byte_stream.reader import ByteStreamReader
@@ -22,6 +23,11 @@ from cuprum._stream_live import _LiveStreamSink, _LiveStreamSinks, _StopRequest
 from cuprum.echo_events import EchoStream
 
 __all__ = ["_ByteStreams", "build_byte_streams"]
+
+# Live-byte truncation is a stream event, so it shares the stream logger the
+# echo and capture diagnostics use. The fields are bounded: the execution id,
+# the two stream names, and a byte count; no payload or raw error text travels.
+_LOGGER = logging.getLogger("cuprum.stream")
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -56,6 +62,10 @@ class _ByteStreams:
     stdout: ByteStreamReader
     stderr: ByteStreamReader
     stop: _StopRequest = dc.field(default_factory=_StopRequest)
+    #: The run's correlation token, stamped by ``start_bytes`` once the spawn
+    #: has minted it. It is absent only for a bundle a unit test builds
+    #: directly, where the truncation record carries ``None``.
+    exec_id: str | None = None
 
     @property
     def sinks(self) -> _LiveStreamSinks:
@@ -102,9 +112,23 @@ class _ByteStreams:
             queue.begin_settlement()
 
     def finalize_settlement(self) -> None:
-        """Publish truncation on each queue that never reached a terminal state."""
-        for queue in self.queues:
+        """Publish truncation on each queue that never reached a terminal state.
+
+        Any live byte the queue discarded is recorded once per stream, with the
+        run's correlation token and the stream's bounded name. The reader
+        already reports the truncation as ``TRUNCATED_BY_SETTLEMENT``; the
+        record is what lets an operator see how much a settlement cost without
+        a consumer having to inspect its closure.
+        """
+        for queue, reader in zip(
+            self.queues,
+            (self.stdout, self.stderr),
+            strict=True,
+        ):
             queue.finalize_settlement()
+            discarded = queue.discarded_bytes
+            if discarded > 0:
+                _report_truncation(self.exec_id, reader.stream, discarded)
 
     def fail(self, index: int, cause: BaseException) -> None:
         """Publish one stream's failure and begin the other's settlement.
@@ -127,10 +151,42 @@ class _ByteStreams:
 
         A failure discovered at reconciliation uses :meth:`fail` alone: the
         child has already ended, so scheduling another stop would add a task
-        with nothing to stop.
+        with nothing to stop. The cause and stream index are retained on the
+        stop request so the stop that follows can record which stream failed;
+        they do not change settlement's precedence.
         """
         self.fail(index, cause)
+        self.stop.note_consumer_failure(index, cause)
         self.stop.request()
+
+
+def _report_truncation(
+    exec_id: str | None,
+    stream: EchoStream,
+    discarded_bytes: int,
+) -> None:
+    """Record live bytes settlement could not deliver.
+
+    Parameters
+    ----------
+    exec_id : str | None
+        The run's correlation token, or ``None`` for a hand-built bundle.
+    stream : EchoStream
+        The stream whose queue discarded the bytes.
+    discarded_bytes : int
+        The payload bytes the reader did not receive.
+    """
+    _LOGGER.warning(
+        "live_stream_truncated_by_settlement exec_id=%s stream=%s discarded_bytes=%s",
+        exec_id,
+        stream,
+        discarded_bytes,
+        extra={
+            "cuprum_exec_id": exec_id,
+            "cuprum_stream": str(stream),
+            "cuprum_discarded_bytes": discarded_bytes,
+        },
+    )
 
 
 def build_byte_streams(max_buffered_bytes: int) -> _ByteStreams:

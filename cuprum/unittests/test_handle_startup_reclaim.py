@@ -15,6 +15,7 @@ import pytest
 
 from cuprum._process_handle import control, tasks
 from cuprum._subprocess_startup_abandon import _release_output_transports
+from cuprum.unittests._adapter_test_support import capturing_logger
 
 if typ.TYPE_CHECKING:
     import asyncio as asyncio_typing
@@ -25,17 +26,23 @@ if typ.TYPE_CHECKING:
 
 def _fake_process() -> asyncio.subprocess.Process:
     """Return the placeholder process the patched steps ignore."""
-    return typ.cast("asyncio.subprocess.Process", object())
+    return typ.cast(
+        "asyncio.subprocess.Process",
+        SimpleNamespace(pid=4321),
+    )
 
 
 def _fake_execution() -> _SubprocessExecution:
-    """Return the execution shape the reclaim reads."""
+    """Return the execution shape the reclaim reads and reports through."""
     return typ.cast(
         "_SubprocessExecution",
         SimpleNamespace(
             ctx=SimpleNamespace(cancel_grace=1.0),
             owns_process_group=False,
-            observation=object(),
+            observation=SimpleNamespace(
+                exec_id="test-exec",
+                emit=lambda _name, _details: None,
+            ),
         ),
     )
 
@@ -77,6 +84,7 @@ def test_a_failed_start_releases_the_output_transports(
             _fake_process(),
             _fake_execution(),
             RuntimeError("startup failed"),
+            operation_name="start",
         )
         assert calls == [
             "terminated:owns_group=False",
@@ -125,6 +133,7 @@ def test_a_termination_failure_still_releases_the_transports(
             _fake_process(),
             _fake_execution(),
             startup_error,
+            operation_name="start",
         )
         assert calls == ["released-transports"], (
             f"a failed stop must still release the pipes, got {calls!r}"
@@ -176,6 +185,7 @@ def test_cancellation_completes_the_reclaim_before_it_propagates(
                 _fake_process(),
                 _fake_execution(),
                 RuntimeError("startup failed"),
+                operation_name="start",
             )
         )
         await asyncio.wait_for(started.wait(), timeout=5.0)
@@ -222,6 +232,124 @@ def test_the_transport_release_is_best_effort(monkeypatch: pytest.MonkeyPatch) -
         )
         assert details.error_type == "RuntimeError", (
             f"the report must name the failure's type, got {details.error_type!r}"
+        )
+
+    asyncio.run(scenario())
+
+
+def test_a_failed_start_reclaim_logs_the_failed_stage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stop failure names the start operation, the stage, and the run."""
+
+    async def scenario() -> None:
+        """Fail termination and read the reclaim record it produced."""
+
+        async def failing_terminate(
+            _process: asyncio_typing.subprocess.Process,
+            _grace: float,
+            *,
+            owns_group: bool,
+            observation: object,
+        ) -> None:
+            """Fail the stop step under test."""
+            await asyncio.sleep(0)
+            message = "termination failed"
+            raise RuntimeError(message)
+
+        async def fake_release(
+            _process: asyncio_typing.subprocess.Process,
+            _execution: _SubprocessExecution,
+        ) -> None:
+            """Complete the transport release without a failure."""
+            await asyncio.sleep(0)
+
+        monkeypatch.setattr(control, "_terminate_shielded", failing_terminate)
+        monkeypatch.setattr(
+            "cuprum._subprocess_startup_abandon._release_output_transports",
+            fake_release,
+        )
+        with capturing_logger("cuprum.reclaim") as capture:
+            await tasks._reclaim_failed_start(
+                _fake_process(),
+                _fake_execution(),
+                RuntimeError("startup failed"),
+                operation_name="start_bytes",
+            )
+        assert len(capture.records) == 1, (
+            f"one failed step must produce one record, got {capture.records!r}"
+        )
+        fields = vars(capture.records[0])
+        assert fields["cuprum_exec_id"] == "test-exec", (
+            "the record must correlate with the run being started"
+        )
+        assert fields["cuprum_pid"] == 4321, (
+            "the record must name the child the reclaim was releasing"
+        )
+        assert fields["cuprum_operation"] == "terminate", (
+            "the record must name the reclaim stage that failed"
+        )
+        assert fields["cuprum_start_operation"] == "start_bytes", (
+            "the record must name the public operation being reclaimed"
+        )
+        assert fields["cuprum_error_type"] == "RuntimeError", (
+            "only the failure's class may be recorded"
+        )
+        assert "termination failed" not in capture.records[0].getMessage(), (
+            "the failure message must not reach the log"
+        )
+
+    asyncio.run(scenario())
+
+
+def test_a_transport_failure_reports_its_own_stage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A release failure is attributed to the transport step, not the stop."""
+
+    async def scenario() -> None:
+        """Succeed the stop, fail the release, and read the record."""
+
+        async def fake_terminate(
+            _process: asyncio_typing.subprocess.Process,
+            _grace: float,
+            *,
+            owns_group: bool,
+            observation: object,
+        ) -> None:
+            """Complete the stop without a failure."""
+            await asyncio.sleep(0)
+
+        async def failing_release(
+            _process: asyncio_typing.subprocess.Process,
+            _execution: _SubprocessExecution,
+        ) -> None:
+            """Fail the transport release step under test."""
+            await asyncio.sleep(0)
+            message = "transport close failed"
+            raise RuntimeError(message)
+
+        monkeypatch.setattr(control, "_terminate_shielded", fake_terminate)
+        monkeypatch.setattr(
+            "cuprum._subprocess_startup_abandon._release_output_transports",
+            failing_release,
+        )
+        with capturing_logger("cuprum.reclaim") as capture:
+            await tasks._reclaim_failed_start(
+                _fake_process(),
+                _fake_execution(),
+                RuntimeError("startup failed"),
+                operation_name="start",
+            )
+        assert len(capture.records) == 1, (
+            f"one failed step must produce one record, got {capture.records!r}"
+        )
+        fields = vars(capture.records[0])
+        assert fields["cuprum_operation"] == "transport_close", (
+            "the record must attribute the failure to the release step"
+        )
+        assert fields["cuprum_start_operation"] == "start", (
+            "the record must name the public operation being reclaimed"
         )
 
     asyncio.run(scenario())

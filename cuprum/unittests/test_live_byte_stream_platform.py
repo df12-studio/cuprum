@@ -196,6 +196,105 @@ def test_a_rescued_scenario_collects_output_that_does_close() -> None:
     )
 
 
+@pytest.mark.timeout(10)
+def test_an_interrupted_supervision_still_rescues_the_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A KeyboardInterrupt must still stop and collect the scenario."""
+    calls: list[typ.Any] = []
+
+    class _InterruptedProcess:
+        """A process double whose collection is interrupted."""
+
+        def communicate(self, timeout: float | None = None) -> object:
+            """Report the interruption before collecting anything."""
+            calls.append(("communicate", timeout))
+            raise KeyboardInterrupt
+
+    process = typ.cast("subprocess.Popen[str]", _InterruptedProcess())
+    monkeypatch.setattr(subprocess, "Popen", lambda *_args, **_kwargs: process)
+    monkeypatch.setattr(
+        _supervised,
+        "_kill_session",
+        lambda _process: calls.append("killed"),
+    )
+    monkeypatch.setattr(
+        _supervised,
+        "_reclaim_owned_group",
+        lambda _marker_dir: calls.append("reclaimed"),
+    )
+
+    def collect(_process: object) -> tuple[str, str, bool]:
+        """Report a collection that finished within the bound."""
+        calls.append("collected")
+        return "", "", False
+
+    monkeypatch.setattr(_supervised, "_collect_after_kill", collect)
+    monkeypatch.setattr(
+        _supervised,
+        "_close_after_collection",
+        lambda _process: calls.append("closed"),
+    )
+    with pytest.raises(KeyboardInterrupt):
+        _supervised.run_scenario("interrupted")
+    assert calls == [
+        ("communicate", 20.0),
+        "killed",
+        "reclaimed",
+        "collected",
+        "closed",
+    ], f"an interrupted supervision must rescue the session, got {calls!r}"
+
+
+@pytest.mark.timeout(10)
+def test_an_interrupted_supervision_keeps_abandoned_pipes_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An interrupted rescue that cannot collect must not close its pipes."""
+    calls: list[typ.Any] = []
+
+    class _InterruptedProcess:
+        """A process double whose collection is interrupted."""
+
+        def communicate(self, timeout: float | None = None) -> object:
+            """Report the interruption before collecting anything."""
+            calls.append(("communicate", timeout))
+            raise KeyboardInterrupt
+
+    process = typ.cast("subprocess.Popen[str]", _InterruptedProcess())
+    monkeypatch.setattr(subprocess, "Popen", lambda *_args, **_kwargs: process)
+    monkeypatch.setattr(
+        _supervised,
+        "_kill_session",
+        lambda _process: calls.append("killed"),
+    )
+    monkeypatch.setattr(
+        _supervised,
+        "_reclaim_owned_group",
+        lambda _marker_dir: calls.append("reclaimed"),
+    )
+
+    def abandon(_process: object) -> tuple[str, str, bool]:
+        """Report a collection that outlived its bound."""
+        calls.append("collected")
+        return "", "", True
+
+    monkeypatch.setattr(_supervised, "_collect_after_kill", abandon)
+    monkeypatch.setattr(
+        _supervised,
+        "_close_after_collection",
+        lambda _process: calls.append("closed"),
+    )
+    with pytest.raises(KeyboardInterrupt):
+        _supervised.run_scenario("interrupted")
+    assert calls == [
+        ("communicate", 20.0),
+        "killed",
+        "reclaimed",
+        "collected",
+    ], f"abandoned pipes must stay open on interruption, got {calls!r}"
+
+
 @pytest.mark.skipif(os.name != "posix", reason="the ps fallback is POSIX-only")
 @pytest.mark.timeout(10)
 def test_the_ps_fallback_counts_a_zombie(
