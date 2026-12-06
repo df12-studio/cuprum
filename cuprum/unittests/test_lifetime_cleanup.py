@@ -111,6 +111,11 @@ def _expire_and_wait(guard: ExternalWatchdog, child: subprocess.Popen[bytes]) ->
     _wait_for_kill(child)
 
 
+def _record_only(guard: ExternalWatchdog, child: subprocess.Popen[bytes]) -> None:
+    """Record a live child and leave the context to judge it."""
+    guard.record(child.pid)
+
+
 def _record_after_expiry(
     guard: ExternalWatchdog,
     child: subprocess.Popen[bytes],
@@ -131,6 +136,11 @@ def _expire_without_a_pidfd(guard: ExternalWatchdog) -> None:
     )
 
 
+def _record_4321(guard: ExternalWatchdog) -> None:
+    """Record a PID with no retained identity-safe handle."""
+    guard.record(4321)
+
+
 def test_record_rejects_non_positive_pids() -> None:
     """A non-positive PID is refused before it can reach ``os.kill``."""
     with ExternalWatchdog(10.0, context="non-positive") as guard:
@@ -140,47 +150,37 @@ def test_record_rejects_non_positive_pids() -> None:
             guard.record(-1)
 
 
+@pytest.mark.parametrize(
+    ("context", "seconds", "expected_error", "hold"),
+    [
+        ("pidfd expiry", 0.1, "external watchdog expired", _expire_and_wait),
+        ("pidfd survivor", 30.0, "survived owned cleanup", _record_only),
+    ],
+)
 @pytest.mark.skipif(
     not _PIDFDS_AVAILABLE, reason="identity-safe pidfds are unavailable"
 )
-def test_expiry_kills_a_live_child_through_its_pidfd(
+def test_pidfd_cleanup_stops_a_live_child(
     monkeypatch: pytest.MonkeyPatch,
+    *,
+    context: str,
+    seconds: float,
+    expected_error: str,
+    hold: cabc.Callable[[ExternalWatchdog, subprocess.Popen[bytes]], None],
 ) -> None:
-    """Expiry stops a live recorded child through the retained pidfd."""
+    """Expiry and survivor cleanup stop a live child through its pidfd."""
     sent: list[int] = []
     _record_pidfd_sends(monkeypatch, sent)
     child = _spawn_sleeper()
     try:
         with (
-            pytest.raises(AssertionError, match="external watchdog expired"),
-            ExternalWatchdog(0.1, context="pidfd expiry") as guard,
+            pytest.raises(AssertionError, match=expected_error),
+            ExternalWatchdog(seconds, context=context) as guard,
         ):
-            _expire_and_wait(guard, child)
-        assert sent, "expiry must signal through the retained pidfd"
-        assert child.poll() is not None, "the pidfd signal must stop the child"
-    finally:
-        _stop_and_reap(child)
-
-
-@pytest.mark.skipif(
-    not _PIDFDS_AVAILABLE, reason="identity-safe pidfds are unavailable"
-)
-def test_exit_survivor_cleanup_kills_through_the_pidfd(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A child alive at exit is stopped through the retained pidfd."""
-    sent: list[int] = []
-    _record_pidfd_sends(monkeypatch, sent)
-    child = _spawn_sleeper()
-    try:
-        with (
-            pytest.raises(AssertionError, match="survived owned cleanup"),
-            ExternalWatchdog(30.0, context="pidfd survivor") as guard,
-        ):
-            guard.record(child.pid)
-        assert sent, "survivor cleanup must signal through the retained pidfd"
+            hold(guard, child)
+        assert sent, "cleanup must signal through the retained pidfd"
         _wait_for_kill(child)
-        assert child.poll() is not None, "the pidfd signal must stop the survivor"
+        assert child.poll() is not None, "the pidfd signal must stop the child"
     finally:
         _stop_and_reap(child)
 
@@ -235,26 +235,21 @@ def test_a_pid_recorded_after_expiry_is_killed(
         _stop_and_reap(child)
 
 
-def test_expiry_refuses_to_signal_without_an_identity_safe_handle(
+@pytest.mark.parametrize(
+    ("context", "seconds", "exercise"),
+    [
+        ("no pidfd", 0.1, _expire_without_a_pidfd),
+        ("no pidfd survivor", 30.0, _record_4321),
+    ],
+)
+def test_cleanup_refuses_to_signal_without_an_identity_safe_handle(
     monkeypatch: pytest.MonkeyPatch,
+    *,
+    context: str,
+    seconds: float,
+    exercise: cabc.Callable[[ExternalWatchdog], None],
 ) -> None:
-    """Expiry never falls back to a numeric PID that may have been recycled."""
-    killed: list[int] = []
-    monkeypatch.setattr(lifetime_cleanup, "_open_pidfd", lambda _pid: None)
-    _record_numeric_kills(monkeypatch, killed)
-    with (
-        pytest.raises(AssertionError, match="identity-safe pidfd") as caught,
-        ExternalWatchdog(0.1, context="no pidfd") as guard,
-    ):
-        _expire_without_a_pidfd(guard)
-    assert "4321" in str(caught.value), "the refusal must name the recorded PID"
-    assert not killed, "no numeric PID may be signalled without a safe handle"
-
-
-def test_survivor_cleanup_refuses_to_signal_without_a_safe_handle(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Survivor cleanup never falls back to a numeric PID either."""
+    """Expiry and survivor cleanup never fall back to a numeric PID."""
     killed: list[int] = []
     monkeypatch.setattr(lifetime_cleanup, "_open_pidfd", lambda _pid: None)
     monkeypatch.setattr(
@@ -265,8 +260,8 @@ def test_survivor_cleanup_refuses_to_signal_without_a_safe_handle(
     _record_numeric_kills(monkeypatch, killed)
     with (
         pytest.raises(AssertionError, match="identity-safe pidfd") as caught,
-        ExternalWatchdog(30.0, context="no pidfd survivor") as guard,
+        ExternalWatchdog(seconds, context=context) as guard,
     ):
-        guard.record(4321)
+        exercise(guard)
     assert "4321" in str(caught.value), "the refusal must name the recorded PID"
     assert not killed, "no numeric PID may be signalled without a safe handle"
