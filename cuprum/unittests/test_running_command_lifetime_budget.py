@@ -238,6 +238,49 @@ def test_expiry_stops_a_child_with_no_foreground_wait(tmp_path: Path) -> None:
     )
 
 
+def test_a_raising_start_observer_settles_the_child(tmp_path: Path) -> None:
+    """A failing start observer does not leave the spawned child running.
+
+    ``_start_launch`` runs the observer after ``start()`` returns. If it
+    raises, the handle's own context is the only owner, so it must settle the
+    child before the observer error propagates.
+    """
+    marker = tmp_path / "ready"
+    observed: list[RunningCommand] = []
+    with ExternalWatchdog(_EXTERNAL_BOUND_S, context="start observer") as guard:
+
+        def observer(handle: RunningCommand) -> None:
+            """Record the handle, then fail."""
+            observed.append(handle)
+            guard.record(handle.pid)
+            message = "observer failed"
+            raise RuntimeError(message)
+
+        async def run_case() -> None:
+            """Fail the observer and inspect the settled child."""
+            with loop_task_exception_recorder() as loop_messages:
+                with pytest.raises(RuntimeError, match="observer failed"):
+                    await _run_bounded(
+                        _Launch(
+                            _child(_SHORT_CHILD, marker),
+                            _context(),
+                            observer,
+                        ),
+                        lambda _handle: _blocked_interaction(marker),
+                        budget=_Budget(_BUDGET_S),
+                    )
+                assert observed, "the observer must have run"
+                recorded = observed[0].result
+                assert recorded is not None, (
+                    "the observer failure must settle the child"
+                )
+                if recorded.pid is not None:
+                    wait_for_process_death(recorded.pid)
+                assert_owned_cleanup(loop_messages)
+
+        asyncio.run(run_case())
+
+
 def test_expiry_cancels_a_blocked_handshake_and_stops_the_child(
     tmp_path: Path,
 ) -> None:
@@ -334,19 +377,26 @@ def test_a_stubborn_child_is_escalated_and_reported_as_killed(
         async def run_case() -> None:
             """Measure the escalation of a child that ignores SIGTERM."""
             with loop_task_exception_recorder() as loop_messages:
-                started = time.monotonic()
-                handle, expiry = await _arm_after_ready(
+                handle = await _start_launch(
                     _Launch(
                         _PYTHON(*stubborn_child_argv(marker)),
                         _context(),
-                        lambda handle: guard.record(handle.pid),
-                    ),
-                    lambda: _wait_for_marker(marker),
-                    lambda: _blocked_interaction(marker),
-                    budget=_BUDGET_S,
+                        lambda child: guard.record(child.pid),
+                    )
                 )
-                elapsed = time.monotonic() - started
-                assert expiry is not None
+                await _wait_for_marker(marker)
+                armed_at = time.monotonic()
+                with pytest.raises(TimeoutExpired) as raised:
+                    await _bounded(
+                        handle,
+                        armed_at + _BUDGET_S,
+                        lambda: _blocked_interaction(marker),
+                    )
+                elapsed = time.monotonic() - armed_at
+                expiry = raised.value
+                assert _BUDGET_S - 0.05 <= expiry.timeout <= _BUDGET_S, (
+                    f"the watchdog names its remaining budget, got {expiry.timeout}"
+                )
                 recorded = handle.result
                 assert recorded is not None, "the stopped child must be recorded"
                 assert recorded.exit_code == -9
@@ -533,12 +583,10 @@ def test_explicit_termination_racing_the_watchdog_is_not_an_expiry(
                     time.monotonic() + 5.0,
                     stop_after_ready,
                 )
-                # The stop and the watchdog wake from the same settlement, so
-                # either may be scheduled first. A stop that loses the race is
-                # reaped after it has been delivered; the recorded result is
-                # authoritative either way, and no expiry is involved.
-                if value is not None:
-                    assert value.exit_code in _STOPPED
+                assert value is not None, (
+                    "the kept interaction must deliver its stop result"
+                )
+                assert value.exit_code in _STOPPED
                 assert handle.result is not None
                 assert handle.result.exit_code in _STOPPED
                 if handle.pid is not None:
@@ -624,6 +672,10 @@ def test_start_timeout_does_not_bound_a_held_child(tmp_path: Path) -> None:
             assert handle.result is None, (
                 "a held handle must not enforce its wait default as a lifetime bound"
             )
+            assert handle.pid is not None, "the child must report a PID"
+            assert process_is_running(handle.pid), (
+                "the default wait timeout must not stop a merely held child"
+            )
             result = await handle.terminate()
             assert result.exit_code in _STOPPED
             if handle.pid is not None:
@@ -669,15 +721,18 @@ def _record_descendant(
 ) -> cabc.Callable[[], cabc.Coroutine[typ.Any, typ.Any, None]]:
     """Return a readiness step that records the descendant with the guard."""
 
-    async def ready() -> None:
-        """Wait for the descendant's pid file, then record its PID."""
-        descendant = await asyncio.to_thread(
-            wait_for_pid_file,
+    def read_and_record() -> None:
+        """Read the descendant's pid file and register it in this worker."""
+        descendant = wait_for_pid_file(
             pid_file,
             seconds=10,
             context=f"{context} descendant",
         )
-        guard.record(descendant)
+        guard.record(descendant, owned=False)
+
+    async def ready() -> None:
+        """Wait for the descendant to be recorded by the worker."""
+        await asyncio.to_thread(read_and_record)
 
     return ready
 

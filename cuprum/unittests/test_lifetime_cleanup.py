@@ -9,8 +9,6 @@ watchdog exists to kill.
 
 from __future__ import annotations
 
-import time
-
 import pytest
 
 from tests.helpers.lifetime_cleanup import ExternalWatchdog
@@ -40,19 +38,25 @@ def test_a_pid_recorded_after_expiry_is_killed(
         staticmethod(killed.append),
     )
 
+    observed: list[bool] = []
     with (
         pytest.raises(AssertionError, match="external watchdog expired"),
         ExternalWatchdog(0.1, context="late pid") as guard,
     ):
-        _record_after_expiry(guard, killed)
+        _record_after_expiry(guard, killed, observed)
 
-
-def _record_after_expiry(guard: ExternalWatchdog, killed: list[int]) -> None:
-    """Wait for *guard* to expire, register a late PID, and assert its kill."""
-    while not guard._expired.is_set():
-        time.sleep(0.005)
-    guard.record(4321)
-    assert killed.count(4321) >= 1, (
+    assert observed == [True], (
         "record() must kill a PID registered after expiry, before context exit; "
-        f"got {killed!r}"
+        f"the exit-time kill cannot satisfy this observation: {killed!r}"
     )
+
+
+def _record_after_expiry(
+    guard: ExternalWatchdog,
+    killed: list[int],
+    observed: list[bool],
+) -> None:
+    """Wait for the expiry snapshot, register a late PID, and observe its kill."""
+    assert guard._snapshot_done.wait(timeout=5.0), "the expiry snapshot must finish"
+    guard.record(4321)
+    observed.append(4321 in killed)

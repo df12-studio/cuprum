@@ -18,6 +18,7 @@ readable after expiry.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses as dc
 import time
 import typing as typ
@@ -238,6 +239,23 @@ class _RaceOutcome[T]:
     block_error: BaseException | None
 
 
+def _interaction_error_outranks(
+    block_error: BaseException | None,
+    cancellation: asyncio.CancelledError | None,
+) -> bool:
+    """Whether a reaped interaction error should replace the block error.
+
+    Returns
+    -------
+    bool
+        ``True`` when no block error exists, or when the only block error is a
+        teardown ``CancelledError`` and no owner cancellation was recorded.
+    """
+    if block_error is None:
+        return True
+    return cancellation is None and isinstance(block_error, asyncio.CancelledError)
+
+
 async def _reap_interaction[T](
     interaction: asyncio.Task[T] | None,
     cancellation: asyncio.CancelledError | None,
@@ -255,7 +273,10 @@ async def _reap_interaction[T](
     if interaction is None:
         return cancellation, block_error, None
     cancellation, reaped = await _reap_task(interaction, cancellation)
-    if block_error is None and reaped is not None:
+    if reaped is not None and _interaction_error_outranks(block_error, cancellation):
+        # An interaction error outranks a teardown ``CancelledError`` that the
+        # context exit reported in its place. A recorded owner cancellation is
+        # untouched and still takes precedence.
         block_error = reaped
     return cancellation, block_error, _completed_value(interaction)
 
@@ -320,6 +341,49 @@ class _ScopeOutcome[T]:
     interaction_cancelled: bool
 
 
+def _interaction_outcome[T](
+    interaction: asyncio.Task[T],
+    done: set[asyncio.Task[typ.Any]],
+) -> tuple[T | None, BaseException | None]:
+    """Read a completed interaction's value or its error before the exit runs.
+
+    A context exit that raises can replace the interaction's error, so the
+    error is captured while the scope body still holds it.
+
+    Returns
+    -------
+    tuple[T | None, BaseException | None]
+        The interaction's value, or the error it raised.
+    """
+    if interaction not in done:
+        return None, None
+    try:
+        return interaction.result(), None
+    except BaseException as exc:  # ruff: ignore[blind-except] - ranked by the caller
+        return None, exc
+
+
+def _scope_cancellation(
+    exc: asyncio.CancelledError,
+    baseline: int,
+    block_error: BaseException | None,
+) -> tuple[asyncio.CancelledError | None, BaseException | None]:
+    """Classify a ``CancelledError`` escaping the owned scope.
+
+    Only a cancellation requested after *baseline* is the caller's. A
+    ``CancelledError`` raised by the context exit is a teardown outcome, and it
+    never displaces an interaction error captured before the exit ran.
+
+    Returns
+    -------
+    tuple[asyncio.CancelledError | None, BaseException | None]
+        The caller cancellation, if this was one, and the block error.
+    """
+    if _is_new_caller_cancellation(baseline):
+        return exc, block_error
+    return None, block_error if block_error is not None else exc
+
+
 async def _race_scope[T](
     handle: RunningCommand,
     watchdog: asyncio.Task[CommandResult],
@@ -337,6 +401,7 @@ async def _race_scope[T](
         error the scope absorbed, and whether the interaction was kept or
         cancelled.
     """
+    baseline = _cancellation_count()
     cancellation: asyncio.CancelledError | None = None
     block_error: BaseException | None = None
     interaction: asyncio.Task[T] | None = None
@@ -352,13 +417,7 @@ async def _race_scope[T](
                     return_when=asyncio.FIRST_COMPLETED,
                 )
                 if interaction in done:
-                    try:
-                        value = interaction.result()
-                    except asyncio.CancelledError as exc:
-                        # The interaction ended on its own as cancelled. This
-                        # is its block error, not a caller cancellation; the
-                        # watchdog's expiry still outranks it.
-                        block_error = exc
+                    value, block_error = _interaction_outcome(interaction, done)
                 elif _watchdog_completed(watchdog):
                     # The child settled without the watchdog expiring. The
                     # interaction must deliver its own outcome: a foreground
@@ -370,12 +429,13 @@ async def _race_scope[T](
                     interaction.cancel()
                     interaction_cancelled = True
     except asyncio.CancelledError as exc:
-        cancellation = exc
+        cancellation, block_error = _scope_cancellation(exc, baseline, block_error)
         interaction_cancelled = _cancel_unless_already(
             interaction, cancelled=interaction_cancelled
         )
     except BaseException as exc:  # ruff: ignore[blind-except] - ranked by the caller
-        block_error = exc
+        if block_error is None:
+            block_error = exc
         interaction_cancelled = _cancel_unless_already(
             interaction, cancelled=interaction_cancelled
         )
@@ -425,6 +485,21 @@ async def _race_interaction[T](
     return _RaceOutcome(value, cancellation, block_error)
 
 
+async def _wait_within_budget(
+    handle: RunningCommand,
+    deadline: float,
+    clock: cabc.Callable[[], float],
+) -> CommandResult:
+    """Wait with the budget that remains when the watchdog coroutine starts.
+
+    Returns
+    -------
+    CommandResult
+        The handle's recorded outcome.
+    """
+    return await handle.wait(timeout=_remaining_budget(deadline, clock))
+
+
 def _start_watchdog(
     handle: RunningCommand,
     deadline: float,
@@ -438,7 +513,7 @@ def _start_watchdog(
         The watchdog task, already scheduled.
     """
     return asyncio.create_task(
-        handle.wait(timeout=_remaining_budget(deadline, clock)),
+        _wait_within_budget(handle, deadline, clock),
         name=_WATCHDOG_NAME,
     )
 
@@ -596,7 +671,14 @@ async def _start_launch(launch: _Launch) -> RunningCommand:
     """
     handle = await launch.command.start(context=launch.context)
     if launch.on_started is not None:
-        launch.on_started(handle)
+        try:
+            launch.on_started(handle)
+        except BaseException:
+            # The child is live and nobody else holds it yet. The ownership
+            # context is the same settlement a normal exit applies.
+            with contextlib.suppress(BaseException):
+                await handle.__aexit__(None, None, None)
+            raise
     return handle
 
 

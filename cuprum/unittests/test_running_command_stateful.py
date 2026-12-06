@@ -84,8 +84,12 @@ class _RunningCommandSettlementMachine(_SettlementHarness, RuleBasedStateMachine
     """Draw the orderings one handle's settlement has to survive."""
 
     def _lifetime_watchdog_available(self) -> bool:
-        """Whether a background watchdog can be armed on an unsettled run."""
-        return self._waiter is None and self._recorded is None
+        """Whether a background watchdog can be armed on a live unsettled run."""
+        return (
+            self._waiter is None
+            and self._recorded is None
+            and self._process.returncode is None
+        )
 
     def _watchdog_is_parked(self) -> bool:
         """Whether a parked watchdog is still waiting on an unsettled child."""
@@ -131,22 +135,26 @@ class _RunningCommandSettlementMachine(_SettlementHarness, RuleBasedStateMachine
             self._close()
             return
         expired = self._drive_watchdog(watchdog)
-        if expired is not None:
-            assert expired.timeout == budget, (
-                "the expiry must name the watchdog's own deadline"
-            )
-            self._close(timed_out=True)
-            return
-        self._record(watchdog)
-        self._close()
+        assert expired is not None, (
+            "a finite watchdog on a live child must expire, not return a result"
+        )
+        assert expired.timeout == budget, (
+            "the expiry must name the watchdog's own deadline"
+        )
+        assert not any(event.phase == "timeout" for event in self._events), (
+            "the handle path must not emit an ancillary timeout event"
+        )
+        self._close(timed_out=True)
 
     @precondition(lambda self: self._watchdog_is_parked())
     @rule()
-    def fail_the_interaction_before_the_watchdog(self) -> None:
-        """Fail an interaction while the parked watchdog keeps waiting.
+    def fail_an_unrelated_task_while_a_waiter_is_parked(self) -> None:
+        """Fail an unrelated task while a parked waiter keeps waiting.
 
-        An interaction is not the settlement: its failure must not record an
-        outcome or release the watchdog, which is still waiting for the child.
+        This is a ``RunningCommand``-scope check: a separate task's failure is
+        not the settlement, so it must not record an outcome or release the
+        parked waiter. Recipe interaction-failure coverage lives in
+        :mod:`cuprum.unittests.test_running_command_lifetime_budget_cancellation`.
         """
         interaction = asyncio.ensure_future(_failing_interaction())
         failure = self._interaction_failure(interaction)

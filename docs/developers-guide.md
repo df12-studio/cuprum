@@ -10960,6 +10960,20 @@ without changing a public signature:
    again or raising. The expiry's captured output depends on capture being
    forced on for every handle.
 
+The recipe's tests are split by responsibility. The composition and its join
+and precedence helpers live in `cuprum/unittests/_lifetime_budget_support.py`
+(`_bounded`, `_run_bounded`, and the `_race_*`/`_join_*` helpers). The
+process-level guard lives in `tests/helpers/lifetime_cleanup.py`, which owns
+`ExternalWatchdog`, `assert_owned_cleanup`, and `loop_task_exception_recorder`.
+The real-child recipe and compatibility cases are in
+`test_running_command_lifetime_budget.py`; the deterministic race outcomes in
+`test_running_command_lifetime_budget_doubles.py`; the cancellation orderings in
+`test_running_command_lifetime_budget_cancellation.py`; the injected stop and
+settlement failures in `test_running_command_lifetime_budget_failures.py`; the
+deadline-origin cases in `test_running_command_lifetime_budget_clock.py`; and
+the guard's own behaviour in `test_lifetime_cleanup.py`.
+`test_async_timeout_docs.py` pins the published wording.
+
 See [Cuprum design](cuprum-design.md) §13.10, including §13.10.8 for the
 composition, and
 [ADR-007](adrs/adr-0007-subprocess-execution-module-boundaries.md) — including

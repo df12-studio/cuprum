@@ -133,11 +133,9 @@ def test_an_explicit_stop_racing_the_watchdog_records_its_result(
                 time.monotonic() + _DEADLINE * 20,
                 interact,
             )
-            # The stop and the watchdog wake from one settlement; a stop that
-            # loses the scheduling race is reaped, so the recorded result is
-            # the assertion that holds either way.
-            if value is not None:
-                assert value == expected
+            assert value == expected, (
+                "the kept interaction must deliver the stop's exit code"
+            )
             assert handle.result is not None
             assert handle.result.exit_code == expected
             assert_owned_cleanup(loop_messages)

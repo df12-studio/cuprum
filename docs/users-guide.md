@@ -2014,9 +2014,12 @@ def _cancel_pending(interaction):
 
 async def _bounded(handle, deadline, interact):
     """Run *interact* until it ends, the budget expires, or the caller cancels."""
+
+    async def watchdog_wait():
+        return await handle.wait(timeout=max(0.0, deadline - time.monotonic()))
+
     watchdog = asyncio.create_task(
-        handle.wait(timeout=max(0.0, deadline - time.monotonic())),
-        name="owned-handle-lifetime-watchdog",
+        watchdog_wait(), name="owned-handle-lifetime-watchdog"
     )
     cancellation = None
     block_error = None
@@ -2155,7 +2158,7 @@ async def _cancel_owner(marker: Path) -> None:
     else:
         raise AssertionError("the caller's cancellation must reach it")
     assert handle.result is not None
-    assert handle.result.exit_code in (-15, -9), handle.result
+    assert handle.result.exit_code in (-15, -9, 1), handle.result
 
 
 async def main() -> None:
@@ -2190,8 +2193,8 @@ async def main() -> None:
                 raise AssertionError("the spawn-inclusive budget must expire")
 
         result = handle.result
-        assert result is not None and result.exit_code in (-15, -9), result
-        assert (await handle.wait()).exit_code in (-15, -9), (
+        assert result is not None and result.exit_code in (-15, -9, 1), result
+        assert (await handle.wait()).exit_code in (-15, -9, 1), (
             "a late wait reads the result"
         )
         settled = [event for event in events if event.phase == "settled"][-1]
@@ -2223,12 +2226,12 @@ alone is not a reliable test of what the capture contains.
 Expiry is visible in two places, and in neither of the streamed paths' timeout
 diagnostics. The recorded result carries the real exit code (`-15` when the
 child took the `SIGTERM`, `-9` when the host's scheduling forced the
-escalation) and the drained output, and the `settled` event carries
-`terminal_outcome` of `timeout`; the `exit` event is retained. The handle path
-emits no ancillary `timeout` event and writes no `cuprum.timeout` record for an
-expiry. A later `wait()`, `terminate()`, `kill()`, or context exit reads the
-recorded result, and a concurrent unbounded `wait()` receives that same result
-rather than the expiry.
+escalation, and `1` for the Windows termination status) and the drained output,
+and the `settled` event carries `terminal_outcome` of `timeout`; the `exit`
+event is retained. The handle path emits no ancillary `timeout` event and
+writes no `cuprum.timeout` record for an expiry. A later `wait()`,
+`terminate()`, `kill()`, or context exit reads the recorded result, and a
+concurrent unbounded `wait()` receives that same result rather than the expiry.
 
 Cancelling the watchdog must not be used to end the scope. Cancelling it
 cancels only that caller's await of the shared settlement; the settlement is

@@ -51,12 +51,22 @@ class _ScriptedClock:
 class _ExpiringHandle:
     """A handle whose watchdog wait raises the timeout it was given."""
 
-    def __init__(self, recorded: list[float | None]) -> None:
+    def __init__(
+        self,
+        recorded: list[float | None],
+        *,
+        clock: _ScriptedClock | None = None,
+        enter_advance: float = 0.0,
+    ) -> None:
         """Record every timeout the composition computes in *recorded*."""
         self._recorded = recorded
+        self._clock = clock
+        self._enter_advance = enter_advance
 
     async def __aenter__(self) -> _ExpiringHandle:
-        """Enter the ownership context."""
+        """Enter the ownership context, optionally advancing the clock."""
+        if self._clock is not None:
+            self._clock.advance(self._enter_advance)
         return self
 
     async def __aexit__(
@@ -104,16 +114,23 @@ class _DelayedStartCommand:
         clock: _ScriptedClock,
         delay: float,
         recorded: list[float | None],
+        *,
+        enter_advance: float = 0.0,
     ) -> None:
         """Configure the start delay and the timeout recorder."""
         self._clock = clock
         self._delay = delay
         self._recorded = recorded
+        self._enter_advance = enter_advance
 
     async def start(self, *, context: ExecutionContext) -> _ExpiringHandle:
         """Charge *delay* to the clock, then return the handle."""
         self._clock.advance(self._delay)
-        return _ExpiringHandle(self._recorded)
+        return _ExpiringHandle(
+            self._recorded,
+            clock=self._clock,
+            enter_advance=self._enter_advance,
+        )
 
 
 async def _blocked() -> None:
@@ -149,6 +166,42 @@ def test_spawn_time_is_charged_to_the_budget() -> None:
     asyncio.run(run_case())
     assert recorded == [pytest.approx(0.3)], (
         f"the watchdog must be given the remaining budget; got {recorded!r}"
+    )
+
+
+def test_the_watchdog_recomputes_the_remaining_budget_when_it_runs() -> None:
+    """The watchdog measures the budget when its coroutine starts.
+
+    The clock advances between task creation and the watchdog's first step.
+    The timeout it passes to ``wait`` must be the remainder at that point, not
+    the remainder captured when the task was created.
+    """
+    clock = _ScriptedClock()
+    recorded: list[float | None] = []
+    command = _DelayedStartCommand(
+        clock,
+        delay=0.0,
+        recorded=recorded,
+        enter_advance=0.25,
+    )
+
+    async def run_case() -> None:
+        """Create the watchdog, let the context advance time, then run it."""
+        run = await _run_bounded(
+            _Launch(
+                typ.cast("SafeCmd", command),
+                typ.cast("ExecutionContext", None),
+            ),
+            lambda _handle: _blocked(),
+            budget=_Budget(0.5, clock),
+        )
+        assert run.expired
+        assert run.expiry is not None
+        assert run.expiry.timeout == pytest.approx(0.25)
+
+    asyncio.run(run_case())
+    assert recorded == [pytest.approx(0.25)], (
+        f"the watchdog must compute the remainder when it starts; got {recorded!r}"
     )
 
 

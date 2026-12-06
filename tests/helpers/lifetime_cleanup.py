@@ -29,6 +29,7 @@ import threading
 import time
 import typing as typ
 
+from tests.helpers.live_byte_support import wait_ended
 from tests.helpers.timeouts import pending_tasks, process_is_running
 
 if typ.TYPE_CHECKING:
@@ -56,9 +57,11 @@ class ExternalWatchdog:
         """Create a watchdog that expires after *seconds*."""
         self._seconds = max(0.1, seconds)
         self._context = context
-        self._pids: set[int] = set()
+        self._pids: dict[int, bool] = {}
+        self._pidfds: dict[int, int] = {}
         self._lock = threading.Lock()
         self._expired = threading.Event()
+        self._snapshot_done = threading.Event()
         self._timer: threading.Timer | None = None
 
     def __enter__(self) -> ExternalWatchdog:
@@ -69,8 +72,13 @@ class ExternalWatchdog:
         self._timer.start()
         return self
 
-    def record(self, pid: int | None) -> None:
+    def record(self, pid: int | None, *, owned: bool = True) -> None:
         """Record a PID that must be gone when owned cleanup finishes.
+
+        ``owned`` distinguishes the direct child, whose owner must reap it,
+        from a descendant, whose zombie may be left to an inheritor. An
+        identity-safe ``pidfd`` is retained where the platform provides one,
+        so a recycled PID cannot be signalled in place of the recorded process.
 
         A non-positive PID is refused: ``os.kill(-1, SIGKILL)`` would signal
         every process the test user may signal, and PID 0 the caller's own
@@ -87,11 +95,14 @@ class ExternalWatchdog:
         if pid <= 0:
             message = f"{self._context}: refusing non-positive PID {pid}"
             raise ValueError(message)
+        pidfd = _open_pidfd(pid)
         with self._lock:
-            self._pids.add(pid)
+            self._pids.setdefault(pid, owned)
+            if pidfd is not None:
+                self._pidfds.setdefault(pid, pidfd)
             expired = self._expired.is_set()
         if expired:
-            self._kill(pid)
+            self._signal(pid)
 
     def __exit__(
         self,
@@ -107,28 +118,45 @@ class ExternalWatchdog:
             # miss a callback that is about to set the flag.
             self._timer.join()
         pids = self._snapshot()
-        if self._expired.is_set():
-            self._kill_all(pids)
-            message = (
-                f"{self._context}: external watchdog expired after "
-                f"{self._seconds:.2f}s; killed {sorted(pids)}"
-            )
-            raise AssertionError(message) from exc
-        survivors = [
-            pid for pid in pids if not _wait_for_process_death(pid, seconds=5.0)
-        ]
-        if survivors:
-            self._kill_all(survivors)
-            message = (
-                f"{self._context}: recorded processes survived owned cleanup: "
-                f"{sorted(survivors)}"
-            )
-            raise AssertionError(message) from exc
+        try:
+            if self._expired.is_set():
+                self._kill_all(pids)
+                message = (
+                    f"{self._context}: external watchdog expired after "
+                    f"{self._seconds:.2f}s; killed {sorted(pids)}"
+                )
+                raise AssertionError(message) from exc
+            survivors = [pid for pid in pids if not self._has_stopped(pid)]
+            if survivors:
+                self._kill_all(survivors)
+                message = (
+                    f"{self._context}: recorded processes survived owned cleanup: "
+                    f"{sorted(survivors)}"
+                )
+                raise AssertionError(message) from exc
+        finally:
+            self._close_pidfds()
+
+    def _has_stopped(self, pid: int) -> bool:
+        """Whether *pid* has stopped, allowing a descendant's zombie to remain.
+
+        Returns
+        -------
+        bool
+            ``True`` when a directly owned child has disappeared, or an
+            orphaned descendant has ended (a zombie counts as ended).
+        """
+        with self._lock:
+            owned = self._pids.get(pid, True)
+        if owned:
+            return _wait_for_process_death(pid, seconds=5.0)
+        return wait_ended(pid, 5.0)
 
     def _expire(self) -> None:
         """Announce expiry and kill every recorded PID."""
         self._expired.set()
         self._kill_all(self._snapshot())
+        self._snapshot_done.set()
 
     def _snapshot(self) -> tuple[int, ...]:
         """Return a stable copy of the recorded PIDs."""
@@ -141,10 +169,48 @@ class ExternalWatchdog:
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.kill(pid, signal.SIGKILL)
 
+    def _signal(self, pid: int) -> None:
+        """Kill *pid* through its identity-safe handle when one was retained."""
+        with self._lock:
+            pidfd = self._pidfds.get(pid)
+        if pidfd is not None:
+            with contextlib.suppress(OSError):
+                signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+            return
+        self._kill(pid)
+
     def _kill_all(self, pids: cabc.Iterable[int]) -> None:
         """Kill every PID in *pids*."""
         for pid in pids:
-            self._kill(pid)
+            self._signal(pid)
+
+    def _close_pidfds(self) -> None:
+        """Release every retained process handle."""
+        with self._lock:
+            pidfds = tuple(self._pidfds.values())
+            self._pidfds.clear()
+        for pidfd in pidfds:
+            with contextlib.suppress(OSError):
+                os.close(pidfd)
+
+
+def _open_pidfd(pid: int) -> int | None:
+    """Return an identity-safe handle for *pid*, where the platform has one.
+
+    Returns
+    -------
+    int | None
+        The descriptor, or ``None`` when pidfds are unavailable or the process
+        has already gone.
+    """
+    open_pidfd = getattr(os, "pidfd_open", None)
+    send_signal = getattr(signal, "pidfd_send_signal", None)
+    if open_pidfd is None or send_signal is None:
+        return None
+    try:
+        return int(open_pidfd(pid))
+    except OSError:
+        return None
 
 
 def _wait_for_process_death(pid: int, *, seconds: float) -> bool:

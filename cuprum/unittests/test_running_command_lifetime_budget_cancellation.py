@@ -355,12 +355,21 @@ def test_a_teardown_failure_outranks_a_kept_cancellation(
         with loop_task_exception_recorder() as loop_messages:
             handle = _handle(process, _StubRunConfig(grace=0.1))
             interacting = asyncio.Event()
+            exit_started = asyncio.Event()
+            interaction_finished = asyncio.Event()
 
             async def interact() -> None:
-                """Settle the child, then remain pending until reaped."""
+                """Settle, then cancel itself once the context exit begins."""
                 interacting.set()
                 await handle.terminate()
-                await asyncio.Event().wait()
+                await exit_started.wait()
+                current = asyncio.current_task()
+                assert current is not None
+                current.cancel()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    interaction_finished.set()
 
             async def failing_exit(
                 _self: object,
@@ -368,8 +377,9 @@ def test_a_teardown_failure_outranks_a_kept_cancellation(
                 _exc: object,
                 _traceback: object,
             ) -> None:
-                """Fail the context exit after the block succeeded."""
-                await asyncio.sleep(0)
+                """Wait for the interaction, then fail the context exit."""
+                exit_started.set()
+                await interaction_finished.wait()
                 message = "teardown failed"
                 raise RuntimeError(message)
 
@@ -382,6 +392,48 @@ def test_a_teardown_failure_outranks_a_kept_cancellation(
             with pytest.raises(RuntimeError, match="teardown failed"):
                 await asyncio.wait_for(task, timeout=2.0)
             assert handle.result is not None
+            assert_owned_cleanup(loop_messages)
+
+    asyncio.run(run_case())
+
+
+def test_a_teardown_cancellation_does_not_replace_the_interaction_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A teardown ``CancelledError`` is not an owner cancellation.
+
+    The interaction raises ``ValueError`` before the exit runs; the exit then
+    raises ``CancelledError`` without any owner cancellation request. The
+    captured interaction error is the caller's outcome.
+    """
+    process = _StubProcess()
+
+    async def run_case() -> None:
+        """Raise ValueError in the body and CancelledError from the exit."""
+        with loop_task_exception_recorder() as loop_messages:
+            handle = _handle(process, _StubRunConfig(grace=0.1))
+            interacting = asyncio.Event()
+
+            async def interact() -> None:
+                """Settle the child, then fail before the context exit runs."""
+                interacting.set()
+                await handle.terminate()
+                message = "interaction failed"
+                raise ValueError(message)
+
+            async def cancelling_exit(
+                _self: object,
+                _exc_type: object,
+                _exc: object,
+                _traceback: object,
+            ) -> None:
+                """Raise a cancellation from the context exit."""
+                await asyncio.sleep(0)
+                raise asyncio.CancelledError
+
+            monkeypatch.setattr(type(handle), "__aexit__", cancelling_exit)
+            with pytest.raises(ValueError, match="interaction failed"):
+                await _bounded(handle, time.monotonic() + 30.0, interact)
             assert_owned_cleanup(loop_messages)
 
     asyncio.run(run_case())
