@@ -392,7 +392,8 @@ def test_a_stubborn_child_is_escalated_and_reported_as_killed(
                         armed_at + _BUDGET_S,
                         lambda: _blocked_interaction(marker),
                     )
-                elapsed = time.monotonic() - armed_at
+                completed_at = time.monotonic()
+                elapsed = completed_at - armed_at
                 expiry = raised.value
                 assert _BUDGET_S - 0.05 <= expiry.timeout <= _BUDGET_S, (
                     f"the watchdog names its remaining budget, got {expiry.timeout}"
@@ -400,9 +401,14 @@ def test_a_stubborn_child_is_escalated_and_reported_as_killed(
                 recorded = handle.result
                 assert recorded is not None, "the stopped child must be recorded"
                 assert recorded.exit_code == -9
-                assert elapsed >= _BUDGET_S + _GRACE_S * 0.75, (
-                    "the escalation cannot precede the grace window; elapsed "
-                    f"{elapsed:.2f}s"
+                stamped = marker.with_name(marker.name + ".sigterm")
+                assert stamped.exists(), (
+                    "the child must observe SIGTERM before the escalation"
+                )
+                grace_elapsed = completed_at - float(stamped.read_text())
+                assert grace_elapsed >= _GRACE_S * 0.75, (
+                    "the escalation cannot precede the grace window; grace "
+                    f"{grace_elapsed:.2f}s"
                 )
                 assert elapsed < _EXTERNAL_BOUND_S
                 if recorded.pid is not None:

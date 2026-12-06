@@ -96,14 +96,18 @@ async def wait_for_marker(marker: Path, *, deadline: float) -> None:
     pytest.fail(f"the child did not write {marker} before its deadline")
 
 
-# Installs a SIGTERM handler that ignores it, so only the SIGKILL escalation
-# can end this child. That makes the grace-period window observable: a teardown
-# interrupted before escalation leaves the child running.
+# Installs a SIGTERM handler that records the signal's arrival and continues
+# ignoring it, so only the SIGKILL escalation can end this child. That makes
+# the grace-period window observable: a teardown interrupted before escalation
+# leaves the child running, and the timestamp measures the wait from the signal
+# rather than from the deadline that triggered it.
 _STUBBORN_SOURCE = "; ".join((
-    "import signal, sys, time",
-    "signal.signal(signal.SIGTERM, signal.SIG_IGN)",
-    "import pathlib",
-    "pathlib.Path(sys.argv[1]).write_text('ready')",
+    "import pathlib, signal, sys, time",
+    "target = pathlib.Path(sys.argv[1])",
+    "stamped = target.parent / (target.name + '.sigterm')",
+    "stamp = lambda *_: stamped.write_text(str(time.monotonic()))",
+    "signal.signal(signal.SIGTERM, stamp)",
+    "target.write_text('ready')",
     f"time.sleep({_BLOCK_SECONDS})",
 ))
 
@@ -113,7 +117,9 @@ def stubborn_child_argv(marker: Path) -> tuple[str, str, str]:
 
     Writing ``marker`` after the handler is installed lets a caller wait for
     the child to be genuinely immune before triggering teardown, rather than
-    racing the interpreter's start-up.
+    racing the interpreter's start-up. A sibling ``.sigterm`` file receives the
+    monotonic time at which the signal arrived, so a caller can measure the
+    grace window from the signal rather than from the deadline that led to it.
 
     Returns
     -------

@@ -18,7 +18,6 @@ readable after expiry.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import dataclasses as dc
 import time
 import typing as typ
@@ -661,6 +660,21 @@ class _Launch:
     on_started: cabc.Callable[[RunningCommand], None] | None = None
 
 
+async def _settle_observer_failure(handle: RunningCommand) -> None:
+    """Settle *handle* after its observer failed, preserving cancellation.
+
+    Raises
+    ------
+    asyncio.CancelledError
+        If a caller cancellation arrived while the teardown was unwinding.
+        It outranks the observer's earlier failure.
+    """  # ruff: ignore[docstring-extraneous-exception] - the instance is the cancellation this helper raises
+    teardown = asyncio.ensure_future(handle.__aexit__(None, None, None))
+    cancellation, _failure = await _join_task(teardown, None)
+    if cancellation is not None:
+        raise cancellation
+
+
 async def _start_launch(launch: _Launch) -> RunningCommand:
     """Start *launch*'s command and announce the handle to its observer.
 
@@ -676,8 +690,7 @@ async def _start_launch(launch: _Launch) -> RunningCommand:
         except BaseException:
             # The child is live and nobody else holds it yet. The ownership
             # context is the same settlement a normal exit applies.
-            with contextlib.suppress(BaseException):
-                await handle.__aexit__(None, None, None)
+            await _settle_observer_failure(handle)
             raise
     return handle
 

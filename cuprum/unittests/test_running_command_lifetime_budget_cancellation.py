@@ -19,11 +19,13 @@ import typing as typ
 
 import pytest
 
-from cuprum.sh import TimeoutExpired
+from cuprum.sh import ExecutionContext, TimeoutExpired
 from cuprum.unittests._lifetime_budget_support import (
     _bounded,
     _cancellation_count,
     _is_new_caller_cancellation,
+    _Launch,
+    _start_launch,
 )
 from cuprum.unittests._running_command_support import (
     _TERMINATED,
@@ -40,6 +42,7 @@ if typ.TYPE_CHECKING:
     import types
 
     from cuprum._process_handle.state import RunningCommand
+    from cuprum.sh import SafeCmd
 
 
 def test_a_failure_raised_while_reaping_is_chained_to_the_expiry() -> None:
@@ -587,6 +590,77 @@ def test_a_caller_cancellation_does_not_cancel_twice() -> None:
             assert finished.is_set(), (
                 "the caller cancellation must not cancel the cleanup a second time"
             )
+            assert handle.result is not None
+            assert handle.result.exit_code == _TERMINATED
+            assert_owned_cleanup(loop_messages)
+
+    asyncio.run(run_case())
+
+
+class _StubCommand:
+    """Command double that returns an already-built handle from ``start``."""
+
+    def __init__(self, handle: RunningCommand) -> None:
+        """Return *handle* from every start."""
+        self._handle = handle
+
+    async def start(self, *, context: ExecutionContext) -> RunningCommand:
+        """Return the prepared handle, ignoring the execution context."""
+        return self._handle
+
+
+def test_a_cancellation_during_observer_failure_teardown_is_preserved(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A caller cancellation outranks the observer's earlier failure.
+
+    The observer fails after ``start()``. Its teardown is held open while the
+    caller cancels, so the cancellation arrives during the cleanup. The
+    teardown must finish, and the caller's cancellation must be the outcome
+    rather than the observer error.
+    """
+    process = _StubProcess()
+
+    async def run_case() -> None:
+        """Cancel the composition while the observer-failure teardown waits."""
+        with loop_task_exception_recorder() as loop_messages:
+            handle = _handle(process, _StubRunConfig(grace=0.1))
+            teardown_started = asyncio.Event()
+            release = asyncio.Event()
+            original_exit = type(handle).__aexit__
+
+            async def blocking_exit(
+                self: RunningCommand,
+                exc_type: type[BaseException] | None,
+                exc: BaseException | None,
+                traceback: types.TracebackType | None,
+            ) -> None:
+                teardown_started.set()
+                await release.wait()
+                await original_exit(self, exc_type, exc, traceback)
+
+            monkeypatch.setattr(type(handle), "__aexit__", blocking_exit)
+
+            def observer(_handle: RunningCommand) -> None:
+                message = "observer failed"
+                raise RuntimeError(message)
+
+            launched = asyncio.create_task(
+                _start_launch(
+                    _Launch(
+                        typ.cast("SafeCmd", _StubCommand(handle)),
+                        ExecutionContext(cancel_grace=0.1),
+                        observer,
+                    )
+                )
+            )
+            await teardown_started.wait()
+            launched.cancel("caller cancel")
+            await asyncio.sleep(0)
+            release.set()
+            with pytest.raises(asyncio.CancelledError) as raised:
+                await asyncio.wait_for(launched, timeout=2.0)
+            assert raised.value.args == ("caller cancel",)
             assert handle.result is not None
             assert handle.result.exit_code == _TERMINATED
             assert_owned_cleanup(loop_messages)
