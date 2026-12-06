@@ -189,6 +189,10 @@ and the content boundary.
   accepted decision to compose a caller-owned, spawn-inclusive watchdog from
   `RunningCommand.wait(timeout=...)`, preserving the wait-relative timeout
   contract and adding no runtime API.
+- [ADR-034: Serialize worktree project-environment access][adr-034] - accepted
+  decision to take one exclusive lock per worktree for every active project
+  environment operation, covering direct Make gates and repository-owned
+  workflow entrypoints.
 
 ## Requests for comments
 
@@ -282,6 +286,7 @@ and the content boundary.
 [adr-032]: adrs/adr-0032-owned-live-byte-streams.md
 [adr-033]: adrs/adr-0033-owned-handle-lifetime-budget.md
 [execplan-777]: execplans/issue-777-audition-validated-integer-crates-at-the-buffersize-boundary.md
+[adr-034]: adrs/adr-0034-serialize-worktree-project-environment-access.md
 [local-validation]: local-validation-of-github-actions-with-act-and-pytest.md
 [migration-020]: v0-2-0-migration-guide.md
 [rstest-bdd-guide]: rstest-bdd-users-guide.md
