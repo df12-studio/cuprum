@@ -15,12 +15,11 @@ import os
 import shutil
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - spawns the zombie fixture's child with a fixed argv.
 import sys
-import time
 import typing as typ
 
 import pytest
 
-from tests.helpers import process_exit
+from tests.helpers import live_byte_support, process_exit
 from tests.helpers.live_byte_support import wait_ended
 from tests.helpers.process_exit import ExitObservation, observe_exit
 from tests.helpers.process_state import ProcessState, process_state
@@ -186,32 +185,51 @@ def test_an_explicit_timeout_caps_the_ps_probe(
     assert seen == [0.05], f"the probe must use the caller's bound, got {seen!r}"
 
 
+class _FakeClock:
+    """A monotonic clock that advances only when the wait sleeps."""
+
+    def __init__(self) -> None:
+        """Start at zero."""
+        self.now = 0.0
+
+    def monotonic(self) -> float:
+        """Return the current fake time."""
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        """Advance the fake clock instead of blocking."""
+        self.now += seconds
+
+
 def test_a_wedged_ps_cannot_outlive_the_wait_deadline(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Each probe is capped by the time left, so the wait stays bounded."""
+    """Each probe's bound is the budget left when that probe starts."""
     _withhold_procfs(monkeypatch)
-    probed: list[float] = []
+    clock = _FakeClock()
+    monkeypatch.setattr(live_byte_support, "time", clock)
+    probed: list[tuple[float, float]] = []
+    deadline = 0.25
 
     def slow(
         argv: list[str],
         **kwargs: object,
     ) -> typ.NoReturn:
-        """Spend part of the given bound, then fail like a wedged ``ps``."""
+        """Record the budget at entry, then fail like a wedged ``ps``."""
         timeout = typ.cast("float", kwargs["timeout"])
-        probed.append(timeout)
-        time.sleep(min(timeout, 0.1))
+        probed.append((clock.now, timeout))
         raise subprocess.TimeoutExpired(argv, timeout)
 
     monkeypatch.setattr(process_exit.subprocess, "run", slow)
-    started = time.monotonic()
-    ended = wait_ended(os.getpid(), 0.25)
-    elapsed = time.monotonic() - started
+    ended = wait_ended(os.getpid(), deadline)
     assert ended is False, "a live process cannot be reported ended"
-    assert elapsed < 3.0, (
-        f"the wait outlived its deadline by a fixed probe bound: {elapsed:.3f}s"
-    )
     assert probed, "the wait must have probed at least once"
-    assert max(probed) <= 0.30, (
-        f"every probe must be capped by the remaining time, got {probed!r}"
+    for started_at, timeout in probed:
+        remaining = deadline - started_at
+        assert timeout <= remaining + 1e-9, (
+            f"the probe at {started_at:.3f}s used {timeout:.3f}s of the "
+            f"{remaining:.3f}s left"
+        )
+    assert probed[-1][1] < probed[0][1], (
+        f"the probes must shrink with the budget, got {probed!r}"
     )

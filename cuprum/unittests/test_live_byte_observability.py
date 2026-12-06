@@ -11,7 +11,9 @@ consumer-stop one.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses as dc
+import logging
 import typing as typ
 
 from cuprum import StreamClosure
@@ -23,6 +25,7 @@ from cuprum.unittests._running_command_support import _handle, _StubProcess
 
 if typ.TYPE_CHECKING:
     import asyncio as asyncio_typing
+    import collections.abc as cabc
 
     import pytest
 
@@ -38,6 +41,27 @@ def test_fail_live_retains_the_failed_stream_for_the_stop() -> None:
     assert streams.stderr.closure is StreamClosure.FAILED, (
         "the failing reader must publish FAILED"
     )
+
+
+class _RaisingHandler(logging.Handler):
+    """A handler that fails, as a misconfigured observability sink would."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        """Fail instead of recording *record*."""
+        message = "the sink is misconfigured"
+        raise RuntimeError(message)
+
+
+@contextlib.contextmanager
+def _raising_handler(logger_name: str) -> cabc.Iterator[None]:
+    """Install a raising handler on *logger_name* for the block."""
+    logger = logging.getLogger(logger_name)
+    handler = _RaisingHandler()
+    logger.addHandler(handler)
+    try:
+        yield
+    finally:
+        logger.removeHandler(handler)
 
 
 def test_finalize_settlement_records_discarded_bytes() -> None:
@@ -144,4 +168,51 @@ def test_a_writer_stop_does_not_produce_a_consumer_record(
         asyncio.run(stop())
     assert capture.records == [], (
         f"a writer-only stop must not log a consumer failure, got {capture.records!r}"
+    )
+
+
+def test_a_raising_handler_does_not_stop_queue_finalization() -> None:
+    """A truncation record that raises still finalizes the second queue."""
+    streams = dc.replace(build_byte_streams(4), exec_id="exec-1")
+    streams.begin_settlement()
+    asyncio.run(streams.stdout_queue.put(b"abcdef"))
+    asyncio.run(streams.stderr_queue.put(b"abcdef"))
+    with _raising_handler("cuprum.stream"):
+        streams.finalize_settlement()
+    assert streams.stdout.closure is StreamClosure.TRUNCATED_BY_SETTLEMENT, (
+        "the first queue must publish truncation despite the raising handler"
+    )
+    assert streams.stderr.closure is StreamClosure.TRUNCATED_BY_SETTLEMENT, (
+        "the second queue must still be finalized after the first record raised"
+    )
+
+
+def test_a_raising_handler_does_not_skip_the_stop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A consumer-stop record that raises cannot replace the stop's work."""
+    terminated: list[str] = []
+
+    async def fake_terminate(  # ruff: ignore[unused-async] - the stop helper under test awaits it.
+        _process: asyncio_typing.subprocess.Process,
+        _grace: float,
+        *,
+        owns_group: bool,
+        observation: object,
+    ) -> None:
+        """Record that the stop ran."""
+        terminated.append("stopped")
+
+    async def stop() -> None:
+        """Run a consumer stop under a raising stream handler."""
+        run = _handle(_StubProcess())._run
+        streams = build_byte_streams(8)
+        streams.stop.note_consumer_failure(0, RuntimeError("drain failed"))
+        with _raising_handler("cuprum.stream"):
+            await _stop_failed_child(run, streams)
+
+    monkeypatch.setattr(settlement_module, "_terminate_shielded", fake_terminate)
+    asyncio.run(stop())
+    assert terminated == ["stopped"], (
+        f"the stop must run even when its record raises, got {terminated!r}"
     )

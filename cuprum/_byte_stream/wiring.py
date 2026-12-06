@@ -13,6 +13,8 @@ was released or finalized.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import dataclasses as dc
 import functools
 import logging
@@ -176,17 +178,21 @@ def _report_truncation(
     discarded_bytes : int
         The payload bytes the reader did not receive.
     """
-    _LOGGER.warning(
-        "live_stream_truncated_by_settlement exec_id=%s stream=%s discarded_bytes=%s",
-        exec_id,
-        stream,
-        discarded_bytes,
-        extra={
-            "cuprum_exec_id": exec_id,
-            "cuprum_stream": str(stream),
-            "cuprum_discarded_bytes": discarded_bytes,
-        },
-    )
+    # Best-effort: a misconfigured handler must not stop settlement from
+    # finalizing the other queue or publishing the command result.
+    with contextlib.suppress(Exception, asyncio.CancelledError):
+        _LOGGER.warning(
+            "live_stream_truncated_by_settlement exec_id=%s stream=%s "
+            "discarded_bytes=%s",
+            exec_id,
+            stream,
+            discarded_bytes,
+            extra={
+                "cuprum_exec_id": exec_id,
+                "cuprum_stream": str(stream),
+                "cuprum_discarded_bytes": discarded_bytes,
+            },
+        )
 
 
 def build_byte_streams(max_buffered_bytes: int) -> _ByteStreams:

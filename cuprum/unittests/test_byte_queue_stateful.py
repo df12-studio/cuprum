@@ -14,6 +14,7 @@ queue yields nothing to its consumer.
 from __future__ import annotations
 
 import asyncio
+import collections
 import typing as typ
 
 from hypothesis import settings
@@ -53,6 +54,7 @@ class _ByteQueueMachine(RuleBasedStateMachine):
         self._loop = asyncio.new_event_loop()
         self._capacity = 4
         self._queue = _ByteQueue(self._capacity)
+        self._model: collections.deque[bytes] = collections.deque()
         self._first_ending: StreamClosure | None = None
         self._first_failure: BaseException | None = None
 
@@ -88,6 +90,7 @@ class _ByteQueueMachine(RuleBasedStateMachine):
         if len(data) > self._free():
             return
         self._drive(self._queue.put(data))
+        self._model.append(data)
         self._observe_ending()
 
     @precondition(
@@ -95,8 +98,12 @@ class _ByteQueueMachine(RuleBasedStateMachine):
     )
     @rule()
     def get(self) -> None:
-        """Read the next chunk, or confirm the terminal answer."""
-        self._drive(self._queue.get())
+        """Read the next chunk and compare it with the model's next bytes."""
+        expected = self._model.popleft() if self._model else None
+        actual = self._drive(self._queue.get())
+        assert actual == expected, (
+            f"queue delivered {actual!r} where the model expected {expected!r}"
+        )
         self._observe_ending()
 
     @rule()
@@ -129,14 +136,27 @@ class _ByteQueueMachine(RuleBasedStateMachine):
         error = RuntimeError(cause)
         if self._first_failure is None:
             self._first_failure = error
+        clears_items = self._queue.ending is None
         self._queue.fail(error)
+        if clears_items:
+            self._model.clear()
         self._observe_ending()
 
     @rule()
     def close_reader(self) -> None:
-        """Close the reader and release its queued bytes."""
+        """Close the reader and release its queued bytes in the model too."""
         self._queue.close_reader()
+        self._model.clear()
         self._observe_ending()
+
+    @invariant()
+    def model_matches_the_queued_bytes(self) -> None:
+        """Keep the independent FIFO model in step with the queue's bytes."""
+        modelled = sum(len(chunk) for chunk in self._model)
+        assert modelled == self._queue.buffered_bytes, (
+            f"the model holds {modelled} bytes but the queue holds "
+            f"{self._queue.buffered_bytes}"
+        )
 
     @invariant()
     def buffered_bytes_within_bound(self) -> None:

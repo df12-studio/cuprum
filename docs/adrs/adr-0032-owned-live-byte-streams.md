@@ -238,7 +238,14 @@ fields only and no payload, raw error text, or unbounded label:
   (`subprocess_reclaim_failed`) with `cuprum_exec_id`, `cuprum_pid`,
   `cuprum_operation` (the failed stage, `terminate` or `transport_close`),
   `cuprum_start_operation` (`start` or `start_bytes`), and `cuprum_error_type`,
-  in addition to the note attached to the startup error.
+  in addition to the note attached to the startup error. Both channels are fed
+  from `_ReclaimFailure`, which carries the process, run, stage, error, and the
+  optional start operation. The shared `_release_output_transports()` helper
+  can also report a `transport_close` failure when another abandoning caller
+  releases pipes; that record may carry `cuprum_start_operation=None` and does
+  not add a note to the startup error. Filtering the reclaim log for
+  `start_bytes` therefore covers the handle's own two steps but can miss a
+  transport-close failure reported by that shared helper.
 - A live consumer failure that stops a held child reports through
   `cuprum.stream` (`live_consumer_failed_child_stopped`) with `cuprum_exec_id`,
   `cuprum_stream`, and `cuprum_error_type`.

@@ -171,9 +171,28 @@ repository, so the budgets are conservative rather than historical.
   and settlement truncation are recorded; the scenario mapping moved to the
   repository layout. The wheel snapshot gained the two new modules at
   `412f0de61`.
-- [ ] Re-run the full test gate at the new head, push, re-request a review, and
-  merge by squash with `--match-head-commit` once the review and checks are
-  green.
+- [x] (2026-12-06) `2a6fad5d5`: recorded the formal review round and its
+  dispositions; the wheel snapshot at `412f0de61` carries the two new modules.
+- [x] (2026-12-06) `dce4d6abb`: CodeScene flagged the first cut. The reclaim
+  report became one `_ReclaimFailure` value, the reclaim and announce steps
+  were extracted from their settle helpers, and the interrupted-supervision
+  tests were parameterized; all five flagged files score 10.00 locally.
+- [x] (2026-12-06) `a089eeada`: the approval check found an unbounded `ps`
+  probe and an unreferenced Windows orphan scenario. `wait_ended` now caps each
+  probe with the remaining budget (tested with a controlled clock), the
+  Windows-only orphan regression runs again, and `_kill_session` documents its
+  containment limit.
+- [x] (2026-12-06) `1a6f6f3e7`: scoped the Windows transport-claim wording to
+  the observed case. All six gates pass at `a089eead` (5,351 passed / 245
+  skipped / 3 deselected Python; 291 passed / 30 skipped Rust) and
+  `markdownlint`, `nixie`, and `check-fmt` pass at `1a6f6f3e7`.
+- [ ] (2026-12-06) The fresh review at `1a6f6f3e7` raised six inline findings
+  and a Developer Documentation row: make both new log records best-effort,
+  model FIFO delivery in the stateful machine, check each probe against its
+  budget with a controlled clock, qualify the reclaim and truncation contracts,
+  and document `reclaim.py` and `_cleanup_reporting.py`. Apply the fixes, run
+  the gates, and re-request the approval; then merge by squash with
+  `--match-head-commit` once the review and checks are green.
 
 ## Surprises & discoveries
 

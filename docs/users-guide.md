@@ -2040,11 +2040,16 @@ a settlement.
 
 Settlement that discarded live bytes writes one `cuprum.stream` warning per
 affected stream, naming the execution, the stream, and the discarded byte
-count; the payload itself is never logged. A live drain failure that stops a
-held child writes one `cuprum.stream` warning naming the execution, the failed
-stream, and the error category. Neither record replaces the reader contract:
-the consumer still observes `TRUNCATED_BY_SETTLEMENT` or `LiveStreamError`. No
-new metric is emitted for either event.
+count; the payload itself is never logged. The warning can also accompany
+`READER_CLOSED` or `FAILED`: a reader closed with `aclose()`, or failed by its
+drain, may still have live bytes arriving that it will not receive, and the
+count reports those late drops. The closure name remains the one the reader
+published, so only `TRUNCATED_BY_SETTLEMENT` means settlement truncated a
+reader that was still live. A live drain failure that stops a held child writes
+one `cuprum.stream` warning naming the execution, the failed stream, and the
+error category. Neither record replaces the reader contract: the consumer still
+observes `TRUNCATED_BY_SETTLEMENT` or `LiveStreamError`. No new metric is
+emitted for either event.
 
 A cancellation request on one `wait()` caller cancels only that caller's await.
 The shielded settlement keeps running because the handle still owns the child;

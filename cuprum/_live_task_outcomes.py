@@ -12,14 +12,14 @@ supervisor already owns for its own, different task-outcome questions.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
 import typing as typ
 
 from cuprum._subprocess_rendezvous import _stdin_writer_failure
 
 if typ.TYPE_CHECKING:
-    import asyncio
-
     from cuprum._stream_live import _LiveStreamSink, _StopRequest
     from cuprum._subprocess_execution import _SubprocessExecution
     from cuprum.echo_events import EchoStream
@@ -96,14 +96,17 @@ def _report_live_consumer_stop(
         The consumer's failure; only its class name is recorded.
     """
     error_type = type(error).__name__
-    _LOGGER.warning(
-        "live_consumer_failed_child_stopped exec_id=%s stream=%s error=%s",
-        execution.observation.exec_id,
-        stream,
-        error_type,
-        extra={
-            "cuprum_exec_id": str(execution.observation.exec_id),
-            "cuprum_stream": str(stream),
-            "cuprum_error_type": error_type,
-        },
-    )
+    # Best-effort: a raising handler must not stop the stop's caller from
+    # reconciling the run or finalizing its settlement.
+    with contextlib.suppress(Exception, asyncio.CancelledError):
+        _LOGGER.warning(
+            "live_consumer_failed_child_stopped exec_id=%s stream=%s error=%s",
+            execution.observation.exec_id,
+            stream,
+            error_type,
+            extra={
+                "cuprum_exec_id": str(execution.observation.exec_id),
+                "cuprum_stream": str(stream),
+                "cuprum_error_type": error_type,
+            },
+        )
