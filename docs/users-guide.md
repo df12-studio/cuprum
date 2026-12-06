@@ -2048,8 +2048,8 @@ published, so only `TRUNCATED_BY_SETTLEMENT` means settlement truncated a
 reader that was still live. A live drain failure that stops a held child writes
 one `cuprum.stream` warning naming the execution, the failed stream, and the
 error category. Neither record replaces the reader contract: the consumer still
-observes `TRUNCATED_BY_SETTLEMENT` or `LiveStreamError`. No new metric is
-emitted for either event.
+observes `READER_CLOSED`, `TRUNCATED_BY_SETTLEMENT`, or `LiveStreamError` as
+appropriate. No new metric is emitted for either event.
 
 A cancellation request on one `wait()` caller cancels only that caller's await.
 The shielded settlement keeps running because the handle still owns the child;

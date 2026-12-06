@@ -86,6 +86,9 @@ The shared seams the byte path builds on are deliberately small:
   publishes its failure or confirms its noted end, a cancelled consumer
   publishes neither, and a failed writer requests a stop with its cause
   retained.
+- `cuprum/_stream_spawn_types.py` owns `_StreamSpawnOptions`, the record that
+  carries the live taps into `_prepare_stream_spawn`, so the spawn seam gains
+  no extra parameter per stream.
 - `cuprum/_process_handle/results.py` owns result assembly for both handles,
   and `_OwnedCommandHandle` in `cuprum/_process_handle/base.py` owns the
   lifecycle they share, including the optional stop hook that releases a live

@@ -3824,10 +3824,14 @@ and states why no metric counter accompanies them.
 `cuprum/_process_handle/reclaim.py` owns `_reclaim_failed_start`, the guarded
 reclaim both `start()` and `start_bytes()` run when the child exists but its
 announcement or task attachment fails. It shields termination and output-
-transport release, notes each failed stage on the startup error, and reports it
-through `_ReclaimFailure`. `cuprum/_cleanup_reporting.py` owns
-`_report_discarded_cleanup`, which records a shielded cleanup failure that a
-cancelled caller cannot receive and never raises it.
+transport release. A termination failure, or a transport-release failure raised
+outside the shared helper's own reporting, is noted on the startup error and
+reported through `_ReclaimFailure`; the shared `_release_output_transports()`
+helper may report an internal close failure without adding that note, so the
+note is not a complete inventory of transport-close records.
+`cuprum/_cleanup_reporting.py` owns `_report_discarded_cleanup`, which records
+a shielded cleanup failure that a cancelled caller cannot receive and never
+raises it.
 
 Re-use policy: a new live-reader behaviour belongs in the queue or the drain
 tap, not in a second pipe reader; a new terminal state belongs in

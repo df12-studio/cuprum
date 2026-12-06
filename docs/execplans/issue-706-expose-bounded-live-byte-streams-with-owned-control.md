@@ -5,7 +5,8 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Outcomes & retrospective`, `Conformance basis`, and `Verification plan` must
 be kept up to date as work proceeds.
 
-Status: IN PROGRESS
+Status: IN PROGRESS (final documentation fixes and approval; code gates green at
+`1519519b6`)
 
 Branch: `issue-706-expose-bounded-live-byte-streams-with-owned-control`
 
@@ -186,13 +187,20 @@ repository, so the budgets are conservative rather than historical.
   the observed case. All six gates pass at `a089eead` (5,351 passed / 245
   skipped / 3 deselected Python; 291 passed / 30 skipped Rust) and
   `markdownlint`, `nixie`, and `check-fmt` pass at `1a6f6f3e7`.
-- [ ] (2026-12-06) The fresh review at `1a6f6f3e7` raised six inline findings
-  and a Developer Documentation row: make both new log records best-effort,
-  model FIFO delivery in the stateful machine, check each probe against its
-  budget with a controlled clock, qualify the reclaim and truncation contracts,
-  and document `reclaim.py` and `_cleanup_reporting.py`. Apply the fixes, run
-  the gates, and re-request the approval; then merge by squash with
-  `--match-head-commit` once the review and checks are green.
+- [x] (2026-12-06) `1519519b6`: fixed the `1a6f6f3e7` review's six inline
+  findings. Both new records are best-effort under a raising handler, with
+  regressions proving finalization and the stop still run; the stateful machine
+  keeps an independent FIFO model; the probe test uses a controlled clock; the
+  reclaim and truncation contracts are qualified; and `reclaim.py` and
+  `_cleanup_reporting.py` are documented. All six gates pass at this head
+  (5,353 passed / 245 skipped / 3 deselected Python; 291 passed / 30 skipped
+  Rust).
+- [ ] (2026-12-06) The refresh review at `1519519b6` raised two documentation
+  findings (the failed-stage note and the closed-reader outcome) and a
+  Developer Documentation row (plan status, revision note, the ADR-0030
+  heading, and the spawn seam). Fix them, run the Markdown gates, and obtain
+  the approval; the code gates at `1519519b6` continue to cover the code, and
+  the merge is by squash with `--match-head-commit`.
 
 ## Surprises & discoveries
 
@@ -358,13 +366,14 @@ POSIX cases run under both wait routes where applicable), a supervisor reclaim
 test, and three BDD scenarios. The text handle, `lines()`, `run_bytes()`, and
 every existing result shape are unchanged. The core drain and stream-spawn
 modules were split along seams the live tap exposed, and the handle lifecycle
-moved to a shared base so the two public handles cannot drift. The remaining
-work is the commit gates, CodeRabbit review, push, and merge. Lesson: the tap
-must be invoked by exactly one layer; composing it into both the drain and the
-line feeder duplicates every chunk, and the split-UTF-8 test is the cheapest
-detector. Lesson: "terminal state wins" needs one rule for the published
-closure, the retained bytes, and iteration; the queue, the reader, and the docs
-must state the same first-terminal-state contract.
+moved to a shared base so the two public handles cannot drift. All six commit
+gates pass at `1519519b6` and the hosted checks are green; the remaining work
+is the final documentation reconciliation, the approval, and the squash merge.
+Lesson: the tap must be invoked by exactly one layer; composing it into both
+the drain and the line feeder duplicates every chunk, and the split-UTF-8 test
+is the cheapest detector. Lesson: "terminal state wins" needs one rule for the
+published closure, the retained bytes, and iteration; the queue, the reader,
+and the docs must state the same first-terminal-state contract.
 
 ## Context and orientation
 
@@ -491,4 +500,11 @@ Add the users' guide section and gated example, the changelog entry, the
 The ADR number was corrected from the issue's stale 0029 to 0030. 2026-11-27:
 Implementation milestones EP-M1 to EP-M5 recorded as complete. Decision log D6
 and D7 and the surprises above record the final tap placement, the shared
-handle base, and the double-delivery defect the drain test caught.
+handle base, and the double-delivery defect the drain test caught. 2026-12-06:
+The `1519519` round fixed the six findings from `1a6f6f3e`. Both new records
+are best-effort under a raising handler, the stateful machine models FIFO
+delivery, the probe test uses a controlled clock, and the reclaim and
+truncation contracts are qualified; all six gates pass at `1519519b6` (5,353 /
+245 / 3 Python, 291 / 30 Rust). A refresh review then asked for two
+documentation qualifications and the plan, ADR-0030 heading, and spawn-seam
+corrections recorded above.
