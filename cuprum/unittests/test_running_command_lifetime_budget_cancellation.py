@@ -264,6 +264,10 @@ def test_a_caller_cancellation_does_not_cancel_twice() -> None:
             await interacting.wait()
             task.cancel()
             await settled.wait()
+            # Let the composition's outer cancellation handler run and enter
+            # the join before the cleanup is released, so a second
+            # cancellation would land while the join is waiting.
+            await asyncio.sleep(0.05)
             assert not finished.is_set(), (
                 "the cleanup must still be held at the barrier"
             )
