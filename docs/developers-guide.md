@@ -3830,8 +3830,9 @@ reported through `_ReclaimFailure`; the shared `_release_output_transports()`
 helper may report an internal close failure without adding that note, so the
 note is not a complete inventory of transport-close records.
 `cuprum/_cleanup_reporting.py` owns `_report_discarded_cleanup`, which records
-a shielded cleanup failure that a cancelled caller cannot receive and never
-raises it.
+a shielded cleanup failure that a cancelled caller cannot receive. The record
+is best-effort: a raising logging handler can drop it, but it never replaces
+the cancellation.
 
 Re-use policy: a new live-reader behaviour belongs in the queue or the drain
 tap, not in a second pipe reader; a new terminal state belongs in
