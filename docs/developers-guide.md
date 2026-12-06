@@ -2424,24 +2424,35 @@ valid resume arrives; the adapter never publishes a resume it cannot verify.
 The lease's structured records live in
 `cuprum/sinks/_github_actions_lease_log.py`. That module reports through the
 `cuprum.sinks.github_actions` logger and delegates emission to
-`cuprum/_fail_open_logging.py`, whose `_emit_record` swallows any synchronous
-logging failure, including a handler that raises `CancelledError`.
-`cuprum/_timeout_reporting.py` uses the same boundary, so a diagnostic can
-never change bookkeeping or replace the primary exception. Each transition
-(`open`, `join`, `release`, `queue`, `defer`, `abandon`, and `retire`) is a
-debug record, and each failure boundary (open, release, annotation drain,
-bounded lock wait) is one warning. `queue` records an annotation entering the
-deferred queue, `defer` records an annotation-only close leaving it queued
-behind a busy destination, and `abandon` records a submitter that found its
-entry already retired. Records carry structured `extra` fields: `event`,
-`operation`, `holders`, the pending or dropped annotation count, and
-`destination_type`; a failure adds `error_category`, the exception's type name.
-They never carry the stop token, annotation text, or a frame body, and the
-exception message is withheld because it can embed paths or other variable
-content. The drain pops one block at a time so `dropped_annotations` counts the
-annotations still unpublished at the boundary; a failed flush can already have
-written the bytes it reports. The library only emits records; it installs no
-handler or subscriber.
+`cuprum/_fail_open_logging.py`, whose `_emit_record` suppresses `Exception` and
+`CancelledError` raised by record formatting, filters, or handlers. It does not
+suppress other `BaseException` subclasses, so a handler raising `SystemExit` or
+`KeyboardInterrupt` still propagates. `cuprum/_timeout_reporting.py` uses the
+same boundary, so a diagnostic cannot change bookkeeping or replace the primary
+exception.
+
+The coordinator captures an immutable transition or failure event while it
+holds its locks and hands it to a `LeaseObserver` only after releasing them, so
+a logging handler cannot re-enter the lease and block on a non-reentrant lock.
+The default observer writes the records; tests inject a recording observer.
+Each transition (`open`, `join`, `release`, `contend`, `queue`, `defer`,
+`abandon`, and `retire`) is a debug record, and each failure boundary (open,
+release, annotation drain, bounded lock wait) is one warning. `contend` records
+a grouped close that found the destination lock held; `queue` records an
+annotation entering the deferred queue; `defer` records an annotation-only
+close leaving it queued behind a busy destination; `abandon` records a
+submitter that found its entry already retired. Records carry structured
+`extra` fields: `event`, `operation`, `holders`, the pending or dropped
+annotation count, and `destination_type`; a failure adds `error_category`, the
+exception's type name. They never carry the stop token, annotation text, or a
+frame body, and the exception message is withheld because it can embed paths or
+other variable content.
+
+`dropped_annotations` is the queue depth at the failure boundary. The drain
+removes a block before writing it, so a block whose write or flush fails is not
+included in the count, even though its bytes may have reached the destination;
+the field names the annotations still queued and discarded. The library only
+emits records; it installs no handler or subscriber.
 
 `GitHubActionsSession` and `GitHubActionsSink` accept a `leases` constructor
 parameter. `None` selects the process-wide `_StopCommandLeases` registry, so

@@ -747,8 +747,17 @@ full_name = [
     "cuprum.sinks._github_actions_lease._StopCommandLeases.annotate",
     "cuprum.sinks._github_actions_lease._StopCommandLeases._drain_deferred",
     "cuprum.sinks._github_actions_lease._StopCommandLeases._lookup",
+    "cuprum.sinks._github_actions_lease._StopCommandLeases._finish",
 ]
 reason = "Called by GitHubActionsSession.close through the `leases` registry it receives from its optional constructor parameter. The session passes that registry to the lease wrappers, so the reference graph does not follow the method call on the parameter and reports the two public methods and their self-dispatched helpers as unreferenced. Every grouped close calls `release` and every annotation-only close calls `annotate`; both run in the overlap, lifecycle, and bounded-delivery tests."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = [
+    "cuprum.sinks._github_actions_lease_log._LoggingLeaseObserver.transition",
+    "cuprum.sinks._github_actions_lease_log._LoggingLeaseObserver.failed",
+]
+reason = "Reached through the `LeaseObserver` protocol: the coordinator calls `self._observer.transition(...)` and `self._observer.failed(...)` on its injected observer, and the reference graph does not follow a call through the protocol-typed attribute. The default observer is installed on every registry, so both methods run for every transition and failure record."
 
 # The code-duplication gate. `make duplication` and `make lint` run the pinned
 # `nose` binary through the installed `df12-duplication` command with these

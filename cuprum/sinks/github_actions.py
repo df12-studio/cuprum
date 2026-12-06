@@ -62,7 +62,7 @@ from cuprum.sinks._github_actions_commands import (
 from cuprum.sinks._github_actions_commands import (
     _escape_property as _escape_property,  # Explicit re-export for callers.
 )
-from cuprum.sinks._github_actions_lease import _LEASES, _StopCommandLeases
+from cuprum.sinks._github_actions_lease import _default_leases, _StopCommandLeases
 from cuprum.sinks._github_actions_options import (
     _Annotation,
     _GitHubActionsSinkOptionsKwargs,
@@ -156,7 +156,7 @@ class GitHubActionsSession:
         self._annotation_label = annotation.label
         self._emit_group = annotation.emit_group
         self._emit_annotation = annotation.emit_annotation
-        self._leases = leases
+        self._leases = leases if leases is not None else _default_leases()
         self._closed = False
         token = _new_stop_token()
         self._stop_token = token
@@ -171,7 +171,7 @@ class GitHubActionsSession:
         # child output above the protective frame. When another grouped session
         # already shields this destination, the opening block is not written
         # and this session adopts that lease's token.
-        self._stop_token = (self._leases or _LEASES).acquire(
+        self._stop_token = self._leases.acquire(
             log,
             token,
             opening=(
@@ -229,7 +229,7 @@ class GitHubActionsSession:
             # the group close itself, and resumes on reading the token as a
             # command. A non-final holder writes nothing and defers its
             # annotation to the final close.
-            (self._leases or _LEASES).release(
+            self._leases.release(
                 self._log,
                 closing=(
                     f"::{self._stop_token}::\n",
@@ -240,7 +240,7 @@ class GitHubActionsSession:
             )
             return
         if annotation is not None:
-            (self._leases or _LEASES).annotate(
+            self._leases.annotate(
                 self._log,
                 annotation=annotation,
                 write=self._write_frames,

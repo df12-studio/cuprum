@@ -283,12 +283,14 @@ def test_cross_thread_close_serializes_with_a_concurrent_open() -> None:
     ], f"the two leases must frame completely and in order; got {runner.kinds!r}"
 
 
-def test_grouped_release_waits_for_a_blocked_opening() -> None:
+def test_grouped_release_waits_for_a_blocked_opening(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     """A grouped release ignores the bounded wait and publishes after the opening."""
+    caplog.set_level(logging.DEBUG, logger=_LOGGER)
     registry = _StopCommandLeases(acquire_timeout_s=0.05)
     destination = io.StringIO()
     events: list[str] = []
-    events_lock = threading.Lock()
     opening = threading.Event()
     release_opening = threading.Event()
     tokens: list[str] = []
@@ -296,8 +298,7 @@ def test_grouped_release_waits_for_a_blocked_opening() -> None:
 
     def write(frames: tuple[str, ...]) -> None:
         """Record one complete frame block."""
-        with events_lock:
-            events.append("".join(frames))
+        events.append("".join(frames))
 
     def opening_write(frames: tuple[str, ...]) -> None:
         """Block the opening block until the test releases it."""
@@ -338,6 +339,7 @@ def test_grouped_release_waits_for_a_blocked_opening() -> None:
         acquirer.start()
         assert opening.wait(timeout=5.0), "the opening write must block"
         releaser.start()
+        _wait_for_operation(caplog, "contend")
         releaser.join(timeout=0.2)
         assert releaser.is_alive(), (
             "a grouped release must not abandon its holder share after the bound"

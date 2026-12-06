@@ -60,8 +60,7 @@ def _emit_timeout_log(
     record describes. This body has no ``await``, so task cancellation cannot
     land here on its own — the reachable case is a handler that raises it.
     """
-    message = msg % args if args else msg
-    _emit_record(_LOGGER, level, message, extra=extra)
+    _emit_record(_LOGGER, level, (msg, args), extra=extra)
 
 
 def _log_timeout_expiry(

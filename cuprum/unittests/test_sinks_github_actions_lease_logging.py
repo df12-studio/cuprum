@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import io
 import logging
+import threading
 import typing as typ
 
 import pytest
@@ -32,7 +33,23 @@ from cuprum.unittests.test_sinks_github_actions_overlap import (
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from cuprum.sinks._github_actions_lease_log import _Failure, _Transition
+
 _LOGGER = "cuprum.sinks.github_actions"
+
+_STANDARD_RECORD_FIELDS = frozenset(logging.makeLogRecord({}).__dict__) | {
+    "asctime",
+    "message",
+}
+_LEASE_RECORD_FIELDS = frozenset({
+    "destination_type",
+    "dropped_annotations",
+    "error_category",
+    "event",
+    "holders",
+    "operation",
+    "pending_annotations",
+})
 
 
 def _records(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
@@ -85,6 +102,27 @@ def _raising_handler() -> cabc.Iterator[None]:
         logger.setLevel(previous_level)
 
 
+def _assert_records_omit(
+    caplog: pytest.LogCaptureFixture,
+    markers: tuple[str, ...],
+) -> None:
+    """Assert no lease record field or rendered message carries *markers*."""
+    for record in _records(caplog):
+        fields = set(record.__dict__) - _STANDARD_RECORD_FIELDS
+        assert fields <= _LEASE_RECORD_FIELDS, (
+            f"a lease record must carry only lease fields; got {fields!r}"
+        )
+        rendered = record.getMessage()
+        structured = "\n".join(repr(record.__dict__[name]) for name in fields)
+        for marker in markers:
+            assert marker not in rendered, (
+                f"{marker!r} must not reach a rendered record; got {rendered!r}"
+            )
+            assert marker not in structured, (
+                f"{marker!r} must not reach a structured field; got {structured!r}"
+            )
+
+
 def test_failed_opening_reports_the_boundary_without_frame_content(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -114,13 +152,7 @@ def test_failed_opening_reports_the_boundary_without_frame_content(
     assert failure.__dict__["destination_type"] == "_RecordingLog", (
         f"the warning must record the destination type; got {failure.__dict__!r}"
     )
-    rendered = "\n".join(record.getMessage() for record in _records(caplog))
-    assert "::" not in rendered, (
-        f"a record must not carry a frame body; got {rendered!r}"
-    )
-    assert "open-secret" not in rendered, (
-        f"a record must not carry an annotation title; got {rendered!r}"
-    )
+    _assert_records_omit(caplog, ("::", "open-secret"))
 
 
 def test_transitions_report_holder_counts_and_destination_type(
@@ -152,19 +184,7 @@ def test_transitions_report_holder_counts_and_destination_type(
         ("release", 0, 2, "StringIO"),
         ("retire", 0, 0, "StringIO"),
     ], f"the lease must report every transition once; got {transitions!r}"
-    rendered = "\n".join(record.getMessage() for record in _records(caplog))
-    assert first.stop_token not in rendered, (
-        f"a record must not carry the stop token; got {rendered!r}"
-    )
-    assert "first" not in rendered, (
-        f"a record must not carry the first annotation title; got {rendered!r}"
-    )
-    assert "second" not in rendered, (
-        f"a record must not carry the second annotation title; got {rendered!r}"
-    )
-    assert "::" not in rendered, (
-        f"a record must not carry a frame body; got {rendered!r}"
-    )
+    _assert_records_omit(caplog, (first.stop_token, "first", "second", "::"))
 
 
 def test_failed_release_reports_the_dropped_annotations(
@@ -318,3 +338,92 @@ def test_a_raising_handler_does_not_mask_a_publication_failure() -> None:
         first.close(_failure())
         with pytest.raises(BrokenPipeError):
             second.close(_failure())
+
+
+class _RecordingObserver:
+    """Record lease events without involving a logging handler."""
+
+    def __init__(self) -> None:
+        """Start with no recorded events."""
+        self.transitions: list[_Transition] = []
+        self.failures: list[_Failure] = []
+
+    def transition(self, event: _Transition) -> None:
+        """Record one transition event."""
+        self.transitions.append(event)
+
+    def failed(self, event: _Failure) -> None:
+        """Record one failure event."""
+        self.failures.append(event)
+
+
+def test_an_injected_observer_receives_captured_events() -> None:
+    """An injected observer receives the same events the logger would report."""
+    observer = _RecordingObserver()
+    registry = _StopCommandLeases(observer=observer)
+    log = io.StringIO()
+
+    first = _open(_sink(log, title="first", leases=registry))
+    second = _open(_sink(log, title="second", leases=registry))
+    first.close(_failure())
+    second.close(_failure())
+
+    operations = [event.operation for event in observer.transitions]
+    assert operations == ["open", "join", "release", "release", "retire"], (
+        f"the observer must see every transition; got {operations!r}"
+    )
+    assert [(event.holders, event.pending) for event in observer.transitions] == [
+        (1, 0),
+        (2, 0),
+        (1, 1),
+        (0, 2),
+        (0, 0),
+    ], "the observer must see the captured holder and queue counts"
+    assert not observer.failures, (
+        f"a clean close must not report a failure; got {observer.failures!r}"
+    )
+
+
+class _ReentrantHandler(logging.Handler):
+    """Run a one-shot action on the first record, then stay inert."""
+
+    def __init__(self, action: cabc.Callable[[], None]) -> None:
+        """Record the action and the level that enables it."""
+        super().__init__(level=logging.DEBUG)
+        self._action: cabc.Callable[[], None] | None = action
+        self.ran = threading.Event()
+
+    def emit(self, record: logging.LogRecord) -> None:
+        """Run the action once, on the record that triggers it."""
+        action, self._action = self._action, None
+        if action is not None:
+            action()
+            self.ran.set()
+
+
+def test_a_reentrant_handler_does_not_deadlock() -> None:
+    """Closing another session from a handler must not re-enter a held lock."""
+    registry = _StopCommandLeases(acquire_timeout_s=0.05)
+    log = io.StringIO()
+    outer = _open(_sink(log, emit_group=False, title="outer", leases=registry))
+    nested = _open(_sink(log, emit_group=False, title="nested", leases=registry))
+    handler = _ReentrantHandler(lambda: nested.close(_failure()))
+    logger = logging.getLogger(_LOGGER)
+    previous_level = logger.level
+    logger.setLevel(logging.DEBUG)
+    logger.addHandler(handler)
+    try:
+        outer.close(_failure())
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(previous_level)
+
+    assert handler.ran.is_set(), "the nested close must run inside the handler"
+    runner = _runner(log.getvalue())
+    assert runner.kinds == ["error", "error"], (
+        f"both annotations must publish exactly once; got {runner.kinds!r}"
+    )
+    assert [event.properties.get("title") for event in runner.annotations] == [
+        "outer",
+        "nested",
+    ], "the annotations must keep their close order"

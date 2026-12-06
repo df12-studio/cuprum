@@ -8,13 +8,16 @@ frame body: the token is the shield, and annotation titles may carry caller
 data. Only the failure category (the exception type) is reported, never the
 exception message, which can embed paths or other variable content.
 
-Debug records trace the lease transitions; warnings mark the failure boundaries
-where the adapter gives up on a destination. The library only emits records;
-the embedding application decides where they are handled.
+The coordinator captures an immutable event while it holds its locks and
+passes it to an observer after releasing them, so a logging handler can never
+re-enter the lease while it waits on a non-reentrant lock. The default observer
+writes through the ``cuprum.sinks.github_actions`` logger; the library installs
+no handler or subscriber.
 """
 
 from __future__ import annotations
 
+import dataclasses as dc
 import logging
 import typing as typ
 
@@ -23,74 +26,82 @@ from cuprum._fail_open_logging import _emit_record
 _LOGGER = logging.getLogger("cuprum.sinks.github_actions")
 
 
-class _LeaseView(typ.Protocol):
-    """The lease fields these records report."""
+@dc.dataclass(frozen=True, slots=True)
+class _Transition:
+    """An immutable lease transition captured while the lease locks were held."""
 
+    operation: str
     holders: int
-    deferred: list[tuple[str, ...]]
-    destination: typ.IO[str]
+    pending: int
+    destination_type: str
 
 
-def transition(operation: str, entry: _LeaseView) -> None:
-    """Record one lease state transition at debug level.
+@dc.dataclass(frozen=True, slots=True)
+class _Failure:
+    """An immutable lease failure captured while the lease locks were held."""
 
-    Parameters
-    ----------
-    operation
-        The transition: ``open``, ``join``, ``release``, ``queue``,
-        ``defer``, ``abandon``, or ``retire``. ``queue`` records an
-        annotation entering the deferred queue; ``defer`` records an
-        annotation-only close leaving it there behind a busy destination;
-        ``abandon`` records a submitter that found its entry already retired.
-    entry
-        The lease whose holder count and pending queue describe the state.
-    """
-    _emit_record(
-        _LOGGER,
-        logging.DEBUG,
-        f"github actions lease {operation}",
-        extra={
-            "event": "cuprum.github_actions_lease_transition",
-            "operation": operation,
-            "holders": entry.holders,
-            "pending_annotations": len(entry.deferred),
-            "destination_type": type(entry.destination).__name__,
-        },
+    operation: str
+    error: BaseException
+    holders: int
+    dropped: int
+    destination_type: str
+
+
+def _retired(failure: _Failure) -> _Transition:
+    """Build the retire transition for a captured failure."""
+    return _Transition(
+        operation="retire",
+        holders=failure.holders,
+        pending=failure.dropped,
+        destination_type=failure.destination_type,
     )
 
 
-def failed(
-    operation: str,
-    error: BaseException,
-    entry: _LeaseView,
-    *,
-    dropped: int,
-) -> None:
-    """Record a lease failure at a stable operation boundary.
+class LeaseObserver(typ.Protocol):
+    """Receive lease events after the coordinator releases its locks."""
 
-    Parameters
-    ----------
-    operation
-        The failing operation: ``open``, ``release``, ``annotate``, or
-        ``acquire_lock``.
-    error
-        The propagating exception; only its type name is recorded.
-    entry
-        The lease whose holder count and pending queue describe the damage.
-    dropped
-        The queued annotations this failure discards. A bounded lock wait
-        drops nothing, because the entry remains live for a later close.
-    """
-    _emit_record(
-        _LOGGER,
-        logging.WARNING,
-        f"github actions lease {operation} failed",
-        extra={
-            "event": "cuprum.github_actions_lease_failed",
-            "operation": operation,
-            "error_category": type(error).__name__,
-            "holders": entry.holders,
-            "dropped_annotations": dropped,
-            "destination_type": type(entry.destination).__name__,
-        },
-    )
+    def transition(self, event: _Transition) -> None:
+        """Record one lease state transition."""
+
+    def failed(self, event: _Failure) -> None:
+        """Record one lease failure."""
+
+
+class _LoggingLeaseObserver:
+    """Emit lease events through the sink's logger at their natural levels."""
+
+    @staticmethod
+    def transition(event: _Transition) -> None:
+        """Record one lease transition at debug level."""
+        _emit_record(
+            _LOGGER,
+            logging.DEBUG,
+            ("github actions lease %s", (event.operation,)),
+            extra={
+                "event": "cuprum.github_actions_lease_transition",
+                "operation": event.operation,
+                "holders": event.holders,
+                "pending_annotations": event.pending,
+                "destination_type": event.destination_type,
+            },
+        )
+
+    @staticmethod
+    def failed(event: _Failure) -> None:
+        """Record one lease failure as a warning."""
+        _emit_record(
+            _LOGGER,
+            logging.WARNING,
+            ("github actions lease %s failed", (event.operation,)),
+            extra={
+                "event": "cuprum.github_actions_lease_failed",
+                "operation": event.operation,
+                "error_category": type(event.error).__name__,
+                "holders": event.holders,
+                "dropped_annotations": event.dropped,
+                "destination_type": event.destination_type,
+            },
+        )
+
+
+_LOGGING_OBSERVER: LeaseObserver = _LoggingLeaseObserver()
