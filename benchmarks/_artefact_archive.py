@@ -38,7 +38,6 @@ _EOCD_MIN_BYTES = 22
 _EOCD_MAX_COMMENT_BYTES = 0xFFFF
 _CENTRAL_DIRECTORY_RECORD_BYTES = 46
 _ZIP64_SENTINEL_32 = 0xFFFFFFFF
-_ZIP64_EOCD_SIGNATURE = b"PK\x06\x06"
 _ZIP64_LOCATOR_SIGNATURE = b"PK\x06\x07"
 _ZIP64_LOCATOR_BYTES = 20
 
@@ -115,21 +114,22 @@ def _locate_eocd(archive_bytes: bytes) -> int:
 
 
 def _has_zip64_locator(archive_bytes: bytes, eocd_offset: int) -> bool:
-    """Return whether a valid ZIP64 locator precedes the end record."""
+    """Return whether a ZIP64 locator precedes the end record.
+
+    CPython's reader selects the ZIP64 directory whenever the locator
+    signature is present, so the preflight must reject on the signature alone.
+
+    Returns
+    -------
+    bool
+        Whether a ZIP64 locator signature precedes the end record.
+    """
     locator_offset = eocd_offset - _ZIP64_LOCATOR_BYTES
     if locator_offset < 0:
         return False
-    signature = archive_bytes[locator_offset : locator_offset + 4]
-    if signature != _ZIP64_LOCATOR_SIGNATURE:
-        return False
-    zip64_eocd_offset = int.from_bytes(
-        archive_bytes[locator_offset + 8 : locator_offset + 16],
-        "little",
+    return (
+        archive_bytes[locator_offset : locator_offset + 4] == _ZIP64_LOCATOR_SIGNATURE
     )
-    if zip64_eocd_offset + 4 > locator_offset:
-        return False
-    record = archive_bytes[zip64_eocd_offset : zip64_eocd_offset + 4]
-    return record == _ZIP64_EOCD_SIGNATURE
 
 
 def _directory_bounds(archive_bytes: bytes, eocd_offset: int) -> tuple[int, int]:

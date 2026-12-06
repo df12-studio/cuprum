@@ -8,6 +8,7 @@ the operating system releases the lock when its owner exits.
 
 from __future__ import annotations
 
+import errno
 import os
 import typing as typ
 from contextlib import contextmanager, suppress
@@ -87,6 +88,8 @@ def _windows_output_lock(output_root: pth.Path) -> cabc.Iterator[None]:
         try:
             lock_module.locking(lock_fd, lock_module.LK_NBLCK, 1)
         except OSError as exc:
+            if exc.errno not in {errno.EACCES, errno.EDEADLK}:
+                raise
             msg = f"another extraction is publishing into {output_root}"
             raise ValueError(msg) from exc
         try:

@@ -24,6 +24,7 @@ from benchmarks._archive_publication import (
 from benchmarks._artefact_archive import extract_artefact_archive
 from cuprum.unittests._artefact_archive_support import (
     _retained_backup,
+    published_names,
 )
 from cuprum.unittests._artefact_archive_support import (
     archive_limits as _limits,
@@ -250,6 +251,6 @@ def test_interrupt_between_prepare_and_replace_cleans_up(
     assert existing.read_text(encoding="utf-8") == "keep", (
         "the destination must not change before replacement starts"
     )
-    assert [path.name for path in output_dir.iterdir()] == ["a.json"], (
+    assert published_names(output_dir) == ["a.json"], (
         "prepared payloads and backups must be removed at the phase boundary"
     )

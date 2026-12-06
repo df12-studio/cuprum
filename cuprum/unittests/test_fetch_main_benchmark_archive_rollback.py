@@ -19,6 +19,7 @@ from benchmarks._archive_publication import _replace_path as _real_replace_path
 from benchmarks._artefact_archive import extract_artefact_archive
 from cuprum.unittests._artefact_archive_support import (
     _retained_backup,
+    published_names,
 )
 from cuprum.unittests._artefact_archive_support import (
     archive_limits as _limits,
@@ -158,7 +159,7 @@ def test_publication_failure_removes_created_directories(
     assert not (output_dir / "nested").exists(), (
         "the directory created during publication must be removed"
     )
-    assert not list(output_dir.iterdir()), "no output should remain"
+    assert not published_names(output_dir), "no output should remain"
 
 
 def test_rollback_signature_failure_retains_backups(
@@ -173,12 +174,16 @@ def test_rollback_signature_failure_retains_backups(
 
     state = {"rollback": False}
 
-    def flaky_signature(path: pth.Path) -> tuple[int, int, int] | None:
+    def flaky_signature(
+        path: pth.Path,
+        *,
+        follow_symlinks: bool = True,
+    ) -> tuple[int, int, int] | None:
         """Fail when inspecting the published destination during rollback."""
         if path == existing and state["rollback"]:
             msg = "signature unavailable"
             raise OSError(msg)
-        return _real_file_signature(path)
+        return _real_file_signature(path, follow_symlinks=follow_symlinks)
 
     def flaky_replace(source: pth.Path, destination: pth.Path) -> None:
         """Fail the second publication."""

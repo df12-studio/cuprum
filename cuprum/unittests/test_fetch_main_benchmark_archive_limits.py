@@ -17,7 +17,10 @@ from benchmarks._artefact_archive import ArchiveLimits, extract_artefact_archive
 from cuprum.unittests._artefact_archive_support import (
     archive_limits as _limits,
 )
-from cuprum.unittests._artefact_archive_support import assert_extraction_rejected
+from cuprum.unittests._artefact_archive_support import (
+    assert_extraction_rejected,
+    published_names,
+)
 from cuprum.unittests._artefact_archive_support import (
     zip_bytes as _zip_bytes,
 )
@@ -265,7 +268,7 @@ def test_extract_rejects_high_ratio_member_before_decompression(
             ),
         )
 
-    assert not list(output_dir.iterdir()), "no output should be written"
+    assert not published_names(output_dir), "no output should be written"
 
 
 @pytest.mark.parametrize(
@@ -314,7 +317,7 @@ def test_extract_removes_partial_outputs_after_a_write_failure(
             ),
         )
 
-    assert not list(output_dir.iterdir()), (
+    assert not published_names(output_dir), (
         "cleanup must remove the written child and the blocking directory"
     )
 

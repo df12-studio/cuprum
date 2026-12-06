@@ -16,7 +16,11 @@ from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from benchmarks._artefact_archive import ArchiveLimits, extract_artefact_archive
-from cuprum.unittests._artefact_archive_support import archive_limits, zip_bytes
+from cuprum.unittests._artefact_archive_support import (
+    archive_limits,
+    published_names,
+    zip_bytes,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -49,7 +53,7 @@ def _assert_budget_outcome(
                 output_dir=output_dir,
                 limits=limits,
             )
-        assert not output_dir.exists() or not list(output_dir.iterdir()), (
+        assert not output_dir.exists() or not published_names(output_dir), (
             "rejection must publish nothing"
         )
 
@@ -157,6 +161,6 @@ def test_failed_archive_preserves_existing_outputs_property(
         assert existing.read_text(encoding="utf-8") == "keep", (
             "a failed archive must leave the existing content unchanged"
         )
-        assert [path.name for path in output_dir.iterdir()] == ["part-0.json"], (
+        assert published_names(output_dir) == ["part-0.json"], (
             "staging must be removed and existing outputs preserved"
         )

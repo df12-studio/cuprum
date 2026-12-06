@@ -22,7 +22,22 @@ def write_backup_manifest(
     staging_dir: pth.Path,
     output_root: pth.Path,
 ) -> None:
-    """Record where each recovery backup lives beside its destination."""
+    """Record where each recovery backup lives beside its destination.
+
+    Parameters
+    ----------
+    backups : collections.abc.Mapping[pathlib.Path, pathlib.Path]
+        Destination paths mapped to their destination-local backups.
+    staging_dir : pathlib.Path
+        Staging directory that receives ``backup/manifest.json``.
+    output_root : pathlib.Path
+        Resolved output directory; destinations are recorded relative to it.
+
+    Raises
+    ------
+    OSError
+        If the backup directory or manifest cannot be written.
+    """  # ruff: ignore[docstring-extraneous-exception] - write_text raises OSError.
     backup_dir = staging_dir / "backup"
     backup_dir.mkdir()
     manifest = {
@@ -41,7 +56,22 @@ def write_unresolved_manifest(
     removals: cabc.Iterable[pth.Path],
     unknown: cabc.Iterable[pth.Path],
 ) -> None:
-    """Record published files rollback could not remove or inspect."""
+    """Record published files rollback could not remove or inspect.
+
+    Parameters
+    ----------
+    staging_dir : pathlib.Path
+        Staging directory whose ``backup`` directory must already exist.
+    removals : collections.abc.Iterable[pathlib.Path]
+        Published files that could not be removed.
+    unknown : collections.abc.Iterable[pathlib.Path]
+        Destinations whose ownership could not be inspected.
+
+    Raises
+    ------
+    OSError
+        If the manifest cannot be written.
+    """  # ruff: ignore[docstring-extraneous-exception] - write_text raises OSError.
     manifest = {
         "removals": sorted(str(destination) for destination in removals),
         "unknown": sorted(str(destination) for destination in unknown),

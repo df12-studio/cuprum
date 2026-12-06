@@ -99,6 +99,13 @@ def archive_limits(
     )
 
 
+def published_names(directory: pth.Path) -> list[str]:
+    """Return sorted entries, excluding the Windows publication lock file."""
+    return sorted(
+        path.name for path in directory.iterdir() if path.name != WINDOWS_LOCK_FILENAME
+    )
+
+
 def assert_extraction_rejected(
     tmp_path: pth.Path,
     archive_bytes: bytes,
@@ -130,12 +137,7 @@ def assert_extraction_rejected(
             limits=limits,
         )
     if output_dir.exists():
-        remaining = [
-            path.name
-            for path in output_dir.iterdir()
-            if path.name != WINDOWS_LOCK_FILENAME
-        ]
-        assert not remaining, "no output should be published"
+        assert not published_names(output_dir), "no output should be published"
 
 
 _BOUNDARY_PAYLOAD_BYTES = 65_531

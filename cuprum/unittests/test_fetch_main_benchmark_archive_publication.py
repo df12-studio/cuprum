@@ -22,6 +22,9 @@ from cuprum.unittests._artefact_archive_support import (
     archive_limits as _limits,
 )
 from cuprum.unittests._artefact_archive_support import (
+    published_names,
+)
+from cuprum.unittests._artefact_archive_support import (
     zip_bytes as _zip_bytes,
 )
 
@@ -52,7 +55,7 @@ def test_extract_preserves_an_existing_file_when_a_later_member_fails(
     assert existing.read_text(encoding="utf-8") == '{"keep": true}', (
         "a failed later member must not replace the existing file"
     )
-    assert [path.name for path in output_dir.iterdir()] == ["main-plan.json"], (
+    assert published_names(output_dir) == ["main-plan.json"], (
         "the staging directory must be removed after failure"
     )
 
@@ -79,7 +82,7 @@ def test_publication_failure_preserves_existing_file(tmp_path: pth.Path) -> None
     assert existing.read_text(encoding="utf-8") == "keep", (
         "publication must not replace a file before all destinations are valid"
     )
-    assert sorted(path.name for path in output_dir.iterdir()) == [
+    assert published_names(output_dir) == [
         "a.json",
         "nested",
     ], "staging must be removed and the existing entries preserved"
@@ -193,7 +196,7 @@ def test_concurrent_publication_is_rejected(tmp_path: pth.Path) -> None:
         fcntl.flock(directory_fd, fcntl.LOCK_UN)
         os.close(directory_fd)
 
-    assert not list(output_dir.iterdir()), "the rejected run must publish nothing"
+    assert not published_names(output_dir), "the rejected run must publish nothing"
 
 
 def test_signature_failure_before_publish_preserves_existing(
@@ -206,12 +209,16 @@ def test_signature_failure_before_publish_preserves_existing(
     existing = output_dir / "a.json"
     existing.write_text("keep", encoding="utf-8")
 
-    def flaky_signature(path: pth.Path) -> tuple[int, int, int] | None:
+    def flaky_signature(
+        path: pth.Path,
+        *,
+        follow_symlinks: bool = True,
+    ) -> tuple[int, int, int] | None:
         """Fail when inspecting the staged payload."""
         if ".cuprum-" in path.name:
             msg = "signature unavailable"
             raise OSError(msg)
-        return _real_file_signature(path)
+        return _real_file_signature(path, follow_symlinks=follow_symlinks)
 
     monkeypatch.setattr(
         "benchmarks._archive_publication._file_signature",
@@ -228,7 +235,7 @@ def test_signature_failure_before_publish_preserves_existing(
     assert existing.read_text(encoding="utf-8") == "keep", (
         "a failed staged-signature lookup must leave the existing file untouched"
     )
-    assert [path.name for path in output_dir.iterdir()] == ["a.json"], (
+    assert published_names(output_dir) == ["a.json"], (
         "the staging directory must be removed"
     )
 

@@ -8,6 +8,7 @@ rejection of a destination changed after preparation.
 from __future__ import annotations
 
 import json
+import logging
 import pathlib as pth
 import typing as typ
 
@@ -27,6 +28,10 @@ from benchmarks._archive_publication import (
     _replace_path as _real_replace_path,
 )
 from benchmarks._artefact_archive import extract_artefact_archive
+from cuprum.unittests._artefact_archive_support import (
+    _retained_backup,
+    published_names,
+)
 from cuprum.unittests._artefact_archive_support import (
     archive_limits as _limits,
 )
@@ -128,7 +133,7 @@ def test_unresolved_manifest_failure_still_retains_staging(
         flaky_replace,
     )
     monkeypatch.setattr(
-        "benchmarks._archive_manifests.write_unresolved_manifest",
+        "benchmarks._archive_publication.write_unresolved_manifest",
         fail_manifest,
     )
 
@@ -187,7 +192,7 @@ def test_destination_changed_after_preparation_is_rejected(
     assert existing.read_text(encoding="utf-8") == "foreign", (
         "the foreign replacement must be preserved"
     )
-    assert [path.name for path in output_dir.iterdir()] == ["a.json"], (
+    assert published_names(output_dir) == ["a.json"], (
         "prepared temporaries and backups must be removed"
     )
 
@@ -206,12 +211,16 @@ def test_unknown_destination_ownership_is_recorded(
     state = {"rollback": False}
     published = output_dir / "a.json"
 
-    def flaky_signature(path: pth.Path) -> tuple[int, int, int] | None:
+    def flaky_signature(
+        path: pth.Path,
+        *,
+        follow_symlinks: bool = True,
+    ) -> tuple[int, int, int] | None:
         """Fail when inspecting the published output during rollback."""
         if path == published and state["rollback"]:
             msg = "signature unavailable"
             raise OSError(msg)
-        return _real_file_signature(path)
+        return _real_file_signature(path, follow_symlinks=follow_symlinks)
 
     def flaky_replace(source: pth.Path, destination: pth.Path) -> None:
         """Fail the second publication so rollback starts."""
@@ -245,3 +254,85 @@ def test_unknown_destination_ownership_is_recorded(
     assert unresolved == {"removals": [], "unknown": [str(published)]}, (
         "the manifest must record the uninspectable destination"
     )
+
+
+def test_symlink_replacement_retains_backup(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """A foreign symlink at the destination is not overwritten by rollback."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    existing = output_dir / "a.json"
+    existing.write_text("keep", encoding="utf-8")
+    archive_bytes = _zip_bytes({
+        "a.json": b'{"new": true}',
+        "b.json": b'{"second": true}',
+    })
+
+    def flaky_replace(source: pth.Path, destination: pth.Path) -> None:
+        """Replace a.json with a foreign symlink, then fail b.json."""
+        if destination.name == "b.json":
+            foreign = output_dir / "foreign.json"
+            foreign.write_text("foreign", encoding="utf-8")
+            existing.unlink()
+            existing.symlink_to(foreign)
+            msg = "publication failed"
+            raise OSError(msg)
+        _real_replace_path(source, destination)
+
+    monkeypatch.setattr(
+        "benchmarks._archive_publication._replace_path",
+        flaky_replace,
+    )
+
+    with pytest.raises(RollbackIncompleteError, match="rollback incomplete"):
+        extract_artefact_archive(
+            archive_bytes=archive_bytes,
+            output_dir=output_dir,
+            limits=_limits(),
+        )
+
+    assert existing.is_symlink(), "the foreign symlink must be preserved"
+    staging_dirs = list(output_dir.glob(".artefact-*"))
+    assert len(staging_dirs) == 1, "the staging directory must be retained"
+    backup, _ = _retained_backup(staging_dirs[0])
+    assert backup.read_text(encoding="utf-8") == "keep", (
+        "the backup must be retained when ownership cannot be established"
+    )
+
+
+def test_leftover_backup_is_reported(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A backup that cannot be removed after publication is reported."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    existing = output_dir / "a.json"
+    existing.write_text("keep", encoding="utf-8")
+    real_unlink = pth.Path.unlink
+
+    def fail_backup_unlink(self: pth.Path, *, missing_ok: bool = False) -> None:
+        """Refuse to remove a recovery backup."""
+        if ".backup" in self.name:
+            msg = "busy"
+            raise OSError(msg)
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(pth.Path, "unlink", fail_backup_unlink)
+
+    with caplog.at_level(logging.WARNING):
+        extract_artefact_archive(
+            archive_bytes=_zip_bytes({"a.json": b'{"new": true}'}),
+            output_dir=output_dir,
+            limits=_limits(),
+        )
+
+    assert existing.read_text(encoding="utf-8") == '{"new": true}', (
+        "publication should succeed despite the leftover backup"
+    )
+    assert any(
+        "cannot remove recovery backup" in record.message for record in caplog.records
+    ), "the leftover backup should be reported"

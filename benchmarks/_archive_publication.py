@@ -3,12 +3,13 @@
 Payloads and backups are prepared beside each destination, so replacements
 stay atomic on the destination's filesystem; a failure restores the backups.
 If rollback cannot establish ownership, staging retains a manifest and
-records unresolved outputs for the operator.
+records unresolved outputs.
 """
 
 from __future__ import annotations
 
 import dataclasses as dc
+import logging
 import os
 import pathlib as pth
 import secrets
@@ -17,6 +18,12 @@ import stat
 import typing as typ
 from contextlib import suppress
 
+from benchmarks._archive_cleanup import (
+    discard_backups,
+    missing_directories,
+    remove_created_directories,
+    remove_prepared_temps,
+)
 from benchmarks._archive_manifests import (
     write_backup_manifest,
     write_unresolved_manifest,
@@ -25,6 +32,8 @@ from benchmarks._archive_manifests import (
 _COPY_CHUNK_BYTES = 64 * 1024
 _TEMP_ATTEMPTS = 8
 
+_LOGGER = logging.getLogger(__name__)
+
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
@@ -32,13 +41,20 @@ if typ.TYPE_CHECKING:
 class RollbackIncompleteError(RuntimeError):
     """Publication rollback could not restore every destination."""
 
-    def __init__(self, staging_dir: pth.Path) -> None:
-        """Record the staging directory holding the recovery manifest."""
+    def __init__(
+        self,
+        staging_dir: pth.Path,
+        *,
+        unresolved: cabc.Iterable[pth.Path] = (),
+    ) -> None:
+        """Record the staging directory and any unresolved outputs."""
         self.staging_dir = staging_dir
         manifest = staging_dir / "backup" / "manifest.json"
+        pending = ", ".join(sorted(str(path) for path in unresolved))
+        detail = f"; unresolved: {pending}" if pending else ""
         super().__init__(
             f"rollback incomplete; recovery manifest retained in "
-            f"{staging_dir} (see {manifest})"
+            f"{staging_dir} (see {manifest}){detail}"
         )
 
 
@@ -102,10 +118,14 @@ class _RollbackState:
     unknown: set[pth.Path] = dc.field(default_factory=set)
 
 
-def _file_signature(path: pth.Path) -> _FileSignature | None:
-    """Return a stable identity for *path*, or ``None`` when it is absent."""
+def _file_signature(
+    path: pth.Path,
+    *,
+    follow_symlinks: bool = True,
+) -> _FileSignature | None:
+    """Return *path*'s identity, optionally following a symlink."""
     try:
-        file_stat = path.stat()
+        file_stat = path.stat() if follow_symlinks else path.lstat()
     except FileNotFoundError:
         return None
     return (file_stat.st_ino, file_stat.st_size, file_stat.st_mtime_ns)
@@ -138,7 +158,7 @@ def _prepare_payload(
 ) -> None:
     """Copy *staged* to a temporary file on the destination filesystem."""
     progress.created.update(
-        _missing_directories(destination.parent, output_root=output_root)
+        missing_directories(destination.parent, output_root=output_root)
     )
     destination.parent.mkdir(parents=True, exist_ok=True)
     progress.expected[destination] = _file_signature(destination)
@@ -146,7 +166,8 @@ def _prepare_payload(
     progress.prepared[destination] = temporary
     existing_mode = _existing_mode(destination)
     try:
-        with staged.open("rb") as source, temporary.open("wb") as sink:
+        descriptor = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        with staged.open("rb") as source, os.fdopen(descriptor, "wb") as sink:
             shutil.copyfileobj(source, sink, length=_COPY_CHUNK_BYTES)
         if existing_mode is not None:
             temporary.chmod(existing_mode)
@@ -162,22 +183,6 @@ def _prepare_backup(destination: pth.Path, *, progress: _PublishProgress) -> Non
     backup = _sibling_path(destination, ".backup")
     progress.backups[destination] = backup
     _link_destination(destination, backup)
-
-
-def _remove_prepared_temps(prepared: cabc.Mapping[pth.Path, pth.Path]) -> None:
-    """Remove payload temporaries that were not published."""
-    for temporary in prepared.values():
-        with suppress(OSError):
-            temporary.chmod(stat.S_IWRITE | stat.S_IREAD)
-        with suppress(OSError):
-            temporary.unlink(missing_ok=True)
-
-
-def _discard_backups(backups: cabc.Mapping[pth.Path, pth.Path]) -> None:
-    """Remove recovery backups a completed publication no longer needs."""
-    for backup in backups.values():
-        with suppress(OSError):
-            backup.unlink(missing_ok=True)
 
 
 def _collect_unlink_failure(destination: pth.Path, state: _RollbackState) -> None:
@@ -228,7 +233,7 @@ def _rollback_outputs(
     """Restore or remove this run's files, recording any failures."""
     for destination, signature in reversed(list(published.items())):
         try:
-            current_signature = _file_signature(destination)
+            current_signature = _file_signature(destination, follow_symlinks=False)
         except OSError as exc:
             state.failures.append(exc)
             state.unknown.add(destination)
@@ -242,33 +247,6 @@ def _rollback_outputs(
             # Another writer owns the path; keep the backup and report it.
             msg = f"cannot establish ownership of {destination}; backup retained"
             state.failures.append(OSError(msg))
-
-
-def _missing_directories(
-    directory: pth.Path,
-    *,
-    output_root: pth.Path,
-) -> set[pth.Path]:
-    """Return the ancestors of *directory* that do not exist yet."""
-    missing: set[pth.Path] = set()
-    current = directory
-    while current != output_root and not current.exists():
-        missing.add(current)
-        current = current.parent
-    return missing
-
-
-def _remove_created_directories(directories: cabc.Iterable[pth.Path]) -> None:
-    """Remove *directories*, deepest first, when they are empty."""
-    for directory in sorted(
-        directories,
-        key=lambda path: len(path.parts),
-        reverse=True,
-    ):
-        try:
-            directory.rmdir()
-        except OSError:
-            continue
 
 
 def _recover_publication(
@@ -290,18 +268,19 @@ def _recover_publication(
         raise RollbackIncompleteError(staging_dir) from cause
     if state.failures:
         with suppress(BaseException):
-            _remove_prepared_temps(progress.prepared)
-        if state.removals or state.unknown:
+            remove_prepared_temps(progress.prepared)
+        unresolved = state.removals | state.unknown
+        if unresolved:
             with suppress(OSError):
                 write_unresolved_manifest(
                     staging_dir,
                     removals=state.removals,
                     unknown=state.unknown,
                 )
-        raise RollbackIncompleteError(staging_dir) from cause
-    _remove_prepared_temps(progress.prepared)
-    _discard_backups(progress.backups)
-    _remove_created_directories(progress.created)
+        raise RollbackIncompleteError(staging_dir, unresolved=unresolved) from cause
+    remove_prepared_temps(progress.prepared)
+    discard_backups(progress.backups)
+    remove_created_directories(progress.created)
 
 
 def _prepare_outputs(
@@ -387,4 +366,4 @@ def publish_staged_outputs(
     except BaseException as exc:
         _recover_publication(progress, staging_dir=staging_dir, cause=exc)
         raise
-    _discard_backups(progress.backups)
+    discard_backups(progress.backups)
