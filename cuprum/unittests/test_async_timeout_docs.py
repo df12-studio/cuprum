@@ -291,6 +291,8 @@ def test_users_guide_documents_timeout_metrics(
         "owned-handle-lifetime-watchdog",
         "keep_interaction",
         "interaction_cancelled",
+        "_independent_cancel",
+        "not a caller cancellation",
         "_cancellation_count",
         "cancelling()",
         "baseline",

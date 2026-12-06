@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import time
+import typing as typ
 
 import pytest
 
@@ -34,6 +35,9 @@ from tests.helpers.lifetime_cleanup import (
     assert_owned_cleanup,
     loop_task_exception_recorder,
 )
+
+if typ.TYPE_CHECKING:
+    from cuprum._process_handle.state import RunningCommand
 
 
 def test_a_failure_raised_while_reaping_is_chained_to_the_expiry() -> None:
@@ -196,6 +200,78 @@ def test_a_kept_interaction_cancelled_independently_is_not_success() -> None:
             assert handle.result is not None
             assert handle.result.exit_code == _TERMINATED
             assert_owned_cleanup(loop_messages)
+
+    asyncio.run(run_case())
+
+
+class _OrderedHandle:
+    """Handle whose watchdog wait completes before the interaction can finish."""
+
+    def __init__(self) -> None:
+        """Create the handle with both completion signals unset."""
+        self.watchdog_done = asyncio.Event()
+
+    async def __aenter__(self) -> _OrderedHandle:
+        """Enter the scope."""
+        return self
+
+    async def __aexit__(
+        self,
+        _exc_type: object,
+        _exc: object,
+        _traceback: object,
+    ) -> None:
+        """Leave the scope without suppressing anything."""
+
+    async def wait(
+        self,
+        *,
+        timeout: float | None = None,  # ruff: ignore[async-function-with-timeout] - scripted expiry
+    ) -> object:
+        """Signal that the watchdog completed, then raise its expiry.
+
+        Raises
+        ------
+        TimeoutExpired
+            Always, with the timeout the composition computed.
+        """
+        self.watchdog_done.set()
+        raise TimeoutExpired(
+            cmd=("ordered",),
+            timeout=typ.cast("float", timeout),
+            output="",
+            stderr="",
+        )
+
+
+def test_both_tasks_are_complete_when_the_race_resolves() -> None:
+    """The simultaneous-ordering test resolves with both tasks complete.
+
+    The interaction waits for the watchdog's own completion signal, so when the
+    race resolves the watchdog has raised its expiry and the interaction has
+    ended as cancelled. The watchdog's expiry is still the reported outcome.
+    """
+    from cuprum.unittests._lifetime_budget_support import _bounded
+
+    async def run_case() -> None:
+        """Complete both tasks, then assert the watchdog expiry wins."""
+        handle = _OrderedHandle()
+        interaction_done = asyncio.Event()
+
+        async def interact() -> None:
+            """Wait for the watchdog, then end as cancelled."""
+            await handle.watchdog_done.wait()
+            interaction_done.set()
+            raise asyncio.CancelledError
+
+        with pytest.raises(TimeoutExpired):
+            await _bounded(
+                typ.cast("RunningCommand", handle),
+                time.monotonic(),
+                interact,
+            )
+        assert handle.watchdog_done.is_set(), "the watchdog must have completed"
+        assert interaction_done.is_set(), "the interaction must have completed"
 
     asyncio.run(run_case())
 

@@ -2114,6 +2114,25 @@ def _blocking_child(marker: Path):
     )
 
 
+async def _independent_cancel(marker: Path) -> None:
+    """Expire a zero budget beside an interaction that cancels itself."""
+    handle = await _blocking_child(marker).start(
+        context=ExecutionContext(cancel_grace=1.0)
+    )
+
+    async def interact() -> None:
+        await asyncio.sleep(0)
+        raise asyncio.CancelledError
+
+    try:
+        await _bounded(handle, time.monotonic(), interact)
+    except TimeoutExpired:
+        pass
+    else:
+        raise AssertionError("the watchdog expiry must outrank the interaction")
+    assert handle.result is not None
+
+
 async def _cancel_owner(marker: Path) -> None:
     """Run a second child whose owner is cancelled while it waits."""
     handle = await _blocking_child(marker).start(
@@ -2178,6 +2197,7 @@ async def main() -> None:
         assert settled.terminal_outcome is TerminalOutcome.TIMEOUT, settled
         assert not any(event.phase == "timeout" for event in events), events
 
+        await _independent_cancel(Path(directory) / "independent-ready")
         await _cancel_owner(Path(directory) / "cancel-ready")
 
 
