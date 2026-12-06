@@ -9,6 +9,7 @@ mask the exception that failed a publication.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import io
 import logging
@@ -430,19 +431,27 @@ def test_a_reentrant_handler_does_not_deadlock() -> None:
 class _RaisingObserver:
     """Record each event and raise, proving the coordinator's guard."""
 
-    def __init__(self) -> None:
-        """Start with no recorded events."""
+    def __init__(self, error_type: type[BaseException]) -> None:
+        """Start with no recorded events and the exception to raise."""
+        self.error_type = error_type
         self.operations: list[str] = []
 
     def record(self, event: _Transition | _Failure) -> None:
         """Record the operation, then raise like a broken observer."""
         self.operations.append(event.operation)
-        raise RuntimeError
+        raise self.error_type
 
 
-def test_a_raising_observer_cannot_strand_a_join_holder() -> None:
+@pytest.mark.parametrize(
+    "error_type",
+    [RuntimeError, asyncio.CancelledError],
+    ids=["runtime-error", "cancelled-error"],
+)
+def test_a_raising_observer_cannot_strand_a_join_holder(
+    error_type: type[BaseException],
+) -> None:
     """A raising join observer must not leave a holder that blocks the gate."""
-    registry = _StopCommandLeases(observer=_RaisingObserver())
+    registry = _StopCommandLeases(observer=_RaisingObserver(error_type))
     log = io.StringIO()
 
     first = _open(_sink(log, title="first", leases=registry))
@@ -470,9 +479,16 @@ def test_a_raising_observer_cannot_strand_a_join_holder() -> None:
     )
 
 
-def test_a_raising_observer_cannot_abandon_a_contended_release() -> None:
+@pytest.mark.parametrize(
+    "error_type",
+    [RuntimeError, asyncio.CancelledError],
+    ids=["runtime-error", "cancelled-error"],
+)
+def test_a_raising_observer_cannot_abandon_a_contended_release(
+    error_type: type[BaseException],
+) -> None:
     """A raising contend observer must not stop the release from waiting."""
-    observer = _RaisingObserver()
+    observer = _RaisingObserver(error_type)
     lease = _ContendedLease(
         _StopCommandLeases(acquire_timeout_s=0.05, observer=observer)
     )
@@ -494,9 +510,16 @@ def test_a_raising_observer_cannot_abandon_a_contended_release() -> None:
     lease.assert_completed()
 
 
-def test_a_raising_observer_cannot_hide_a_publication_failure() -> None:
+@pytest.mark.parametrize(
+    "error_type",
+    [RuntimeError, asyncio.CancelledError],
+    ids=["runtime-error", "cancelled-error"],
+)
+def test_a_raising_observer_cannot_hide_a_publication_failure(
+    error_type: type[BaseException],
+) -> None:
     """A raising failure observer must not replace the original exception."""
-    registry = _StopCommandLeases(observer=_RaisingObserver())
+    registry = _StopCommandLeases(observer=_RaisingObserver(error_type))
     log = _RecordingLog(fail_flush_number=2)
 
     first = _open(_sink(typ.cast("typ.IO[str]", log), title="first", leases=registry))

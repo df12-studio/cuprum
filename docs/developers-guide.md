@@ -2435,20 +2435,22 @@ cannot change bookkeeping or replace the primary exception; a `SystemExit` or
 The coordinator captures an immutable transition or failure event while it
 holds its locks and hands it to a `LeaseObserver` only after releasing them, so
 a logging handler cannot re-enter the lease and block on a non-reentrant lock.
-Observer calls are fail-open: a raising observer cannot change holder
-accounting or replace the publication error. The default observer writes the
-records; tests inject recording and raising observers. Each transition (`open`,
-`join`, `release`, `contend`, `queue`, `defer`, `abandon`, and `retire`) is a
-debug record, and each failure boundary (open, release, annotation drain,
-bounded lock wait) is one warning. `contend` records a grouped close that found
-the destination lock held; `queue` records an annotation entering the deferred
-queue; `defer` records an annotation-only close leaving it queued behind a busy
-destination; `abandon` records a submitter that found its entry already
-retired. Records carry structured `extra` fields: `event`, `operation`,
-`holders`, the pending or dropped annotation count, and `destination_type`; a
-failure adds `error_category`, the exception's type name. They never carry the
-stop token, annotation text, or a frame body, and the exception message is
-withheld because it can embed paths or other variable content.
+Observer calls are fail-open for `Exception` and `CancelledError`: those cannot
+change holder accounting or replace the publication error. Other
+`BaseException` subclasses, including `SystemExit` and `KeyboardInterrupt`,
+still propagate. The default observer writes the records; tests inject
+recording and raising observers. Each transition (`open`, `join`, `release`,
+`contend`, `queue`, `defer`, `abandon`, and `retire`) is a debug record, and
+each failure boundary (open, release, annotation drain, bounded lock wait) is
+one warning. `contend` records a grouped close that found the destination lock
+held; `queue` records an annotation entering the deferred queue; `defer`
+records an annotation-only close leaving it queued behind a busy destination;
+`abandon` records a submitter that found its entry already retired. Records
+carry structured `extra` fields: `event`, `operation`, `holders`, the pending
+or dropped annotation count, and `destination_type`; a failure adds
+`error_category`, the exception's type name. They never carry the stop token,
+annotation text, or a frame body, and the exception message is withheld because
+it can embed paths or other variable content.
 
 `dropped_annotations` is the queue depth at the failure boundary. The drain
 removes a block before writing it, so a block whose write or flush fails is not
