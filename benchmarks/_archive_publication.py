@@ -117,6 +117,14 @@ def _sibling_path(destination: pth.Path, suffix: str) -> pth.Path:
     raise ValueError(msg)
 
 
+def _require_contained(destination: pth.Path, *, output_root: pth.Path) -> None:
+    """Reject a destination whose parent now resolves outside the root."""
+    parent = destination.parent.resolve()
+    if parent != output_root and output_root not in parent.parents:
+        msg = f"destination escapes output directory: {destination}"
+        raise ValueError(msg)
+
+
 def _prepare_payload(
     destination: pth.Path,
     staged: pth.Path,
@@ -129,6 +137,7 @@ def _prepare_payload(
         missing_directories(destination.parent, output_root=output_root)
     )
     destination.parent.mkdir(parents=True, exist_ok=True)
+    _require_contained(destination, output_root=output_root)
     progress.expected[destination] = _file_signature(destination)
     temporary = _sibling_path(destination, ".payload")
     existing_mode = _existing_mode(destination)
@@ -304,9 +313,11 @@ def _prepare_outputs(
 def _replace_prepared_output(
     destination: pth.Path,
     *,
+    output_root: pth.Path,
     progress: _PublishProgress,
 ) -> None:
     """Atomically replace one destination with its prepared payload."""
+    _require_contained(destination, output_root=output_root)
     expected = progress.expected.get(destination)
     if expected is not None and destination not in progress.backups:
         msg = f"backup missing for {destination}"
@@ -320,10 +331,18 @@ def _replace_prepared_output(
     _replace_path(temporary, destination)
 
 
-def _replace_prepared_outputs(progress: _PublishProgress) -> None:
+def _replace_prepared_outputs(
+    progress: _PublishProgress,
+    *,
+    output_root: pth.Path,
+) -> None:
     """Replace every destination with its prepared payload."""
     for destination in progress.prepared:
-        _replace_prepared_output(destination, progress=progress)
+        _replace_prepared_output(
+            destination,
+            output_root=output_root,
+            progress=progress,
+        )
 
 
 def publish_staged_outputs(
@@ -359,7 +378,7 @@ def publish_staged_outputs(
             output_root=output_root,
             progress=progress,
         )
-        _replace_prepared_outputs(progress)
+        _replace_prepared_outputs(progress, output_root=output_root)
     except BaseException as exc:
         _recover_publication(
             progress,

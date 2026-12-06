@@ -137,12 +137,16 @@ def _stateful_stat(
 ) -> cabc.Callable[[pth.Path], object]:
     """Return a stat lookup that fails for backups during rollback."""
 
-    def stat(self: pth.Path) -> object:
+    def stat(
+        self: pth.Path,
+        *,
+        follow_symlinks: bool = True,
+    ) -> object:
         """Refuse backup inspection during rollback."""
         if state.get("rollback") and ".backup" in self.name:
             msg = "permission denied"
             raise PermissionError(msg)
-        return _REAL_STAT(self)
+        return _REAL_STAT(self, follow_symlinks=follow_symlinks)
 
     return stat
 

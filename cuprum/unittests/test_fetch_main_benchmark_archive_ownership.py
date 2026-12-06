@@ -37,6 +37,7 @@ from cuprum.unittests._artefact_archive_support import (
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import pathlib as pth
+import shutil
 
 
 def test_destination_changed_after_preparation_is_rejected(
@@ -210,3 +211,48 @@ def test_interrupted_rollback_reports_pending_outputs(
 
     staging_dirs = list(output_dir.glob(".artefact-*"))
     assert len(staging_dirs) == 1, "the staging directory must be retained"
+
+
+def test_ancestor_symlink_swap_is_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """A destination whose ancestor becomes a symlink is rejected."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+
+    def prepare_then_swap(
+        outputs: cabc.Mapping[pth.Path, pth.Path],
+        *,
+        staging_dir: pth.Path,
+        output_root: pth.Path,
+        progress: _PublishProgress,
+    ) -> None:
+        """Prepare outputs, then replace an ancestor with a symlink."""
+        _real_prepare_outputs(
+            outputs,
+            staging_dir=staging_dir,
+            output_root=output_root,
+            progress=progress,
+        )
+        nested = output_root / "nested"
+        shutil.rmtree(nested)
+        nested.symlink_to(outside)
+
+    monkeypatch.setattr(
+        "benchmarks._archive_publication._prepare_outputs",
+        prepare_then_swap,
+    )
+
+    with pytest.raises(ValueError, match="escapes output directory"):
+        extract_artefact_archive(
+            archive_bytes=_zip_bytes({"nested/child.json": b"{}"}),
+            output_dir=output_dir,
+            limits=_limits(),
+        )
+
+    assert not list(outside.iterdir()), (
+        "nothing may be written outside the output directory"
+    )
