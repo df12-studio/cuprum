@@ -9,6 +9,8 @@ refuses.
 from __future__ import annotations
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from tests.helpers.ci_runners import SHARED_ACTIONS_PREFIX, uses_shared_action
 
@@ -65,3 +67,21 @@ def test_anything_but_a_full_sha_pin_of_the_named_action_is_refused(
 ) -> None:
     """Tags, branches, short or malformed SHAs and other actions are rejected."""
     assert not uses_shared_action(uses, _ACTION)
+
+
+@given(revision=st.text(alphabet="0123456789abcdef", min_size=40, max_size=40))
+def test_every_forty_hex_digit_revision_is_accepted(revision: str) -> None:
+    """Property: the predicate accepts any 40-digit lower-case hex revision."""
+    assert uses_shared_action(f"{SHARED_ACTIONS_PREFIX}{_ACTION}@{revision}", _ACTION)
+
+
+@given(
+    revision=st.text(alphabet="0123456789abcdefABCDEFgz-._/", max_size=60).filter(
+        lambda text: not (len(text) == 40 and set(text) <= set("0123456789abcdef"))
+    )
+)
+def test_no_other_revision_text_is_accepted(revision: str) -> None:
+    """Property: anything that is not a 40-digit lower-case hex revision fails."""
+    assert not uses_shared_action(
+        f"{SHARED_ACTIONS_PREFIX}{_ACTION}@{revision}", _ACTION
+    )
