@@ -1,9 +1,12 @@
 """Shared-action pin predicates for the workflow contracts.
 
-A Dependabot bump moves the shared-action SHA, so the contracts assert the
-shape of a pinned reference rather than the value. Keeping the predicate beside
-the runner manifests, rather than inside ``ci_runners``, keeps that module
-within its line limit.
+A Dependabot bump moves the shared-action SHA, so most contracts assert only
+the shape of a pinned reference. The coverage action additionally requires a
+reviewed revision: its pin must appear in
+``GENERATE_COVERAGE_GUARDED_REVISIONS``, because a revision before that list's
+guard can publish a pull request's baseline. Keeping the predicates beside the
+runner manifests, rather than inside ``ci_runners``, keeps that module within
+its line limit.
 """
 
 from __future__ import annotations
@@ -14,6 +17,15 @@ import typing as typ
 #: Asserted by shape, never by value: a Dependabot bump moves the SHA.
 SHARED_ACTIONS_PREFIX: typ.Final = "leynos/shared-actions/.github/actions/"
 _FULL_SHA = re.compile(r"[0-9a-f]{40}")
+
+#: Revisions of the shared coverage action reviewed as including the
+#: baseline-publication guard, oldest first. A Dependabot bump must append its
+#: new SHA after confirming the guard still publishes a pull request baseline
+#: only from ``refs/heads/main``.
+GENERATE_COVERAGE_GUARDED_REVISIONS: typ.Final = (
+    "a5765019912a8ab6882b12db049c7cde635f3a85",
+    "a9e83dc3b9692e13912aeef001968007f99d232f",
+)
 
 
 def uses_shared_action(uses: object, action: str) -> bool:

@@ -11,12 +11,13 @@ against itself passes exactly as one comparing against trunk does, and it goes
 on passing while coverage falls.
 
 Two facts have to hold together, and neither is sufficient alone. The action
-must be pinned at or beyond the revision that added the guard; the contract
-finds it by shape (a full commit SHA), because a Dependabot bump moves the SHA
-and the bump's reviewer owns that check. And this repository's merges land
-through the automerge workflow's ``GITHUB_TOKEN``, which fires no push event,
-so its trunk publisher has to opt back in explicitly or the baseline stops
-advancing altogether.
+must be pinned to a revision reviewed as including the guard: the contract
+first requires a full commit SHA shape, then requires that SHA to appear in
+``GENERATE_COVERAGE_GUARDED_REVISIONS``. A Dependabot bump appends its new SHA
+to that list after review, so a bump cannot silently move the pin before the
+guard. And this repository's merges land through the automerge workflow's
+``GITHUB_TOKEN``, which fires no push event, so its trunk publisher has to opt
+back in explicitly or the baseline stops advancing altogether.
 """
 
 from __future__ import annotations
@@ -30,7 +31,11 @@ from tests.helpers.ci_runners import (
     step_inputs,
     steps,
 )
-from tests.helpers.ci_shared_actions import uses_shared_action
+from tests.helpers.ci_shared_actions import (
+    GENERATE_COVERAGE_GUARDED_REVISIONS,
+    SHARED_ACTIONS_PREFIX,
+    uses_shared_action,
+)
 from tests.helpers.ci_workflows import workflow_document
 
 if typ.TYPE_CHECKING:
@@ -48,6 +53,20 @@ PULL_REQUEST_LANE = ("ci.yml", "coverage")
 MAIN = "refs/heads/main"
 
 
+def _assert_guarded_coverage_pin(uses: object) -> None:
+    """Assert the coverage action pin is a reviewed, guarded revision."""
+    assert uses_shared_action(uses, GENERATE_COVERAGE), (
+        f"the coverage step must pin {GENERATE_COVERAGE} to a full commit SHA"
+    )
+    assert isinstance(uses, str), "the coverage step must name a string action"
+    revision = uses.rsplit("@", 1)[-1]
+    assert revision in GENERATE_COVERAGE_GUARDED_REVISIONS, (
+        f"generate-coverage is pinned at unreviewed revision {revision}; append "
+        "it to GENERATE_COVERAGE_GUARDED_REVISIONS after confirming the "
+        "baseline-publication guard"
+    )
+
+
 def _coverage_step(workflow_name: str, job_name: str) -> Step:
     """Return the single shared-coverage step of a job."""
     matches = [
@@ -59,7 +78,9 @@ def _coverage_step(workflow_name: str, job_name: str) -> Step:
         f"{workflow_name}:{job_name} must invoke the coverage action exactly "
         f"once, found {len(matches)}"
     )
-    return matches[0]
+    step = matches[0]
+    _assert_guarded_coverage_pin(step.get("uses"))
+    return step
 
 
 def _truthy(value: object) -> bool:
@@ -371,3 +392,13 @@ def test_the_ratchet_is_enabled_where_publication_is_decided(
         f"{workflow_name}:{job_name} must enable the ratchet, got "
         f"{inputs.get('with-ratchet')!r}"
     )
+
+
+def test_an_unreviewed_coverage_revision_is_rejected() -> None:
+    """A coverage pin outside the reviewed revision list fails the guard."""
+    # A revision absent from the reviewed list stands for a pre-guard pin; the
+    # contract must reject it even though its shape is a full commit SHA.
+    unreviewed = "0" * 40
+    uses = f"{SHARED_ACTIONS_PREFIX}{GENERATE_COVERAGE}@{unreviewed}"
+    with pytest.raises(AssertionError, match="unreviewed revision"):
+        _assert_guarded_coverage_pin(uses)
