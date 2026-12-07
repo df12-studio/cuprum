@@ -117,9 +117,10 @@ cannot use them and needs no migration for them. See
 [Consume output from a running child as bytes](users-guide.md#consume-output-from-a-running-child-as-bytes)
 for the contract an unreleased build provides.
 
-Beta2 testers have everything above. Two changes since beta2 can need an edit:
-awaitable observe hooks are now bounded, and `rust_consume_stream` now
-validates its buffer size before the reader descriptor.
+Beta2 testers have everything above. Three changes since beta2 can need an
+edit: awaitable observe hooks are now bounded, overlapping grouped Actions
+sessions share one lease, and `rust_consume_stream` now validates its buffer
+size before the reader descriptor.
 
 ### Awaitable observe hooks are bounded
 
@@ -158,6 +159,26 @@ no command text or decoded line. The adapters expose the same decisions:
 `cuprum.observe_task_capacity_wait` and `cuprum.observe_task_retention` span
 events. The [users' guide](users-guide.md#metrics-adapter) lists every metric
 and the span events' attributes.
+
+### Overlapping grouped Actions sessions share one lease
+
+Overlapping grouped `GitHubActionsSink` sessions, or runs using
+`RunOutputOptions(group=True)`, that write to the same destination object now
+share one stop-commands lease. The first session opens the group and stop
+command; later sessions join without writing; the final close writes the resume
+token and `::endgroup::`. Failure annotations are deferred until that release
+and published in close order, and the session's `stop_token` reports the shared
+lease's active token.
+
+Hand every overlapping run the same destination object, such as the parent's
+stderr, and the same `leases` registry (the process-wide default when none is
+injected). Separate wrappers over one stream, or two registries over the same
+stream, do not share a lease, so child output can be interpreted as workflow
+commands while another session is still open. The earlier advice to run
+overlapping grouped commands sequentially no longer applies.
+`GitHubActionsSink` and `GitHubActionsSession` also accept an internal `leases`
+registry, and lease records use the `cuprum.sinks.github_actions` logger; see
+the [users' guide](users-guide.md#diagnose-a-shielded-destination).
 
 ### Consume now validates the buffer before the reader
 
