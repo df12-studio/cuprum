@@ -259,16 +259,22 @@ and values above the 1 GiB cap.
 
 _Table 5: Policy fit by workload._
 
-| Requirement                         | Deranged | Bounded Integer | Nutype     | Handwritten    |
-| ----------------------------------- | -------- | --------------- | ---------- | -------------- |
-| Explicit clamping                   | yes      | yes             | no         | yes            |
-| Rejection                           | yes      | yes             | yes        | yes            |
-| Rejection reason                    | no       | no              | yes        | caller-defined |
-| Signed input and checked conversion | no       | no              | no         | no             |
-| Checked arithmetic on the value     | yes      | yes             | no         | adapter code   |
-| Const construction                  | yes      | yes             | opt-in     | yes            |
-| Runtime dependencies (defaults off) | none     | none            | none       | none           |
-| Build-time dependency surface       | none     | none            | proc macro | none           |
+| Requirement                                      | Deranged | Bounded Integer | Nutype     | Handwritten    |
+| ------------------------------------------------ | -------- | --------------- | ---------- | -------------- |
+| Explicit clamping (frame length)                 | yes      | yes             | no         | yes            |
+| Rejection (BufferSize)                           | yes      | yes             | yes        | yes            |
+| Rejection reason (BufferSize)                    | no       | no              | yes        | caller-defined |
+| Signed input and checked conversion (BufferSize) | no       | no              | no         | yes            |
+| Checked arithmetic (frame length)                | yes      | yes             | no         | adapter code   |
+| Const construction (frame length)                | yes      | yes             | opt-in     | yes            |
+| Runtime dependencies (defaults off)              | none     | none            | none       | none           |
+| Build-time dependency surface                    | none     | none            | proc macro | none           |
+
+The `Handwritten` column records the existing implementation for each workload:
+the `BufferSize` wrapper for the signed-input row, and the frame-length clamp
+for the construction and arithmetic rows. A candidate adapter can add the
+signed-input and conversion checks before construction; `no` records that the
+type itself does not provide them.
 
 The candidates do not remove the `BufferSize` validation policy. An adapter can
 run the positivity check, the checked conversion, and the cap check before it
@@ -285,13 +291,14 @@ the two workloads need different adapter behaviour, and the `BufferSize`
 evidence is pending in #777. It is not deferred because one type cannot be
 wrapped to preserve either policy.
 
-For the frame-length workload alone, Deranged is the closest fit: it supplies
-native saturating and rejecting constructors, const construction, and checked
-arithmetic with no resolved features or runtime dependencies. Bounded Integer
-is functionally equivalent but adds unsafe unchecked constructors and has no
-`Default` for a nonzero floor. Nutype is a validating constructor, not a
-clamping type, and its proc-macro build surface is disproportionate for a
-three-line clamp.
+For the frame-length workload alone, Deranged is marginally ahead: it supplies
+the same native saturating and rejecting constructors, const construction, and
+checked arithmetic as Bounded Integer, with no resolved features or runtime
+dependencies, but its unsafe surface is smaller. Deranged exposes one unchecked
+constructor (`new_unchecked`), whereas Bounded Integer also exposes
+`new_ref_unchecked` and `new_mut_unchecked`. Neither type has a `Default` for a
+nonzero floor. Nutype is a validating constructor, not a clamping type, and its
+proc-macro build surface is disproportionate for a three-line clamp.
 
 ## Outcome
 
@@ -302,10 +309,11 @@ three-line clamp.
   [Cuprum #777](https://github.com/leynos/cuprum/issues/777) supplies
   comparable evidence. Do not select a general numeric default from the
   clamping workload alone.
-- If a crate is later adopted for a clamping boundary, prefer Deranged on the
-  evidence above. Reconsider Bounded Integer only if its unchecked API or
-  default behaviour changes, and use Nutype only where bound-specific rejection
-  reasons matter more than arithmetic and clamping.
+- If a crate is later adopted for a clamping boundary, Deranged is marginally
+  preferable because its unsafe surface is smaller. Bounded Integer is a viable
+  alternative; the difference is the extra `new_ref_unchecked` and
+  `new_mut_unchecked` constructors, not a capability gap. Use Nutype only where
+  bound-specific rejection reasons matter more than arithmetic and clamping.
 - Leave the client and server consolidation to
   [Wireframe #992](https://github.com/leynos/wireframe/issues/992). This
   audition's boundary table and codec checks can inform that change without
