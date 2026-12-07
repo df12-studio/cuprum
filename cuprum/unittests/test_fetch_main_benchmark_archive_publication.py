@@ -73,3 +73,32 @@ def test_extract_preserves_existing_files_when_a_later_member_fails(
     assert published_names(output_dir) == ["main-plan.json"], (
         "the staging directory must be removed after failure"
     )
+
+
+def test_extract_accepts_a_root_directory_record(tmp_path: pth.Path) -> None:
+    """A root directory record does not reject an otherwise valid archive."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+
+    extracted = extract_artefact_archive(
+        archive_bytes=_zip_bytes({"./": b"", "baseline.json": b"{}"}),
+        output_dir=output_dir,
+        limits=_limits(),
+    )
+
+    assert [path.name for path in extracted] == ["baseline.json"], (
+        "the file member should still be published"
+    )
+    assert published_names(output_dir) == ["baseline.json"], (
+        "the directory record must not create a payload"
+    )
+
+
+def test_extract_rejects_escaping_directory_members(tmp_path: pth.Path) -> None:
+    """A directory member that escapes the output directory is rejected."""
+    with pytest.raises(ValueError, match="escapes output directory"):
+        extract_artefact_archive(
+            archive_bytes=_zip_bytes({"../outside/": b""}),
+            output_dir=tmp_path / "output",
+            limits=_limits(),
+        )

@@ -57,6 +57,19 @@ def _artefact_member_path(*, output_dir: pth.Path, archive_name: str) -> pth.Pat
     return destination
 
 
+def _require_directory_contained(
+    *,
+    output_dir: pth.Path,
+    archive_name: str,
+) -> None:
+    """Reject a directory member that resolves outside the output directory."""
+    destination = (output_dir / archive_name).resolve()
+    output_root = output_dir.resolve()
+    if destination != output_root and output_root not in destination.parents:
+        msg = f"archive member path escapes output directory: {archive_name!r}"
+        raise ValueError(msg)
+
+
 def _require_archive_member_count(
     members: cabc.Sequence[zipfile.ZipInfo],
     *,
@@ -302,7 +315,7 @@ def _stage_artefact_members(
                 ),
             )
             if member.is_dir():
-                _artefact_member_path(
+                _require_directory_contained(
                     output_dir=output_root,
                     archive_name=member.filename,
                 )
