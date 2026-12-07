@@ -179,6 +179,13 @@ and the content boundary.
   superseded because ADR-027 removed the `compile_tests` binaries it proposed
   to re-order.
 
+## Auditions and evidence
+
+- [Bounded-integer audition: frame-length clamping](bounded-integer-audition.md)
+  - reproducible comparison of Deranged, Bounded Integer, and Nutype against
+  Wireframe's frame-length clamp and Cuprum's rejecting `BufferSize` boundary,
+  with the decision to retain the handwritten policy.
+
 ## Requests for comments
 
 - [RFC 0001: Execution interception][rfc-0001] - proposed backend seam so

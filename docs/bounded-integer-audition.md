@@ -1,0 +1,322 @@
+# Bounded-integer audition: frame-length clamping
+
+## Status
+
+Audition complete for the frame-length workload. The outcome retains the
+handwritten clamp, and no general numeric default is selected while the
+companion `BufferSize` audition in
+[Cuprum #777](https://github.com/leynos/cuprum/issues/777) is pending.
+
+## Date
+
+2026-12-07.
+
+## Scope
+
+This note records the evidence for
+[Cuprum #778](https://github.com/leynos/cuprum/issues/778): whether `deranged`,
+`bounded-integer`, or `nutype` should replace Wireframe's handwritten
+frame-length clamp. It compares that clamping workload with Cuprum's rejecting
+`BufferSize` boundary, which
+[Cuprum #777](https://github.com/leynos/cuprum/issues/777) auditions
+separately. Wireframe's duplicated client and server policy is owned by
+[Wireframe #992](https://github.com/leynos/wireframe/issues/992); this note
+does not modify Wireframe and does not duplicate that consolidation.
+
+The audition is disposable evidence. It adds no production dependency, generic
+factory, shared macro, or toolchain change.
+
+## Inputs and policy under test
+
+The Wireframe baseline was inspected at commit
+`d843b1ae7c1be6734956a552d19c5e318c8f8388`, where
+`LengthDelimitedFrameCodec::new`, `ClientCodecConfig::max_frame_length`, and
+`WireframeApp::buffer_capacity` apply the same policy:
+
+- the configured maximum is clamped to the inclusive range 64 bytes to
+  16 MiB;
+- the 64-byte floor constrains the configured maximum, not a payload length;
+- the client and server defaults remain 1024 bytes;
+- the server uses a four-byte big-endian prefix and reports an oversized frame
+  as a structured `FramingError::OversizedFrame`;
+- a client prefix narrower than four bytes reports the configured maximum but
+  clips the enforceable payload budget to what the prefix can declare.
+
+The Cuprum baseline is `BufferSize::new` in
+[`rust/cuprum-streams/src/lib.rs`](../rust/cuprum-streams/src/lib.rs). It takes
+an `i64`, rejects non-positive input, performs a checked conversion to `usize`,
+and rejects values above 1 GiB. Each failure has a distinct stable message. The
+native entry points default to 65,536 bytes, and the Python adapter applies the
+same policy through `_validate_buffer_size`.
+
+_Table 1: Candidate versions, features, and declared compatibility._
+
+| Candidate         | Version | Requested features | Resolved features                    | Declared `rust-version` |
+| ----------------- | ------- | ------------------ | ------------------------------------ | ----------------------- |
+| `deranged`        | 0.5.9   | none; defaults off | none                                 | 1.85.0                  |
+| `bounded-integer` | 0.6.2   | none; defaults off | none                                 | not declared            |
+| `nutype`          | 0.8.0   | none; defaults off | `nutype_macros` default (proc macro) | not declared            |
+
+The adapter crate was compiled with stable
+`rustc 1.100.1 (20ddd0171 2026-11-25)` and `cargo 1.100.1`, targeting
+`x86_64-unknown-linux-gnu`. A compatibility run on Cuprum's `1.88.0` toolchain
+also passed. Wireframe declares `rust-version = "1.95"`, so the integration
+harness was built with stable 1.100.1 while the Wireframe repository's own
+tests used its pinned `nightly-2026-12-02`.
+
+## Adapters
+
+Each candidate is wrapped in the same named adapter. The baseline is the
+three-line handwritten clamp; every candidate constructor is private behind the
+adapter, and the inner value is never mutable.
+
+```rust
+pub const MIN_FRAME_LENGTH: usize = 64;
+pub const MAX_FRAME_LENGTH: usize = 16 * 1024 * 1024;
+
+pub const fn clamp_frame_length(value: usize) -> usize {
+    if value < MIN_FRAME_LENGTH {
+        MIN_FRAME_LENGTH
+    } else if value > MAX_FRAME_LENGTH {
+        MAX_FRAME_LENGTH
+    } else {
+        value
+    }
+}
+```
+
+Deranged supplies the clamping and rejecting constructors directly, and its
+checked arithmetic accepts the inner primitive:
+
+```rust
+pub struct DerangedFrameLimit(RangedUsize<MIN_FRAME_LENGTH, MAX_FRAME_LENGTH>);
+
+impl DerangedFrameLimit {
+    pub const fn new_saturating(value: usize) -> Self {
+        Self(RangedUsize::new_saturating(value))
+    }
+
+    pub const fn new(value: usize) -> Option<Self> {
+        match RangedUsize::new(value) {
+            Some(inner) => Some(Self(inner)),
+            None => None,
+        }
+    }
+
+    pub const fn get(self) -> usize { self.0.get() }
+}
+```
+
+Bounded Integer has the same shape, using
+`BoundedUsize<MIN_FRAME_LENGTH, MAX_FRAME_LENGTH>` and its `new_saturating` and
+`new` constructors.
+
+Nutype validates construction but does not clamp. The adapter clamps first and
+then calls the generated `try_new`; a separate raw `try_new` path demonstrates
+rejection:
+
+```rust
+#[nutype(
+    validate(greater_or_equal = 64, less_or_equal = 16_777_216),
+    derive(Clone, Copy, Debug, Eq, PartialEq),
+)]
+struct FrameLengthValue(usize);
+
+pub fn new_saturating(value: usize) -> Result<Self, FrameLimitError> {
+    Self::try_new(clamp_frame_length(value))
+}
+```
+
+## Boundary results
+
+All four representations produced the same effective maximum for every
+requested input. The real client configuration, direct server constructor, and
+application builder matched both the baseline and the candidates.
+
+_Table 2: Clamping and rejection at the requested boundaries._
+
+| Requested    | Effective maximum | Checked constructor |
+| ------------ | ----------------- | ------------------- |
+| 0            | 64                | rejected            |
+| 63           | 64                | rejected            |
+| 64           | 64                | accepted            |
+| 65           | 65                | accepted            |
+| 16,777,215   | 16,777,215        | accepted            |
+| 16,777,216   | 16,777,216        | accepted            |
+| 16,777,217   | 16,777,216        | rejected            |
+| `usize::MAX` | 16,777,216        | rejected            |
+
+The server encoder accepted a payload of exactly the effective maximum and
+rejected one byte more with `OversizedFrame { size, max }`. A declared length
+one byte over the maximum was rejected on both `decode` and `decode_eof` with
+the same structured error. One-byte payloads still round-tripped with the
+maximum configured at its 64-byte floor.
+
+The untouched defaults remained 1024 bytes on the client, the server codec, and
+the application builder, and the client default prefix remained four bytes,
+big-endian.
+
+A client configured at 16 MiB with a two-byte prefix reported the configured
+maximum through `max_frame_length_value`, reported a 65,535-byte budget through
+`max_payload_length`, and enforced that budget in the inner codec. A
+65,535-byte payload round-tripped; 65,536 bytes were rejected with
+`io::ErrorKind::InvalidInput`. A three-byte prefix similarly reported the
+configured maximum while clipping the enforceable payload to 16,777,215 bytes.
+
+## Checked arithmetic
+
+Every adapter's checked addition, subtraction, and multiplication was compared
+with an independent oracle that applies `usize` checked arithmetic and then
+validates the result against the configured range. All four agreed on every
+case.
+
+_Table 3: Checked arithmetic against the primitive oracle._
+
+| Operation         | Oracle result | Adapter result | Classification                   |
+| ----------------- | ------------- | -------------- | -------------------------------- |
+| 64 + 64           | 128           | 128            | success                          |
+| 16,777,215 + 1    | 16,777,216    | 16,777,216     | success at the ceiling           |
+| 16,777,216 + 1    | none          | none           | representable, outside the range |
+| 64 + `usize::MAX` | none          | none           | primitive overflow               |
+| 16,777,216 - 1    | 16,777,215    | 16,777,215     | success                          |
+| 64 - 1            | none          | none           | representable, below the floor   |
+| 64 - 65           | none          | none           | primitive underflow              |
+| 4096 * 4096       | 16,777,216    | 16,777,216     | success at the ceiling           |
+| 4096 * 4097       | none          | none           | representable, outside the range |
+| 64 * `usize::MAX` | none          | none           | primitive overflow               |
+
+Deranged and Bounded Integer provide these operations natively over the inner
+primitive. The handwritten and Nutype adapters require small adapter methods
+that combine primitive checked arithmetic with range validation. Nutype
+generates no arithmetic of its own.
+
+## Construction safety and API surface
+
+_Table 4: Construction and mutation surface of each representation._
+
+| Representation | Clamping         | Rejection         | Rejection detail | Const             | Default              | Bypass                                               |
+| -------------- | ---------------- | ----------------- | ---------------- | ----------------- | -------------------- | ---------------------------------------------------- |
+| Handwritten    | explicit         | explicit `Option` | none             | yes               | none                 | none                                                 |
+| Deranged 0.5.9 | `new_saturating` | `new`, `TryFrom`  | none             | `new_static`      | none for `Ranged*`   | `new_unchecked` is `unsafe`                          |
+| Bounded 0.6.2  | `new_saturating` | `new`, `TryFrom`  | none             | `const_new`       | only when `MIN` is 0 | `new_unchecked` and `new_mut_unchecked` are `unsafe` |
+| Nutype 0.8.0   | adapter clamp    | `try_new`         | bound-specific   | opt-in `const_fn` | opt-in derive        | none with default features                           |
+
+The adapter types keep their representation private. Compile-fail doctests
+confirm that the field cannot be read or mutated from outside, and positive
+controls confirm that the checked constructors remain usable. Deranged and
+Bounded Integer expose no infallible conversion from the raw primitive:
+`TryFrom` rejects into the range, and the outward conversion to the primitive
+is safe. Bounded Integer's unchecked constructors are `unsafe`; safe adapter
+code cannot reach them. Nutype's `new_unchecked` and `derive_unchecked`
+features were not enabled, and no `Deref`, `AsRef`, `From`, or `DerefMut`
+derive was requested.
+
+## Comparison with the `BufferSize` workload
+
+The two workloads enforce different policies. Wireframe clamps an unsigned
+configuration value and never reports a rejection. Cuprum's `BufferSize`
+rejects signed input and distinguishes non-positive input, conversion overflow,
+and values above the 1 GiB cap.
+
+_Table 5: Policy fit by workload._
+
+| Requirement                         | Deranged | Bounded Integer | Nutype     | Handwritten    |
+| ----------------------------------- | -------- | --------------- | ---------- | -------------- |
+| Explicit clamping                   | yes      | yes             | no         | yes            |
+| Rejection                           | yes      | yes             | yes        | yes            |
+| Rejection reason                    | no       | no              | yes        | caller-defined |
+| Signed input and checked conversion | no       | no              | no         | no             |
+| Checked arithmetic on the value     | yes      | yes             | no         | adapter code   |
+| Const construction                  | yes      | yes             | opt-in     | yes            |
+| Runtime dependencies (defaults off) | none     | none            | none       | none           |
+| Build-time dependency surface       | none     | none            | proc macro | none           |
+
+No candidate replaces the `BufferSize` rejection boundary without losing at
+least one distinction: Deranged and Bounded Integer collapse every rejection
+into `None`, while Nutype preserves which bound failed but has no arithmetic
+and needs adapter code to clamp. A single numeric default would therefore
+either weaken `BufferSize`'s error fidelity or invent a clamping policy where
+rejection is required.
+
+For the frame-length workload alone, Deranged is the closest fit: it supplies
+native saturating and rejecting constructors, const construction, and checked
+arithmetic with no resolved features or runtime dependencies. Bounded Integer
+is functionally equivalent but adds unsafe unchecked constructors and has no
+`Default` for a nonzero floor. Nutype is a validating constructor, not a
+clamping type, and its proc-macro build surface is disproportionate for a
+three-line clamp.
+
+## Outcome
+
+- Retain the handwritten frame-length clamp. The candidate representations
+  preserve behaviour, but none removes the policy, improves error fidelity, or
+  simplifies the three-line baseline enough to justify a production dependency.
+- Retain the handwritten `BufferSize` rejection until
+  [Cuprum #777](https://github.com/leynos/cuprum/issues/777) supplies
+  comparable evidence. Do not select a general numeric default from the
+  clamping workload alone.
+- If a crate is later adopted for a clamping boundary, prefer Deranged on the
+  evidence above. Reconsider Bounded Integer only if its unchecked API or
+  default behaviour changes, and use Nutype only where bound-specific rejection
+  reasons matter more than arithmetic and clamping.
+- Leave the client and server consolidation to
+  [Wireframe #992](https://github.com/leynos/wireframe/issues/992). This
+  audition's boundary table and codec checks can inform that change without
+  blocking it.
+
+## Validation evidence
+
+The audition used two disposable crates outside the repository: a standalone
+adapter crate and an integration harness that depends on both the adapters and
+the pinned Wireframe source. The adapter crate's boundary and arithmetic tables
+were executed in debug and release, and the compatibility run used Cuprum's
+Rust 1.88.0 toolchain.
+
+The adapter commands ran from the standalone adapter crate. The integration
+command ran from the integration harness. The Wireframe codec commands ran from
+the pinned Wireframe checkout. The Cuprum commands ran from the repository's
+`rust/` directory.
+
+_Table 6: Commands and outcomes._
+
+| Workload                     | Command                                                                            | Outcome   |
+| ---------------------------- | ---------------------------------------------------------------------------------- | --------- |
+| Adapter boundaries, debug    | `cargo +stable test --locked --offline`                                            | 30 passed |
+| Adapter boundaries, release  | `cargo +stable test --locked --release --offline`                                  | 30 passed |
+| Adapter lint                 | `cargo +stable clippy --locked --all-targets --offline -- -D warnings`             | clean     |
+| Adapter on Cuprum's floor    | `cargo +1.88.0 test --locked --offline`                                            | 30 passed |
+| Wireframe integration        | `RUSTFLAGS='-D warnings' cargo +stable test --locked --test frame_length_audition` | 11 passed |
+| Wireframe codec regression   | `cargo +nightly-2026-12-02 test --locked --lib frame_codec`                        | 11 passed |
+| Wireframe codec module       | `cargo +nightly-2026-12-02 test --locked --lib codec::tests`                       | 67 passed |
+| Cuprum `BufferSize` baseline | `cargo +1.88.0 test --locked -p cuprum-streams --lib buffer_size_tests`            | 5 passed  |
+| Cuprum stream errors         | `cargo +1.88.0 test --locked -p cuprum-rust --lib stream_error_tests`              | 26 passed |
+
+The 30 adapter tests comprise one generated Nutype validation test, 10 checked
+arithmetic cases, 12 boundary and rejection cases, 4 passing doctests, and 3
+compile-fail doctests. The 11 integration tests cover the boundary parity,
+defaults, server encoder and both decoder paths, the two-byte and three-byte
+client prefixes, and the below-floor payload case. The focused Cuprum tests
+confirm that the handwritten `BufferSize` boundary and its error classification
+are unchanged.
+
+## Known gaps
+
+- The `BufferSize` audition in Cuprum #777 was still pending when this note was
+  written. Its branch contained no audition note, so only the current
+  handwritten boundary could be compared.
+- The frame-length evidence was executed on `x86_64-unknown-linux-gnu` only.
+  The target-dependent conversion overflow in `BufferSize` belongs to #777.
+- Numeric serialization was not exercised. Neither configuration value has a
+  serialization contract; Wireframe's message serializer and length prefix are
+  separate from the configuration number. No Serde feature was enabled.
+- Wireframe's pinned revision predates any consolidation from #992. The
+  boundary table should be rechecked against the consolidated policy when that
+  change lands.
+
+## References
+
+- [Cuprum #778: Audition bounded integers against Wireframe frame-length clamping](https://github.com/leynos/cuprum/issues/778)
+- [Cuprum #777: Audition validated integer crates at the BufferSize boundary](https://github.com/leynos/cuprum/issues/777)
+- [Cuprum #757: shared bounding-primitives tracker](https://github.com/leynos/cuprum/issues/757)
+- [Wireframe #992: centralize the client and server frame-length range policy](https://github.com/leynos/wireframe/issues/992)
+- [Wireframe #987: bounding primitives tracker](https://github.com/leynos/wireframe/issues/987)
