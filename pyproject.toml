@@ -915,8 +915,11 @@ members = [
 reason = "One per-channel reporter body, over each channel's own event type. The overlap is the hook-invocation and hook-result-report shape: `_invoke_capture_hook ~ _invoke_echo_hook`, one `__all__` tail, and one string `ContextVar` declaration whose channel name differs only in the word. Each channel's log action, `extra` keys, and event fields are its own and separately observable API, so a shared emitter would need a mode flag over which vocabulary to read and which log record to write. The `ContextVar` name is a diagnostic identity: two channels sharing one variable would silently merge their hooks. The registration handles are already shared — both subclass `_TokenTupleRegistration` — so only the emission text remains here."
 
 [[tool.duplication_gate.allow]]
-unit = "cuprum/_capture_accumulators.py::cleanup"
-reason = "One key covers both of the full and bounded accumulators' `cleanup` methods, because the family is two methods of one module rather than two modules sharing an idiom. Each drops its retained bytes by rebinding the buffer, because a memory-backed policy owns nothing on disk to remove; the two classes are deliberately unrelated, the shared `CaptureSink` protocol is structural, and a common base would exist only to hold those two lines. The file-backed accumulator's cleanup is genuinely different — it awaits a spill handle — so there is no third body a shared method could cover."
+members = [
+    "cuprum/_capture_accumulators.py::cleanup",
+    "cuprum/_supervisor_protocol.py::__init__",
+]
+reason = "One key covers both of the full and bounded accumulators' `cleanup` methods, because the family is two methods of one module rather than two modules sharing an idiom. Each drops its retained bytes by rebinding the buffer, because a memory-backed policy owns nothing on disk to remove; the two classes are deliberately unrelated, the shared `CaptureSink` protocol is structural, and a common base would exist only to hold those two lines. The file-backed accumulator's cleanup is genuinely different — it awaits a spill handle — so there is no third body a shared method could cover. The frame decoder's constructor joins only because starting an empty buffer is the same one-line `bytearray()` rebind; it is the opposite lifetime (an initial allocation, not a release) and has no state to share with either accumulator."
 
 # --- Parallel structures -------------------------------------------------
 #
@@ -952,6 +955,13 @@ members = [
     "cuprum/_pipeline_types.py::_EventDetails",
 ]
 reason = "Four distinct event schemas. Widened from three after the live drain state joined the family: it shares the same identifier-and-state record shape, but its fields are the drain's own and none is interchangeable with an event's. The overlap is the shape every event record shares — an identifier, a phase, an optional payload — not one schema written three times. No field is interchangeable between them."
+
+[[tool.duplication_gate.allow]]
+members = [
+    "cuprum/_subprocess_outcome.py::_SharedResultFields",
+    "cuprum/_supervisor_spawn.py::_SupervisedSpawnConfig",
+]
+reason = "A result-field TypedDict and a supervised-spawn request dataclass. They share annotated-field shape and a few names because both describe aspects of the same command, but one is the declaration of what a settled run reports and the other is the input that starts a supervisor. A shared base would couple an outcome record to a spawn request and make the result vocabulary depend on the supervision route."
 
 [[tool.duplication_gate.allow]]
 members = [
@@ -1002,8 +1012,9 @@ members = [
     "cuprum/_pipeline_stream_fds.py::_close_rust_reader_fd",
     "cuprum/_pipeline_stream_fds.py::_close_rust_state_fd",
     "cuprum/_streams_rs.py::_close_writer_after_pre_native_failure",
+    "cuprum/_supervisor_runtime.py",
 ]
-reason = "Five one-line fd closers. Each names one descriptor's ownership boundary in its name and docstring, and four of the five are monkeypatch seams that the cleanup tests patch by name. A single closer parameterized by descriptor would delete the names the tests target."
+reason = "Five one-line fd closers plus the supervisor's standard-stream close loop. Each named closer documents one descriptor's ownership boundary, and four of the five are monkeypatch seams that the cleanup tests patch by name; a single closer parameterized by descriptor would delete the names the tests target. The supervisor closes descriptors 0, 1, and 2 in one loop with `contextlib.suppress`, so its fragment is the same ownership idiom in a different control shape, not a sixth named seam."
 
 [[tool.duplication_gate.allow]]
 members = [
@@ -1017,8 +1028,9 @@ members = [
     "cuprum/context/env_overlay.py",
     "cuprum/context/executable_overlay.py",
     "cuprum/sh/execution.py",
+    "cuprum/_supervisor_protocol.py",
 ]
-reason = "`if <field> is None: return None` occurs at eleven optional-value boundaries across ten modules: an interval, stream, sink, subprocess executable, writer task, timeout, environment overlay, executable overlay, stdin payload, bounded-delivery options, and drain-grace override. These guards share a None-tolerance idiom, but the two delivery validators enforce different contracts and should remain independently understandable. The writer-task guard moved from `_subprocess_rendezvous.py` to `_subprocess_task_outcomes.py` with the task it inspects, so the entry follows it."
+reason = "`if <field> is None: return None` occurs at thirteen optional-value boundaries across eleven modules: an interval, stream, sink, subprocess executable, writer task, timeout, environment overlay, executable overlay, stdin payload, bounded-delivery options, drain-grace override, an inherited spawn environment, and an omitted resource-usage record. These guards share a None-tolerance idiom, but the validators enforce different contracts and should remain independently understandable. The writer-task guard moved from `_subprocess_rendezvous.py` to `_subprocess_task_outcomes.py` with the task it inspects, so the entry follows it; the supervisor protocol's two guards decode a spawn request and a final record, which are separate wire shapes."
 
 [[tool.duplication_gate.allow]]
 members = [
