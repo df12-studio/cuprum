@@ -77,8 +77,7 @@ def test_the_harness_job_stays_on_a_github_hosted_runner() -> None:
     """Keep sleeping, container-bound work off a metered build slot.
 
     The placement manifest classifies this job; this asserts the classification
-    the manifest asks for, so a job that moved to Ubicloud fails here and in
-    `tests/test_ci_runner_placement.py` rather than only in the latter.
+    the manifest asks for, so a job that moved to Ubicloud fails here.
     """
     declared = GITHUB_HOSTED_JOBS[HARNESS_WORKFLOW]
     assert JOB in declared, (

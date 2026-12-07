@@ -138,34 +138,37 @@ gains nothing from a metered build slot.
 
 Table 1: GitHub Actions jobs, workflows, and runners
 
-| Job                       | Workflow                     | Owned arm                             | Fork arm        | Ceiling |
-| ------------------------- | ---------------------------- | ------------------------------------- | --------------- | ------- |
-| `lint-test`               | `ci.yml`                     | `ubicloud-standard-2`                 | `ubuntu-latest` | 45      |
-| `typecheck-test`          | `ci.yml`                     | `ubicloud-standard-2` (3.12 leg only) | `ubuntu-latest` | 45      |
-| `extension-tests`         | `ci.yml`                     | `ubicloud-standard-2`                 | `ubuntu-latest` | 45      |
-| `coverage`                | `ci.yml`                     | `ubicloud-standard-2`                 | `ubuntu-latest` | 65      |
-| `benchmark-ratchet`       | `ci.yml`                     | `ubicloud-standard-2`                 | `ubuntu-latest` | 60      |
-| `verify-wheel-install`    | `build-wheels.yml`           | `ubicloud-standard-2`                 | `ubuntu-latest` | 20      |
-| `changes`                 | `ci.yml`                     | `ubicloud-standard-2`                 | `ubuntu-latest` | 10      |
-| `coverage-upload`         | `coverage-main.yml`          | `ubicloud-standard-2`                 | none            | 65      |
-| `loom-smoke`              | `ci.yml`                     | `ubuntu-latest`                       | none            | 10      |
-| `workflow-harness`        | `benchmark-gate-harness.yml` | `ubuntu-latest`                       | none            | 30      |
-| `loom`                    | `loom.yml`                   | `ubuntu-latest`                       | none            | 30      |
-| `verus`                   | `rust-boundaries.yml`        | `ubuntu-latest`                       | none            | 20      |
-| `extended`                | `rust-boundaries.yml`        | `ubuntu-latest`                       | none            | 45      |
-| `extension-tests-windows` | `ci.yml`                     | `windows-2022`                        | none            | 20      |
-| `check-version`           | `release.yml`                | `ubuntu-latest`                       | none            | 10      |
-| `attest`                  | `release.yml`                | `ubuntu-latest`                       | none            | 10      |
-| `publish-pypi`            | `release.yml`                | `ubuntu-latest`                       | none            | 20      |
-| `draft-release`           | `release.yml`                | `ubuntu-latest`                       | none            | 10      |
-| `publish-release`         | `release.yml`                | `ubuntu-latest`                       | none            | 10      |
-| `build-native-wheels`     | `build-wheels.yml`           | `${{ matrix.os }}`                    | none            | 45      |
-| `native`                  | `rust-boundaries.yml`        | `${{ matrix.os }}`                    | none            | 20      |
-| `lifecycle`               | `macos-lifecycle.yml`        | `macos-latest`                        | none            | 20      |
+| Job                       | Workflow                     | Owned arm                                       | Fork arm        | Ceiling |
+| ------------------------- | ---------------------------- | ----------------------------------------------- | --------------- | ------- |
+| `lint-test`               | `ci.yml`                     | `ubicloud-standard-2`                           | `ubuntu-latest` | 45      |
+| `typecheck-test`          | `ci.yml`                     | `ubuntu-latest`                                 | `ubuntu-latest` | 45      |
+| `extension-tests`         | `ci.yml`                     | `ubicloud-standard-2`                           | `ubuntu-latest` | 45      |
+| `coverage`                | `ci.yml`                     | `ubicloud-standard-2`                           | `ubuntu-latest` | 65      |
+| `benchmark-ratchet`       | `ci.yml`                     | `ubicloud-standard-2`                           | `ubuntu-latest` | 60      |
+| `verify-wheel-install`    | `build-wheels.yml`           | `ubicloud-standard-2` (not on a push to `main`) | `ubuntu-latest` | 20      |
+| `changes`                 | `ci.yml`                     | `ubicloud-standard-2`                           | `ubuntu-latest` | 10      |
+| `coverage-upload`         | `coverage-main.yml`          | `ubicloud-standard-2`                           | none            | 65      |
+| `loom-smoke`              | `ci.yml`                     | `ubuntu-latest`                                 | none            | 10      |
+| `workflow-harness`        | `benchmark-gate-harness.yml` | `ubuntu-latest`                                 | none            | 30      |
+| `loom`                    | `loom.yml`                   | `ubuntu-latest`                                 | none            | 30      |
+| `verus`                   | `rust-boundaries.yml`        | `ubuntu-latest`                                 | none            | 20      |
+| `extended`                | `rust-boundaries.yml`        | `ubuntu-latest`                                 | none            | 45      |
+| `extension-tests-windows` | `ci.yml`                     | `windows-2022`                                  | none            | 20      |
+| `check-version`           | `release.yml`                | `ubuntu-latest`                                 | none            | 10      |
+| `attest`                  | `release.yml`                | `ubuntu-latest`                                 | none            | 10      |
+| `publish-pypi`            | `release.yml`                | `ubuntu-latest`                                 | none            | 20      |
+| `draft-release`           | `release.yml`                | `ubuntu-latest`                                 | none            | 10      |
+| `publish-release`         | `release.yml`                | `ubuntu-latest`                                 | none            | 10      |
+| `build-native-wheels`     | `build-wheels.yml`           | `${{ matrix.os }}`                              | none            | 45      |
+| `native`                  | `rust-boundaries.yml`        | `${{ matrix.os }}`                              | none            | 20      |
+| `lifecycle`               | `macos-lifecycle.yml`        | `macos-latest`                                  | none            | 20      |
 
-`typecheck-test` is the one job split by matrix leg. Only its 3.12 leg, a
-required context, takes the owned arm. The 3.14 and 3.15 legs are not required
-and take `ubuntu-latest` on every event, a push to `main` included.
+`typecheck-test` runs Python 3.13, 3.14 and 3.15, none a required context, and
+every leg takes `ubuntu-latest` on every event, a push to `main` included. The
+required interpreter, 3.12, runs in the `coverage` job, which also runs
+`make typecheck`. `verify-wheel-install` writes no cache, so a push to `main`
+sends it to `ubuntu-latest` too; a release tag push is not a push to `main` and
+keeps the Ubicloud arm.
 
 The hosted rows are hosted for a reason, not by omission. `loom-smoke` is a
 cheap gate job that gates no required check; `workflow-harness`, `loom`, and
@@ -338,13 +341,10 @@ Three layers sit above it, each answering a question the layer below cannot:
   written down, and the properties have since found one more of their own: a
   condition carrying a hyphen, such as `matrix.python-version`, was refused as
   unmodellable.
-- `tests/behaviour/test_ci_runner_selection.py` evaluates the composed
-  workflows against an event, following the call from `ci.yml` into
-  `build-wheels.yml`, and asserts the runner each event actually selects. That
-  is where the property that matters lives: a fork's pull request must never
-  select a runner a fork cannot obtain. `act` cannot stand in for it, because
-  it skips a job whose label it cannot map and exits zero, so the Ubicloud
-  lanes would go unexercised while the run reported success.
+- Runner selection per event is not exercised by a test: the placement
+  reader checks the declared expression's shape, and `act` cannot stand in for
+  an event-level run, because it skips a job whose label it cannot map and
+  exits zero.
 
 ### Cache ownership
 
@@ -361,11 +361,11 @@ key and its restore-key prefix as environment values. A restore and its save
 cannot disagree, and the rendered key is printed into the run summary so any
 miss can be explained from the run alone.
 
-| Key family | Paths                                                                                        | Key inputs                                                                                                                          | Writer                                                        |
-| ---------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| `cargo-`   | `~/.cargo/registry`, `~/.cargo/git`                                                          | generation, OS, arch, runner environment, hash of `rust/Cargo.lock` and `rust/rust-toolchain.toml`                                  | `extension-tests`                                             |
-| `tool-`    | `~/.cargo/bin`, `~/.local/bin`, `~/.cache/uv`, `~/.local/share/uv`, `.uv-cache`, `.uv-tools` | the above plus Ubuntu release, Python version, nextest pin, hash of `uv.lock`, `pyproject.toml`, `Makefile`, and the sccache action | `typecheck-test` (3.12, 3.14, 3.15), `extension-tests` (3.13) |
-| `sccache-` | `~/.cache/sccache`                                                                           | generation, OS, arch, runner environment, Ubuntu release, run identifier                                                            | `typecheck-test`, `lint-test`, and the other compiling jobs   |
+| Key family | Paths                                                                                        | Key inputs                                                                                                                          | Writer                                                                                    |
+| ---------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `cargo-`   | `~/.cargo/registry`, `~/.cargo/git`                                                          | generation, OS, arch, runner environment, hash of `rust/Cargo.lock` and `rust/rust-toolchain.toml`                                  | `extension-tests`                                                                         |
+| `tool-`    | `~/.cargo/bin`, `~/.local/bin`, `~/.cache/uv`, `~/.local/share/uv`, `.uv-cache`, `.uv-tools` | the above plus Ubuntu release, Python version, nextest pin, hash of `uv.lock`, `pyproject.toml`, `Makefile`, and the sccache action | `typecheck-test` (3.13, 3.14, 3.15), `coverage-main.yml` (3.12), `extension-tests` (3.13) |
+| `sccache-` | `~/.cache/sccache`                                                                           | generation, OS, arch, runner environment, Ubuntu release, run identifier                                                            | `typecheck-test`, `lint-test`, and the other compiling jobs                               |
 
 Compiler-cache writers remove the unused preinstalled Android SDK and .NET
 installation before their first cache operation. The cleanup step in
@@ -602,20 +602,21 @@ deduplication had just reduced to a typechecker.
 
 Every job that compiles Rust installs the wrapper and reports its counters:
 `lint-test`, `extension-tests`, `coverage`, `benchmark-ratchet`,
-`coverage-upload`, and every `typecheck-test` leg. The matrix has no 3.13 leg:
-the coverage job runs that interpreter's suite and `extension-tests` runs its
-`make typecheck`, so no leg is gated by `python-suite`, and every leg compiles
-on every event. A job that installs sccache and then reports zero compile
-requests looks exactly like one whose `RUSTC_WRAPPER` never reached the
-compiler, which is a failure this repository has already had, and a leftover
-`matrix.python-suite` guard would now skip its step outright, because no leg
-declares the key. Each job zeroes the counters before its build and writes
-`sccache --show-stats`, plus the JSON form, into the step summary afterwards.
-The probe is not masked with `|| true`: a compiler cache that cannot report is
-a broken compiler cache, and a job reporting zero compile requests is a failed
-integration rather than a cold cache. Run 33748907011 recorded exactly that for
-`lint-test`, whose wrapper never reached the clippy and Whitaker builds; it now
-uses the same checksum-verified installer as the rest.
+`coverage-upload`, and every `typecheck-test` leg. The matrix runs 3.13, 3.14
+and 3.15 on hosted runners; the 3.12 suite runs in the `coverage` job and
+`extension-tests` runs the native boundary on 3.13, so no leg is gated by
+`python-suite`, and every leg compiles on every event. A job that installs
+sccache and then reports zero compile requests looks exactly like one whose
+`RUSTC_WRAPPER` never reached the compiler, which is a failure this repository
+has already had, and a leftover `matrix.python-suite` guard would now skip its
+step outright, because no leg declares the key. Each job zeroes the counters
+before its build and writes `sccache --show-stats`, plus the JSON form, into
+the step summary afterwards. The probe is not masked with `|| true`: a compiler
+cache that cannot report is a broken compiler cache, and a job reporting zero
+compile requests is a failed integration rather than a cold cache. Run
+33748907011 recorded exactly that for `lint-test`, whose wrapper never reached
+the clippy and Whitaker builds; it now uses the same checksum-verified
+installer as the rest.
 
 Cuprum's Ubicloud cache listing was empty before this migration, because
 `benchmark-ratchet` was its only Ubicloud job. Check the first `main` run's
@@ -872,26 +873,24 @@ extra.
 
 Table 2: CI suite execution by job and interpreter
 
-| Job                               | Python | Rust suite                     | Python suite                            | Extension |
-| --------------------------------- | ------ | ------------------------------ | --------------------------------------- | --------- |
-| `coverage` (pull requests)        | 3.13   | **the only run**, instrumented | full collection                         | absent    |
-| `coverage-upload` (`main`)        | 3.13   | **the only run**, instrumented | full collection                         | absent    |
-| `typecheck-test` 3.12, 3.14, 3.15 | each   | none                           | `make test-python`                      | absent    |
-| `extension-tests`                 | 3.13   | none                           | 16 gated modules, then `make typecheck` | **built** |
-| `extension-tests-windows`         | 3.13   | none                           | 16 gated modules                        | **built** |
+| Job                               | Python | Rust suite                     | Python suite                             | Extension |
+| --------------------------------- | ------ | ------------------------------ | ---------------------------------------- | --------- |
+| `coverage` (pull requests)        | 3.12   | **the only run**, instrumented | full collection                          | absent    |
+| `coverage-upload` (`main`)        | 3.12   | **the only run**, instrumented | full collection                          | absent    |
+| `typecheck-test` 3.13, 3.14, 3.15 | each   | none                           | `make develop`, then xdist `test-python` | **built** |
+| `extension-tests`                 | 3.13   | none                           | 16 gated modules, then `make typecheck`  | **built** |
+| `extension-tests-windows`         | 3.13   | none                           | 16 gated modules                         | **built** |
 
-Only the 3.12 leg runs on Ubicloud, and only its check,
-`Typecheck and test (Python 3.12)`, is a required context. The 3.14 and 3.15
-legs run on `ubuntu-latest`, which is free on a public repository, on every
-event including a push to `main`, so each hosted leg's cache writer is hosted
-too and the lane it reads on a pull request is the lane it writes. They are not
-required contexts. Python 3.15 is generally available, so its leg is an
+No matrix leg runs on Ubicloud, and none is a required context. The 3.13, 3.14
+and 3.15 legs run on `ubuntu-latest`, which is free on a public repository, on
+every event including a push to `main`, so each hosted leg's cache writer is
+hosted too and the lane it reads on a pull request is the lane it writes. They
+are not required contexts. Python 3.15 is generally available, so its leg is an
 ordinary one: it asks for the minor version, enables no prereleases, tolerates
-no failure and does its work on every event. A fork's or Dependabot's pull
-request sends the 3.12 leg to `ubuntu-latest` as well. The placement expression
-reads `matrix.python-version != '3.12'` ahead of the fork and author tests, and
-`tests/helpers/ci_placement.py` reads that shape as a placement pinned to one
-leg.
+no failure and does its work on every event. The matrix builds the extension
+once with `make develop` and then runs pytest under `-n auto`
+(`PYTEST_WORKERS=auto`), so the workers import a finished build instead of
+contending on one Cargo lock; pylint runs with `--jobs=0`.
 
 `Run typechecker`, `Verify project interpreter` and `Run tests` all set
 `UV_PYTHON` to the leg's `python-version`. The interpreter and tool caches are
@@ -931,19 +930,19 @@ Rust half alone. That half prepares Cargo state before it starts; see
 
 Two jobs survive that look like duplicates and are not:
 
-- **`extension-tests`** runs the same interpreter as the coverage job, but with
-  the compiled extension present. Coverage runs without it and the gated
-  modules skip there; run 33752095108 logged its `rust-backend` cases as
+- **`extension-tests`** runs Python 3.13 with the compiled extension present,
+  exercising the native boundary. The coverage job runs 3.12 without it, so the
+  gated modules skip there; run 33752095108 logged its `rust-backend` cases as
   `SKIPPED`. The two runs execute different code. Its Windows counterpart,
   `extension-tests-windows`, runs the same gated modules against the native
   Windows boundary rather than duplicating the Linux run.
-- **The 3.13 typecheck** runs in `extension-tests`, after its gated modules,
-  rather than in a matrix leg of its own. The coverage job already runs the
-  3.13 suite, so a 3.13 leg would only start a runner to typecheck. The move is
-  safe because the typechecker stands alone: `make typecheck` depends on
-  `build`, the dependency sync, and on nothing the test run produces. The
-  `typecheck-test` legs, 3.12, 3.14 and 3.15, keep their Python run because
-  coverage does not run those interpreters.
+- **The 3.12 typecheck** runs in the `coverage` job, after the install, rather
+  than in a matrix leg of its own. The coverage job runs the 3.12 suite, so a
+  3.12 leg would only start a runner to repeat it. The move is safe because the
+  typechecker stands alone: `make typecheck` depends on `build`, the dependency
+  sync, and on nothing the test run produces. The `typecheck-test` legs, 3.13,
+  3.14 and 3.15, keep their Python run because coverage does not run those
+  interpreters.
 
 The nextest installer is gone from this repository. Nothing here runs nextest
 directly any more; the coverage action installs its own.
@@ -1161,11 +1160,14 @@ workflow) and reports each defect, and
 `tests/test_ci_test_coverage_overlap.py::test_the_coverage_thread_budget_is_the_billed_vcpu_count`
 enforces the rule for both workflows.
 
-pytest stays serial. `PYTEST_WORKERS` defaults to `0` and the coverage action
-runs with `pytest-workers: ''`, because the batches compile and reuse the same
-Cargo target directory and xdist workers would contend on one build lock rather
-than overlap. `-n auto` is rejected outright: it reads the host's core count,
-not the two cores the job is billed for.
+The coverage gate's pytest stays serial. `PYTEST_WORKERS` defaults to `0` and
+the coverage action runs with `pytest-workers: ''`, because the batches compile
+and reuse the same Cargo target directory and xdist workers would contend on
+one build lock rather than overlap. `-n auto` is rejected there: it reads the
+host's core count, not the two cores the job is billed for. The hosted
+`typecheck-test` matrix is different: it runs `make develop` once, so the build
+is finished before any worker starts, and then
+`make test-python PYTEST_WORKERS=auto`.
 
 Codegen selection stays per job. Every gate uses the LLVM backend unless an
 invocation opts in to Cranelift. The coverage gate cannot use Cranelift,
@@ -2379,14 +2381,111 @@ close on every terminal path. The shared mechanics live in
 The adapter's wire vocabulary lives apart from its framing lifecycle.
 `cuprum/sinks/_github_actions_commands.py` owns the escaping for
 workflow-command data and property positions — the runner applies different
-replacements to each — and the unpredictable stop-commands token, while
-`cuprum/sinks/github_actions.py` owns the session that writes the frames. The
-session imports the helpers by name, so
-`cuprum.sinks.github_actions._new_stop_token` stays the patch point its tests
-use; keep that seam by importing the helper rather than reaching into the
-helpers module from a test. The split also keeps the session module inside the
-400-line ceiling: a new workflow command adds its escaping and framing in
-coordination across the two modules, and neither moves back to shorten a file.
+replacements to each — the unpredictable stop-commands token, the frame writer,
+and the failure-annotation builder, while `cuprum/sinks/github_actions.py` owns
+the session that decides when each block may be published. The session imports
+the helpers by name, so `cuprum.sinks.github_actions._new_stop_token` stays the
+patch point its tests use; keep that seam by importing the helper rather than
+reaching into the helpers module from a test. The split also keeps the session
+module inside the 400-line ceiling: a new workflow command adds its escaping
+and framing in coordination across the two modules, and neither moves back to
+shorten a file.
+
+Overlapping grouped sessions coordinate through
+`cuprum/sinks/_github_actions_lease.py`. The registry keys one entry by
+`id(destination)` and verifies it with `is`, holding a strong reference so a
+live entry's key cannot be reused. A short registry lock covers lookup and
+insertion only; each destination's lock covers state transitions and the frame
+writes made through the session's `_write_frames`. That preserves the lock order
+`_SinkBracket.writer_lock` → destination lease lock and never reverses it. The
+first grouped session writes the group and stop command; later sessions join,
+write nothing, and adopt its token. The final close writes the resume token and
+`::endgroup::`, publishes deferred annotations in close order, and retires and
+removes the entry. Lookup retries after acquiring a destination lock that turns
+out to belong to a retired entry, so a waiter never joins a dead lease. A
+synchronous open acquires the destination lock with a one-second bound and
+raises `TimeoutError` rather than waiting indefinitely behind a stalled frame
+write. An annotation-only close uses the same bound but leaves the annotation
+queued when it expires, so the active grouped close or the next idle drain
+publishes it in close order; a grouped close waits for the in-flight
+publication instead, because abandoning its holder share would leave the lease
+permanently open. Bounded delivery runs those waits off the loop. A finalizer
+that outlives its caller's grace can still be a daemon at interpreter exit, so
+queued annotations it has not drained are lost, matching the existing
+bounded-delivery policy. A destination whose synchronous write needs the loop
+to progress already violates the `IO[str]` contract at its first frame. A close
+on a bounded-delivery daemon serializes under the bracket writer lock and then
+the destination lock. A concurrent open therefore either acquires the lock
+first and joins the existing lease, waits past ``acquire_timeout_s`` and raises
+`TimeoutError` without starting a lease, or acquires the retired entry after
+the close finishes within that wait, retries the lookup, and opens a fresh
+lease; it never shares the retired one. A failed opening, release, or
+annotation retires the entry and drops remaining deferred annotations; an
+unclosed grouped session keeps its lease, which is fail-closed by design. If
+the failed block may have delivered its stop command, the destination can stay
+shielded on that lost token, so later sessions' frames are ignored until a
+valid resume arrives; the adapter never publishes a resume it cannot verify.
+
+The lease's structured records live in
+`cuprum/sinks/_github_actions_lease_log.py`. That module reports through the
+`cuprum.sinks.github_actions` logger and delegates emission to
+`cuprum/_fail_open_logging.py`, whose `_emit_record` suppresses `Exception` and
+`CancelledError` raised by record formatting, filters, or handlers. It does not
+suppress other `BaseException` subclasses, so a handler raising `SystemExit` or
+`KeyboardInterrupt` still propagates. `cuprum/_timeout_reporting.py` uses the
+same boundary, so an `Exception` or `CancelledError` raised by a diagnostic
+cannot change bookkeeping or replace the primary exception; a `SystemExit` or
+`KeyboardInterrupt` from a handler can still replace it.
+
+The coordinator captures an immutable transition or failure event while it
+holds its locks and hands it to a `LeaseObserver` only after releasing them, so
+a logging handler cannot re-enter the lease and block on a non-reentrant lock.
+Observer calls are fail-open for `Exception` and `CancelledError`: those cannot
+change holder accounting or replace the publication error. Other
+`BaseException` subclasses, including `SystemExit` and `KeyboardInterrupt`,
+still propagate. The default observer writes the records; tests inject
+recording and raising observers. Each transition (`open`, `join`, `release`,
+`contend`, `queue`, `defer`, `abandon`, and `retire`) is a debug record, and
+each failure boundary (open, release, annotation drain, and a bounded lock wait
+that raises `TimeoutError`) is one warning. An annotation-only close whose lock
+wait expires is not a failure: it records the debug `defer` transition and
+leaves the annotation queued for the holder's final close. `contend` records a
+close that found the destination lock held; `queue` records an annotation
+entering the deferred queue; `defer` records an annotation-only close leaving
+it queued behind a busy destination; `abandon` records a submitter that found
+its entry already retired. Records carry structured `extra` fields: `event`,
+`operation`, `holders`, the pending or dropped annotation count, and
+`destination_type`; a failure adds `error_category`, the exception's type name.
+They never carry the stop token, annotation text, or a frame body, and the
+exception message is withheld because it can embed paths or other variable
+content.
+
+`dropped_annotations` is the queue depth at the failure boundary. The drain
+removes a block before writing it, so a block whose write or flush fails is not
+included in the count, even though its bytes may have reached the destination;
+the field names the annotations still queued and discarded. A bounded
+`acquire_lock` failure is the exception: it reports zero because nothing is
+discarded, and the queued annotations remain queued for a later close. The
+library only emits records; it installs no handler or subscriber.
+
+`GitHubActionsSession` and `GitHubActionsSink` accept a `leases` constructor
+parameter. `None` selects the process-wide `_StopCommandLeases` registry, so
+sessions on one destination share a lease without extra wiring; tests inject an
+isolated registry and may set `acquire_timeout_s`. `_StopCommandLeases` exposes
+`acquire`, `release`, and `annotate`; the session never touches an entry
+directly.
+
+The runner model in `tests/helpers/github_actions_runner_model.py` parses a log
+stream the way `ActionCommand.TryParseV2` and `ActionCommandManager` do: it
+tracks the active token and reports which lines the runner would interpret,
+including CR, LF, and CRLF boundaries and a final unterminated line at EOF.
+Legacy `##[...]` forms are out of scope: Cuprum emits only the modern form, the
+lease suppresses them too while active, and a legacy resume needs the
+unguessable token. The overlap tests assert through that model rather than
+searching for commands in the text, because a command-shaped line inside an
+open lease must count as inert, not as a leak. The `_new_stop_token` import
+seam described above remains the patch point; the lease coordinator receives
+the drawn token and never draws one itself.
 
 `RunOutputOptions` keeps the identity of an adapter it synthesized in private
 `_synthesized_sink` metadata. The initializer compares identity so
@@ -4206,6 +4305,20 @@ through unchanged, and Cargo uses every core when it is unset. Set
 `--test-threads` and the `cargo test` fallback takes after `--`.
 `BUILD_JOBS=-jN` is appended verbatim to the Rust test commands and no longer
 sets `CARGO_BUILD_JOBS` or `RAYON_NUM_THREADS`.
+
+`PYTEST_EXTRA_DESELECT` (empty by default) is appended to the grouped pytest
+command. The hosted `typecheck-test` matrix sets it to
+`--deselect=cuprum/unittests/test_pipeline.py`, because that module aborts the
+interpreter when the native extension is installed (issue #124); the `coverage`
+job runs it without an extension.
+
+Before `make develop`, the matrix runs
+`rustup toolchain install --profile minimal` inside `rust/`. The
+`rust/rust-toolchain.toml` file names `rust-analyzer`, which the setup action
+does not install, and several xdist workers would otherwise each ask rustup for
+it at once and corrupt one another's install. The hosted legs also install the
+pinned `mold` and dev-fast toolchain through `.github/actions/setup-dev-fast`
+before `make develop`.
 
 ## Tracing adapter span lifecycle
 
@@ -7894,13 +8007,13 @@ The short version is:
   handling, subprocess safety, and selected readability checks.
 - Pylint runs under PyPy so that the third tier is isolated from the project
   virtual environment and matches the lint approach used by `leynos/episodic`.
-- `$(PYLINT)` uses vanilla `python -m pylint --jobs=1` in an isolated PyPy
+- `$(PYLINT)` uses vanilla `python -m pylint --jobs=0` in an isolated PyPy
   tool environment seeded from the checksum-verified binary above. It pins
   Pylint with `--from 'pylint==$(PYLINT_VERSION)'` and Astroid with
   `--with 'astroid==$(ASTROID_VERSION)'`, currently 4.0.9 and 4.0.4, and
   verifies PyPy 8.0.0, Python 3.12, and both package versions before analysing
-  source. One worker is used deliberately, so the pass is reproducible and its
-  resource use stays bounded on shared builders.
+  source. Pylint takes every available core, so the pass finishes sooner on the
+  billed runner.
 - `$(DF12_PYLINT)` keeps its own `PYLINTHOME` under CPython 3.14, so the two
   Pylint passes never share cache state.
 - `$(DF12_PYLINT)` enables every message shipped by

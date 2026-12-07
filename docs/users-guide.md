@@ -2966,9 +2966,15 @@ argument. When `dataclasses.replace` changes a flag on flag-built options, the
 sink is rebuilt to match, while an explicitly supplied sink is left alone.
 
 The flags carry no `force` and are validated: anything but a `bool` raises
-`ValueError`. The default sink does not serialize overlapping sessions, so run
-grouped commands sequentially when they share the parent's stderr; otherwise
-their workflow frames can interleave.
+`ValueError`. Overlapping grouped runs that write to the same destination
+object share one stop-commands lease: the first session opens a single group
+and later sessions join it without writing, so child output stays shielded
+until the last of them closes. Failure annotations raised while the lease is
+active are published after it is released, in close order. Hand every
+overlapping run the same destination object — the parent's stderr is one object
+— rather than separate wrappers over the same stream, which are not recognized
+as the same destination. Ungrouped runs and other writers on that stream are
+not coordinated with the lease.
 [ADR-013](adrs/adr-0013-opt-in-github-actions-presentation-sink.md) records why
 the flags construct the sink rather than teach the execution layer workflow
 commands.
@@ -3123,7 +3129,38 @@ When a presentation sink is active, its closing frame is serialized behind the
 delivery worker's last active write and its close runs off the execution loop.
 The run waits only for the configured delivery grace. If a destination write
 never returns, the closing frame may remain unfinished rather than race that
-write; any background finalizer remains a daemon thread.
+write; any background finalizer remains a daemon thread. If that finalizer
+still has queued GitHub Actions failure annotations when the interpreter exits,
+those annotations are lost; the lease release and group close share the same
+bounded-delivery policy.
+
+#### Diagnose a shielded destination
+
+Lease records use the `cuprum.sinks.github_actions` logger. Debug records name
+each transition (`open`, `join`, `release`, `contend`, `queue`, `defer`,
+`abandon`, and `retire`) with the holder count, the pending annotation count,
+and the destination's type; `contend` marks a close that found the destination
+lock held. A failure logs one warning naming the boundary (`open`, `release`,
+`annotate`, or `acquire_lock`), the exception type, the holder count, the
+queued annotations dropped, and the destination type. The records exclude the
+stop token, annotation titles, and frame bodies.
+
+A failed opening or release can leave the step shielded. If an opening failed
+after its stop command reached the runner, or a release failed before its
+resume line did, later Cuprum frames are not interpreted, and the adapter does
+not retry on the same lease. Scan the affected step's section of the job log
+from its start: each step begins with command processing enabled, so an earlier
+step's stopped state does not carry over. The first `::stop-commands::<token>`
+in that step is interpreted and activates that token, and every command line
+after it is inert until a line whose command matches that token,
+case-insensitively, resumes interpretation (`::ABCD::` resumes the token
+`AbCd`). If the scan reaches the end while stopped, the step is shielded. Later
+stop commands are inert while stopped, so the last stop command in the step is
+not evidence that it resumed. If the log masks the token, for example as
+`::***::`, the comparison cannot establish whether the runner resumed; treat
+the step's state as unknown rather than concluding either way. Start a new step
+or job to regain workflow-command processing, because the runner's stop state
+lasts for the step.
 
 ## Operational reference
 
