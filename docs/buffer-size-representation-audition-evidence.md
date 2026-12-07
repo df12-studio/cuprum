@@ -178,6 +178,8 @@ expands 32 `unsafe` tokens into the using crate. See the decision note.
 ### Nutype
 
 ```rust
+const MAX_BUFFER_SIZE_I64: i64 = MAX_BUFFER_SIZE as i64;
+
 mod validated {
     //! Candidate representation kept private so no vendor type crosses the
     //! `cuprum-streams` boundary.
@@ -442,10 +444,13 @@ The maintained boundary suite now contains target-width tests in
 - `rejects_the_64_bit_usize_boundary_with_exact_messages` asserts all three
   inputs -> `buffer_size exceeds the maximum permitted size`.
 
-The maintained tests passed on the host and on `i686-unknown-linux-musl` (six
-`buffer_size_tests` selected on each). Each trial's adapter logic was also
-compiled into a standalone exact-message probe with only its candidate
-dependency, and the three assertions were run on both targets:
+The maintained target-width tests ran on the maintained crate on the host and on
+`i686-unknown-linux-musl` (six `buffer_size_tests` selected on each). The
+trial checkouts used the earlier full suite, which predates this test, and a
+standalone exact-message probe for each adapter. The probe crate contains the
+adapter's `checked_buffer_size` and only its candidate dependency, avoiding the
+trial crate's dev-dependencies. All probes passed three assertions on both
+targets:
 
 | Adapter         | `i686-unknown-linux-musl` | `x86_64-unknown-linux-gnu` |
 | --------------- | ------------------------- | -------------------------- |
@@ -454,19 +459,69 @@ dependency, and the three assertions were run on both targets:
 | Bounded Integer | 3/3 passed                | 3/3 passed                 |
 | Nutype          | 3/3 passed                | 3/3 passed                 |
 
-The probe crate contains the adapter's `checked_buffer_size` and the three
-assertions; it avoids the trial crate's dev-dependencies. The full trial suites
-already passed the full-domain `buffer_size_tests::matches_bounds` proptest on
-`i686-unknown-linux-musl` with each candidate constructor.
+The probe driver is common; each crate adds its adapter's `checked_buffer_size`
+from the sections above:
+
+```rust
+const CAP: i64 = 1 << 30;
+const NON_POSITIVE: &str = "buffer_size must be greater than zero";
+const TOO_LARGE: &str = "buffer_size is too large";
+const ABOVE_CAP: &str = "buffer_size exceeds the maximum permitted size";
+
+fn classify_rejection(buffer_size: i64) -> &'static str {
+    if buffer_size <= 0 {
+        NON_POSITIVE
+    } else if usize::try_from(buffer_size).is_err() {
+        TOO_LARGE
+    } else {
+        ABOVE_CAP
+    }
+}
+
+fn main() {
+    let both = if cfg!(target_pointer_width = "32") {
+        TOO_LARGE
+    } else {
+        ABOVE_CAP
+    };
+    for (value, expected) in [
+        (i64::from(u32::MAX), ABOVE_CAP),
+        (i64::from(u32::MAX) + 1, both),
+        (i64::MAX, both),
+    ] {
+        assert_eq!(
+            checked_buffer_size(value),
+            Err(expected),
+            "value {value}: expected {expected:?}",
+        );
+    }
+    println!("ok 3");
+}
+```
+
+The full trial suites already passed the full-domain
+`buffer_size_tests::matches_bounds` proptest on `i686-unknown-linux-musl` with
+each candidate constructor.
 
 ## Measured results
 
-| Trial           | Extension SHA-256                                                  |
-| --------------- | ------------------------------------------------------------------ |
-| Control         | `acbbe9e8f935d41484e788efef75524ca48e24170b3aea9bf1a546e3e7190b47` |
-| Deranged        | `24c352b6e6e1860f7056161e42011ca76b032e80bd8fb949f1d986d8ea9488f5` |
-| Bounded Integer | `216fc3f03c14269840588c69fc228754104a25d4ac32233af558dfcecd905a6a` |
-| Nutype          | `e277298528a20ba92ff9b7dc374342fc8e8de8c003d82d3f93696875a90ae984` |
+| Trial           | Origin (relative to trial root)       | Extension SHA-256                                                  |
+| --------------- | ------------------------------------- | ------------------------------------------------------------------ |
+| Control         | `cuprum/_rust_backend_native.abi3.so` | `acbbe9e8f935d41484e788efef75524ca48e24170b3aea9bf1a546e3e7190b47` |
+| Deranged        | `cuprum/_rust_backend_native.abi3.so` | `24c352b6e6e1860f7056161e42011ca76b032e80bd8fb949f1d986d8ea9488f5` |
+| Bounded Integer | `cuprum/_rust_backend_native.abi3.so` | `216fc3f03c14269840588c69fc228754104a25d4ac32233af558dfcecd905a6a` |
+| Nutype          | `cuprum/_rust_backend_native.abi3.so` | `e277298528a20ba92ff9b7dc374342fc8e8de8c003d82d3f93696875a90ae984` |
+
+The compiled matrix asserted the expected class and message for both entry
+points; every trial matched this table:
+
+| Input                 | 64-bit expected and observed | 32-bit expected and observed |
+| --------------------- | ---------------------------- | ---------------------------- |
+| `-1`, `0`, `i64::MIN` | non-positive                 | non-positive                 |
+| `1`, `65536`, `1 GiB` | accepted                     | accepted                     |
+| `1 GiB + 1`           | above-cap message            | above-cap message            |
+| 4 GiB                 | above-cap message            | conversion-overflow message  |
+| `i64::MAX`            | above-cap message            | conversion-overflow message  |
 
 | Trial           | Rust tests       | Python matrix | Existing Python suites | 32-bit library tests |
 | --------------- | ---------------- | ------------- | ---------------------- | -------------------- |
@@ -561,19 +616,48 @@ checked_add(1): input baseline deranged bounded nutype
 
 ## Reproduction
 
+The matrix module is not a maintained test. Reproduce it from this appendix into
+`<trial>/cuprum/unittests/test_buffer_size_audition_boundary.py`, and apply
+the candidate stanza and adapter from the sections above. The control needs no
+adapter change.
+
 ```sh
-# Create a trial checkout and add the candidate stanza.
+# 1. Create a trial checkout.
 git archive HEAD | tar -x -C <trial>
-# Build the extension in its own environment and target directory.
+
+# 2. Apply the candidate stanza and adapter from this appendix, and save the
+#    matrix module at cuprum/unittests/test_buffer_size_audition_boundary.py.
+
+# 3. Build the extension in its own environment and target directory.
 (cd <trial> && VIRTUAL_ENV=<venv> CARGO_TARGET_DIR=<target> \
   <venv>/bin/maturin develop --manifest-path rust/cuprum-rust/Cargo.toml)
-# Run the Rust boundary tests on both widths.
+
+# 4. Run the Rust boundary tests on both widths. The 32-bit arm needs the
+#    target installed for the pinned toolchain.
 (cd <trial>/rust && cargo test -p cuprum-streams --lib --all-features)
 (cd <trial>/rust && cargo test -p cuprum-streams --lib \
   --target i686-unknown-linux-musl)
-# Run the compiled Python matrix and the existing boundary suites.
-(cd <trial> && CUPRUM_REQUIRE_RUST_EXTENSION=1 <venv>/bin/python -m pytest \
+
+# 5. Run the compiled matrix. CUPRUM_AUDITION_ROOT is required by the origin
+#    test, which asserts the extension is under this trial checkout. `-s`
+#    prints the origin and SHA-256 line.
+(cd <trial> && CUPRUM_AUDITION_ROOT=<trial> CUPRUM_REQUIRE_RUST_EXTENSION=1 \
+  <venv>/bin/python -m pytest -s \
   cuprum/unittests/test_buffer_size_audition_boundary.py)
+
+# 6. Run the existing boundary suites.
+(cd <trial> && CUPRUM_AUDITION_ROOT=<trial> CUPRUM_REQUIRE_RUST_EXTENSION=1 \
+  <venv>/bin/python -m pytest \
+  cuprum/unittests/test_rust_streams.py \
+  cuprum/unittests/test_rust_consume_stream.py \
+  cuprum/unittests/test_rust_streams_boundary_property.py \
+  cuprum/unittests/test_rust_streams_roundtrip_property.py \
+  cuprum/unittests/test_rust_stream_native_order.py)
+
+# 7. Build and run the exact-message probe with the adapter's
+#    checked_buffer_size and the common driver above.
+(cd <probe> && cargo run --target i686-unknown-linux-musl)
+(cd <probe> && cargo run --target x86_64-unknown-linux-gnu)
 ```
 
 ## Limits

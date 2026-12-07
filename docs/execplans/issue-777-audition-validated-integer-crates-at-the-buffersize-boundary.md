@@ -271,9 +271,10 @@ passed 209 tests per trial. The extension SHA-256 values were recorded per
 trial by the origin test. The 32-bit cross-check on `i686-unknown-linux-musl`
 passed 220 library tests for the control, deranged, and Bounded Integer, and
 221 for nutype, including `buffer_size_tests::matches_bounds` over the full
-`i64` domain. The deterministic target-width tests assert the exact 32-bit
-messages for `u32::MAX`, `u32::MAX + 1`, and `i64::MAX`, and the 64-bit
-counterpart asserts all three cap messages; every trial passed both.
+`i64` domain. The maintained target-width test asserts the exact 32-bit
+messages for `u32::MAX`, `u32::MAX + 1`, and `i64::MAX` on both targets. Each
+adapter was also compiled into a standalone exact-message probe; all four
+probes passed 3/3 on both targets.
 
 | Measure                        | Control    | Deranged 0.5.9 | Bounded Integer 0.6.2 | Nutype 0.8.0 |
 | ------------------------------ | ---------- | -------------- | --------------------- | ------------ |
