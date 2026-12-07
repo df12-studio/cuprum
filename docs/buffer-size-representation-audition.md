@@ -22,8 +22,9 @@ Four isolated checkouts were created from the delivery branch with
 `git archive`. Each had its own Cargo target directory, Python virtual
 environment, and `maturin develop` extension build. The control's production
 code was unmodified; every trial received the same temporary Python matrix
-module. The candidate trials changed only the private representation and the
-dependency stanza:
+module. The candidate trials changed only the validation implementation and the
+dependency stanza: each validated the input with its candidate type, converted
+the validated value, and stored it in the unchanged `BufferSize(usize)`.
 
 | Trial           | Dependency                  | Features                               | Resolved |
 | --------------- | --------------------------- | -------------------------------------- | -------- |
