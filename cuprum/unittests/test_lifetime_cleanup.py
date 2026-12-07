@@ -12,7 +12,6 @@ stopped through the identity-safe handle.
 from __future__ import annotations
 
 import contextlib
-import os
 import signal
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - fixed argv starts a controlled sleeper.
 import sys
@@ -21,12 +20,19 @@ import typing as typ
 import pytest
 
 from tests.helpers import lifetime_cleanup
-from tests.helpers.lifetime_cleanup import ExternalWatchdog
+from tests.helpers.lifetime_cleanup import (
+    ExternalCleanupUnavailableError,
+    ExternalWatchdog,
+    pidfds_available,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-_PIDFDS_AVAILABLE = hasattr(os, "pidfd_open") and hasattr(signal, "pidfd_send_signal")
+pytestmark = pytest.mark.skipif(
+    not pidfds_available(),
+    reason="ExternalWatchdog requires identity-safe pidfds",
+)
 
 
 def _spawn_sleeper() -> subprocess.Popen[bytes]:
@@ -141,6 +147,21 @@ def _record_4321(guard: ExternalWatchdog) -> None:
     guard.record(4321)
 
 
+def test_the_watchdog_refuses_to_start_without_pidfds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A guard that cannot signal safely fails before a child can block."""
+    monkeypatch.setattr(lifetime_cleanup, "pidfds_available", lambda: False)
+    with (
+        pytest.raises(
+            ExternalCleanupUnavailableError,
+            match="identity-safe pidfds are unavailable",
+        ),
+        ExternalWatchdog(1.0, context="no handle"),
+    ):
+        pass
+
+
 def test_record_rejects_non_positive_pids() -> None:
     """A non-positive PID is refused before it can reach ``os.kill``."""
     with ExternalWatchdog(10.0, context="non-positive") as guard:
@@ -158,7 +179,7 @@ def test_record_rejects_non_positive_pids() -> None:
     ],
 )
 @pytest.mark.skipif(
-    not _PIDFDS_AVAILABLE, reason="identity-safe pidfds are unavailable"
+    not pidfds_available(), reason="identity-safe pidfds are unavailable"
 )
 def test_pidfd_cleanup_stops_a_live_child(
     monkeypatch: pytest.MonkeyPatch,
@@ -186,7 +207,7 @@ def test_pidfd_cleanup_stops_a_live_child(
 
 
 @pytest.mark.skipif(
-    not _PIDFDS_AVAILABLE, reason="identity-safe pidfds are unavailable"
+    not pidfds_available(), reason="identity-safe pidfds are unavailable"
 )
 def test_a_descendant_zombie_counts_as_stopped() -> None:
     """An unreaped descendant zombie must not fail the guard."""
@@ -210,6 +231,9 @@ def test_an_unreaped_direct_child_still_fails_the_guard() -> None:
         guard.record(child.pid)
 
 
+@pytest.mark.skipif(
+    not pidfds_available(), reason="identity-safe pidfds are unavailable"
+)
 def test_a_pid_recorded_after_expiry_is_killed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

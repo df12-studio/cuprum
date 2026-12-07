@@ -12,7 +12,9 @@ change: ``start(timeout=T)`` remains a default for later waits, not a bound on
 a held child, and an explicit wait timeout still replaces that default.
 
 POSIX signals and process groups are required, so the module is skipped on
-Windows, as the handle's other signal tests are.
+Windows, as the handle's other signal tests are. It is also skipped where
+identity-safe ``pidfd`` handles are unavailable, because the external guard
+cannot stop a blocked child there without risking a recycled PID.
 """
 
 from __future__ import annotations
@@ -50,6 +52,7 @@ from tests.helpers.lifetime_cleanup import (
     assert_owned_cleanup,
     loop_task_exception_recorder,
     pending_tasks,
+    pidfds_available,
 )
 from tests.helpers.timeouts import (
     pipe_holding_child_argv,
@@ -67,10 +70,16 @@ if typ.TYPE_CHECKING:
     from cuprum.sh import CommandResult, SafeCmd
     from cuprum.unittests._lifetime_budget_support import _LifetimeRun
 
-pytestmark = pytest.mark.skipif(
-    sys.platform == "win32",
-    reason="the lifetime recipe's real-child cases need POSIX signals",
-)
+pytestmark = [
+    pytest.mark.skipif(
+        sys.platform == "win32",
+        reason="the lifetime recipe's real-child cases need POSIX signals",
+    ),
+    pytest.mark.skipif(
+        not pidfds_available(),
+        reason="ExternalWatchdog requires identity-safe pidfds",
+    ),
+]
 
 _BUDGET_S = 0.3
 _GRACE_S = 1.0

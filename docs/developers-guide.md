@@ -10966,14 +10966,16 @@ and precedence helpers live in `cuprum/unittests/_lifetime_budget_support.py`
 `_remaining_budget`, `_wait_within_budget`, and `_start_watchdog`, which read
 the budget when the watchdog coroutine starts). The process-level guard lives in
 `tests/helpers/lifetime_cleanup.py`, which owns `ExternalWatchdog`,
-`assert_owned_cleanup`, and `loop_task_exception_recorder`. The real-child
-recipe and compatibility cases are in
-`test_running_command_lifetime_budget.py`; the deterministic race outcomes in
-`test_running_command_lifetime_budget_doubles.py`; the cancellation orderings in
-`test_running_command_lifetime_budget_cancellation.py`; the injected stop and
-settlement failures in `test_running_command_lifetime_budget_failures.py`; the
-deadline-origin cases in `test_running_command_lifetime_budget_clock.py`; and
-the guard's own behaviour in `test_lifetime_cleanup.py`.
+`assert_owned_cleanup`, and `loop_task_exception_recorder`. The guard requires
+identity-safe pidfds: it refuses to start without them, and the real-child
+cases skip on such a platform rather than defer a failure to a context exit a
+wedged body may never reach. The real-child recipe and compatibility cases live
+in `test_running_command_lifetime_budget.py`; the deterministic race outcomes in
+`test_running_command_lifetime_budget_doubles.py`; the cancellation orderings
+in `test_running_command_lifetime_budget_cancellation.py`; the injected stop
+and settlement failures in `test_running_command_lifetime_budget_failures.py`;
+the deadline-origin cases in `test_running_command_lifetime_budget_clock.py`;
+and the guard's own behaviour in `test_lifetime_cleanup.py`.
 `test_async_timeout_docs.py` pins the published wording.
 
 See [Cuprum design](cuprum-design.md) §13.10, including §13.10.8 for the

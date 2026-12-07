@@ -17,6 +17,12 @@ exception recorder catches a task failure no caller retrieved. Both belong
 beside the process guard because they answer the same question: did owned
 cleanup actually finish?
 
+The process guard signals only through an identity-safe ``pidfd``. A platform
+without pidfds cannot stop a blocked child without risking a recycled PID, so
+:class:`ExternalWatchdog` refuses to start there rather than defer a failure
+to a context exit a wedged body may never reach. The cases that need the guard
+skip on such a platform.
+
 The process predicates themselves stay in :mod:`tests.helpers.timeouts`, which
 owns the child fixtures and the shared ``pending_tasks`` helper.
 """
@@ -38,6 +44,10 @@ from tests.helpers.timeouts import pending_tasks, process_is_running
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import types
+
+
+class ExternalCleanupUnavailableError(RuntimeError):
+    """Raised when a recorded process cannot be signalled identity-safely."""
 
 
 class ExternalWatchdog:
@@ -71,7 +81,26 @@ class ExternalWatchdog:
         self._timer: threading.Timer | None = None
 
     def __enter__(self) -> ExternalWatchdog:
-        """Start the timer and return this watchdog for recording."""
+        """Start the timer and return this watchdog for recording.
+
+        Returns
+        -------
+        ExternalWatchdog
+            This watchdog, ready for recording.
+
+        Raises
+        ------
+        ExternalCleanupUnavailableError
+            If the platform has no identity-safe ``pidfd``. Expiry could not
+            stop a blocked child without risking a recycled PID, and a refusal
+            reported only at context exit would never reach a wedged body.
+        """
+        if not pidfds_available():
+            message = (
+                f"{self._context}: identity-safe pidfds are unavailable; "
+                "refusing external cleanup that could signal a recycled PID"
+            )
+            raise ExternalCleanupUnavailableError(message)
         self._timer = threading.Timer(self._seconds, self._expire)
         self._timer.name = f"external-watchdog:{self._context}"
         self._timer.daemon = True
@@ -215,6 +244,11 @@ def _refusal_note(refused: cabc.Iterable[int]) -> str:
     return f"; refused to signal {pids} without an identity-safe pidfd"
 
 
+def pidfds_available() -> bool:
+    """Whether the platform supplies identity-safe process handles."""
+    return hasattr(os, "pidfd_open") and hasattr(signal, "pidfd_send_signal")
+
+
 def _open_pidfd(pid: int) -> int | None:
     """Return an identity-safe handle for *pid*, where the platform has one.
 
@@ -224,12 +258,10 @@ def _open_pidfd(pid: int) -> int | None:
         The descriptor, or ``None`` when pidfds are unavailable or the process
         has already gone.
     """
-    open_pidfd = getattr(os, "pidfd_open", None)
-    send_signal = getattr(signal, "pidfd_send_signal", None)
-    if open_pidfd is None or send_signal is None:
+    if not pidfds_available():
         return None
     try:
-        return int(open_pidfd(pid))
+        return int(os.pidfd_open(pid))
     except OSError:
         return None
 
