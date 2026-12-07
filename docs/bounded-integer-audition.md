@@ -233,22 +233,24 @@ generates no arithmetic of its own.
 
 _Table 4: Construction and mutation surface of each representation._
 
-| Representation | Clamping         | Rejection         | Rejection detail | Const             | Default              | Bypass                                               |
-| -------------- | ---------------- | ----------------- | ---------------- | ----------------- | -------------------- | ---------------------------------------------------- |
-| Handwritten    | explicit         | explicit `Option` | none             | yes               | none                 | none                                                 |
-| Deranged 0.5.9 | `new_saturating` | `new`, `TryFrom`  | none             | `new_static`      | none for `Ranged*`   | `new_unchecked` is `unsafe`                          |
-| Bounded 0.6.2  | `new_saturating` | `new`, `TryFrom`  | none             | `const_new`       | only when `MIN` is 0 | `new_unchecked` and `new_mut_unchecked` are `unsafe` |
-| Nutype 0.8.0   | adapter clamp    | `try_new`         | bound-specific   | opt-in `const_fn` | opt-in derive        | none with default features                           |
+| Representation | Clamping         | Rejection         | Rejection detail | Const             | Default              | Bypass                                                                                |
+| -------------- | ---------------- | ----------------- | ---------------- | ----------------- | -------------------- | ------------------------------------------------------------------------------------- |
+| Handwritten    | explicit         | explicit `Option` | none             | yes               | none                 | none                                                                                  |
+| Deranged 0.5.9 | `new_saturating` | `new`, `TryFrom`  | none             | `new_static`      | none for `Ranged*`   | `new_unchecked`, `narrow_unchecked`, and unchecked arithmetic are `unsafe`            |
+| Bounded 0.6.2  | `new_saturating` | `new`, `TryFrom`  | none             | `const_new`       | only when `MIN` is 0 | `new_unchecked`, `new_ref_unchecked`, `new_mut_unchecked`, and `get_mut` are `unsafe` |
+| Nutype 0.8.0   | adapter clamp    | `try_new`         | bound-specific   | opt-in `const_fn` | opt-in derive        | none with default features                                                            |
 
 The adapter types keep their representation private. Compile-fail doctests
 confirm that the field cannot be read or mutated from outside, and positive
 controls confirm that the checked constructors remain usable. Deranged and
 Bounded Integer expose no infallible conversion from the raw primitive:
 `TryFrom` rejects into the range, and the outward conversion to the primitive
-is safe. Bounded Integer's unchecked constructors are `unsafe`; safe adapter
-code cannot reach them. Nutype's `new_unchecked` and `derive_unchecked`
-features were not enabled, and no `Deref`, `AsRef`, `From`, or `DerefMut`
-derive was requested.
+is safe. Both expose unsafe unchecked paths; safe adapter code cannot reach
+them. Deranged's unsafe surface includes `new_unchecked`, `narrow_unchecked`,
+and unchecked arithmetic. Bounded Integer's includes `new_unchecked`,
+`new_ref_unchecked`, `new_mut_unchecked`, and `get_mut`. Nutype's
+`new_unchecked` and `derive_unchecked` features were not enabled, and no
+`Deref`, `AsRef`, `From`, or `DerefMut` derive was requested.
 
 ## Comparison with the `BufferSize` workload
 
@@ -291,14 +293,18 @@ the two workloads need different adapter behaviour, and the `BufferSize`
 evidence is pending in #777. It is not deferred because one type cannot be
 wrapped to preserve either policy.
 
-For the frame-length workload alone, Deranged is marginally ahead: it supplies
-the same native saturating and rejecting constructors, const construction, and
-checked arithmetic as Bounded Integer, with no resolved features or runtime
-dependencies, but its unsafe surface is smaller. Deranged exposes one unchecked
-constructor (`new_unchecked`), whereas Bounded Integer also exposes
-`new_ref_unchecked` and `new_mut_unchecked`. Neither type has a `Default` for a
-nonzero floor. Nutype is a validating constructor, not a clamping type, and its
-proc-macro build surface is disproportionate for a three-line clamp.
+For the frame-length workload alone, Deranged and Bounded Integer are
+equivalent on the safe surface: both supply saturating and rejecting
+constructors, const construction, and checked arithmetic, with no resolved
+features or runtime dependencies. Their unsafe surfaces differ rather than
+rank. Deranged exposes `new_unchecked`, `narrow_unchecked`, and unchecked
+arithmetic operations; Bounded Integer exposes `new_unchecked`,
+`new_ref_unchecked`, `new_mut_unchecked`, and `get_mut`. The first has more
+unsafe arithmetic entry points, and the second has a mutable unchecked path.
+The audition records those different shapes rather than ranking them, so it
+expresses no preference between the two. Nutype is a validating constructor,
+not a clamping type, and its proc-macro build surface is disproportionate for a
+three-line clamp.
 
 ## Outcome
 
@@ -309,11 +315,10 @@ proc-macro build surface is disproportionate for a three-line clamp.
   [Cuprum #777](https://github.com/leynos/cuprum/issues/777) supplies
   comparable evidence. Do not select a general numeric default from the
   clamping workload alone.
-- If a crate is later adopted for a clamping boundary, Deranged is marginally
-  preferable because its unsafe surface is smaller. Bounded Integer is a viable
-  alternative; the difference is the extra `new_ref_unchecked` and
-  `new_mut_unchecked` constructors, not a capability gap. Use Nutype only where
-  bound-specific rejection reasons matter more than arithmetic and clamping.
+- If a crate is later adopted for a clamping boundary, this audition does not
+  prefer Deranged or Bounded Integer: both provide the required safe surface,
+  and both expose unsafe unchecked paths. Use Nutype only where bound-specific
+  rejection reasons matter more than arithmetic and clamping.
 - Leave the client and server consolidation to
   [Wireframe #992](https://github.com/leynos/wireframe/issues/992). This
   audition's boundary table and codec checks can inform that change without
