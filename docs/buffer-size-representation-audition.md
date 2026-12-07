@@ -46,10 +46,13 @@ impl BufferSize {
 
 The shared Python matrix called `cuprum._rust_backend_native` directly, because
 the Python shim validates `buffer_size` itself and would otherwise hide the
-compiled boundary. It covered negative, zero, minimum, default, maximum,
-maximum-plus-one, 4 GiB, `i64::MIN`, and `i64::MAX` through both entry points,
-and proved each extension's origin and SHA-256 in a fresh process. A separate
-32-bit cross-check ran the `cuprum-streams` library tests for every variant on
+compiled boundary. Rejections covered negative, zero, maximum-plus-one, 4 GiB,
+`i64::MIN`, and `i64::MAX` through both entry points. Accepted transfers
+covered size 1, the default, and the maximum through consume, and size 2 and
+the default through the pump; the one-byte pump case is excluded because the
+control hangs there (see the limits below). The matrix also proved each
+extension's origin and SHA-256 in a fresh process. A separate 32-bit
+cross-check ran the `cuprum-streams` library tests for every variant on
 `i686-unknown-linux-musl` with Rust 1.88.0, exercising the full-domain boundary
 proptest against a 32-bit `usize`.
 
@@ -206,8 +209,8 @@ adds mutable access:
   passed for the control, deranged, and Bounded Integer adapters; 222 tests and
   three doctests passed for nutype, whose macro generates one additional test.
 - The shared Python matrix: 13 tests passed per trial, covering both entry
-  points, exact messages, accepted minimum/default/maximum values (maximum
-  through consume), and extension origin.
+  points' exact rejection messages, accepted size 1/default/maximum through
+  consume, accepted size 2/default through pump, and extension origin.
 - The existing Python boundary suites: 209 tests passed per trial.
 - The 32-bit cross-check on `i686-unknown-linux-musl`: 220 library tests passed
   for the control, deranged, and Bounded Integer, and 221 for nutype, including
