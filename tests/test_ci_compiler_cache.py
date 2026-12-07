@@ -35,9 +35,9 @@ from tests.helpers.ci_runners import (
     jobs,
     step_inputs,
     steps,
-    uses_shared_action,
     workflow_sources,
 )
+from tests.helpers.ci_shared_actions import uses_shared_action
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc

@@ -11,7 +11,6 @@ read the workflows back against them through ``tests/helpers/ci_workflows.py``.
 
 from __future__ import annotations
 
-import re
 import typing as typ
 
 from tests.helpers.ci_job_rules import ceiling, never_runs, references
@@ -119,27 +118,6 @@ GHA_BACKEND_JOBS: typ.Final = (
     ("ci.yml", "coverage"),
     ("coverage-main.yml", "coverage-upload"),
 )
-#: Asserted by shape, never by value: a Dependabot bump moves the SHA.
-SHARED_ACTIONS_PREFIX: typ.Final = "leynos/shared-actions/.github/actions/"
-_FULL_SHA = re.compile(r"[0-9a-f]{40}")
-
-
-def uses_shared_action(uses: object, action: str) -> bool:
-    """Report whether ``uses`` pins a shared action to a full commit SHA.
-
-    Returns
-    -------
-    bool
-        ``True`` for ``leynos/shared-actions/.github/actions/<action>@<40 hex>``.
-    """
-    prefix = f"{SHARED_ACTIONS_PREFIX}{action}@"
-    return (
-        isinstance(uses, str)
-        and uses.startswith(prefix)
-        and _FULL_SHA.fullmatch(uses.removeprefix(prefix)) is not None
-    )
-
-
 #: The shared setup-rust action, by name (see `uses_shared_action`).
 SETUP_RUST: typ.Final = "setup-rust"
 #: The shared coverage action, by name. It drops `target` from its own cache, so

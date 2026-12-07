@@ -8357,11 +8357,11 @@ complete parse of the `Makefile`. It never names a version.
 shapes in `tests/helpers/ci_makeutil.py`: the helper asserts the action's name
 and a full 40-character commit SHA, never a particular SHA, so a Dependabot
 bump of the workflows needs no edit there. The shared predicate is
-`uses_shared_action(uses, name)` in `tests/helpers/ci_runners.py`; the action
-constants (`SETUP_RUST`, `GENERATE_COVERAGE`, `INSTALL_ACTION`) are bare action
-names, and `cuprum/unittests/test_uses_shared_action.py` holds its accept and
-reject cases and property tests. It also refuses any other route that fetches
-or builds makeutil, and any job-level copy of a pin.
+`uses_shared_action(uses, name)` in `tests/helpers/ci_shared_actions.py`; the
+action constants (`SETUP_RUST`, `GENERATE_COVERAGE`, `INSTALL_ACTION`) are bare
+action names, and `cuprum/unittests/test_uses_shared_action.py` holds its
+accept and reject cases and property tests. It also refuses any other route
+that fetches or builds makeutil, and any job-level copy of a pin.
 
 For local test runs, put `makeutil` on `PATH` before running `make test`:
 download `makeutil-x86_64-unknown-linux-musl` (or the `aarch64` build) from the
