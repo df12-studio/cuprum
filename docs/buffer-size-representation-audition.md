@@ -12,7 +12,9 @@ accepts an `i64`, rejects non-positive input, performs a checked conversion to
 `usize`, and accepts the inclusive range `1..=1 GiB`. Each failure carries a
 distinct stable message that reaches Python as `ValueError`.
 
-Retaining the handwritten wrapper was an explicitly valid outcome.
+Retaining the handwritten wrapper was an explicitly valid outcome. `newt-hype`
+and `the-newtype` were out of scope: this audition did not need a shared macro
+framework or a new factory, and no trait-forwarding adoption was proposed.
 
 ## Method
 
