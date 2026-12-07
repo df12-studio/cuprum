@@ -21,6 +21,9 @@ open each document.
   builds, profiling, linting, benchmarking, and internal development practices.
 - [Repository layout](repository-layout.md) - path responsibilities and
   repository structure for contributors.
+- [BufferSize representation audition](buffer-size-representation-audition.md)
+  - the evidence and outcome for issue #777's comparison of deranged,
+  Bounded Integer, and nutype against the handwritten wrapper.
 - [Documentation style guide](documentation-style-guide.md) - documentation
   spelling, structure, Markdown, roadmap, RFC, and ADR rules.
 - [Scripting standards](scripting-standards.md) - conventions for project helper

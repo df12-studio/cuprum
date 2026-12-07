@@ -58,7 +58,7 @@ schedule, and Wireframe issue #992 may proceed independently.
   unchecked mutation or derived construction may bypass validation.
 - Keep the Python verification ownership-aware and context-managed. Verify the
   import origin in a fresh process for every variant so a stale wheel cannot
-  pass. Use typed parametrisation and the repository's existing fixtures.
+  pass. Use typed parametrization and the repository's existing fixtures.
 - Record the outcome in a short decision note using the repository's
   en-GB-oxendict spelling and documentation conventions.
 - Do not block an independently useful Wireframe fix on this audition, and do
@@ -106,18 +106,18 @@ do not bypass them or start competing builds.
 - [x] M0: Rename the branch, set the Lody session title, link the session on
   issue #777, and confirm SSH push and issue-comment access.
 - [x] M1: Record this ExecPlan.
-- [ ] M2: Build the four trial checkouts (control, deranged, bounded-integer,
+- [x] M2: Build the four trial checkouts (control, deranged, bounded-integer,
   nutype) with isolated Cargo targets and Python environments.
-- [ ] M3: Implement the four Rust adapters behind the unchanged
+- [x] M3: Implement the four Rust adapters behind the unchanged
   `checked_buffer_size` and `BufferSize` API; run the existing Rust boundary
   tests and proptest for each.
-- [ ] M4: Build each trial's native extension and run the shared Python
+- [x] M4: Build each trial's native extension and run the shared Python
   boundary matrix plus the existing boundary suites, verifying import origin in
   a fresh process.
-- [ ] M5: Compare const/default construction, error fidelity, generated API
+- [x] M5: Compare const/default construction, error fidelity, generated API
   size, adapter complexity, and invariant preservation; record generated
   surface counts and adapter line counts.
-- [ ] M6: Compare the Wireframe frame-length clamping and checked-arithmetic
+- [x] M6: Compare the Wireframe frame-length clamping and checked-arithmetic
   workload; record why it does or does not change the Cuprum outcome.
 - [ ] M7: Write the decision note, update the documentation index and any
   affected design or developers' guide text, and commit.
@@ -143,6 +143,39 @@ Record each discovery with the evidence that produced it.
 - Wireframe issue #992 already records that its frame-length consolidation
   must preserve legacy clamping semantics and does not need to wait for this
   audition.
+- **The candidates do not own the production precedence.** All three adapters
+  need the same 11-line `classify_rejection` helper, because every candidate
+  collapses "above `usize`" and "above the cap" into one out-of-range outcome.
+  The candidate therefore validates the range while the handwritten helper
+  still decides which of the three stable messages a caller sees.
+- **Measured generated surface (nightly-2026-12-03 `-Zunpretty=expanded`,
+  stable 1.88.0 builds):** control 60 lines/4 impls/3 public items; deranged
+  69/4/3; bounded-integer const-generic 69/4/3; nutype 206/16/7; the
+  `bounded_integer!` macro form 2258/215/47 with 32 `unsafe` tokens.
+- **The bounded-integer macro defeats the safe-crate boundary without a lint
+  error.** `bounded_integer!` compiles in a crate with
+  `#![forbid(unsafe_code)]`, because lints are suppressed for foreign macro
+  expansions, yet the expansion contains 32 `unsafe` tokens (`new_unchecked`,
+  `transmute`, and raw-pointer casts). A local `unsafe` block in the same crate
+  is still rejected, which proves the probe environment. The const-generic
+  `BoundedI64<1, 1 GiB>` form emits no unsafe code in the using crate and is
+  the only viable Bounded Integer adapter here.
+- **Const construction works for all three candidates but not the current
+  control.** `RangedI64::new`, `BoundedI64::new`, and nutype's
+  `const_fn try_new` all compile in a `const` item on Rust 1.88.0; the control
+  fails with E0015 because `usize::try_from` is not const. Const construction
+  is not required by the stream boundary today, and no candidate supplies a
+  valid `Default` for the `1..=1 GiB` range automatically.
+- **The invariant survives in every adapter.** No adapter calls
+  `new_unchecked`, derives a bypassing `From`, or exposes mutable access.
+  `nutype` rejects `derive(From)` with validation, and `new_unchecked` is
+  absent unless its feature is enabled. `deranged` and the const-generic
+  Bounded Integer type keep their unchecked constructors `unsafe` and unused.
+- **A pre-existing pump hang exists at `buffer_size = 1`.** The control hangs
+  in a pipe-to-pipe pump on Linux at a one-byte buffer; sizes 2 and above
+  complete. The behaviour is identical in every trial, so it is independent of
+  the representation. The matrix drives one byte through consume and through
+  the Rust constructor, and starts the pump integration at size 2.
 
 ## Decision log
 
@@ -160,11 +193,32 @@ Record each discovery with the evidence that produced it.
   be confused with the delivery branch.
 - **2026-12-07:** Compare the Wireframe workload separately and do not use its
   clamping result to justify a Cuprum dependency or a general numeric default.
+- **2026-12-07:** Retain the handwritten `BufferSize` wrapper. The candidates
+  add dependency surface, collapse error detail, and require the adapter to
+  reconstruct the production precedence, while the occupied expanded surface is
+  unchanged for deranged and Bounded Integer and grows by 146 lines and 12
+  impls for nutype. None improves the boundary without changing behaviour.
 
 ## Outcomes & retrospective
 
-Pending. Record the final recommendation, the strongest evidence for and
-against each candidate, and any residual uncertainty.
+**Outcome: retain the handwritten wrapper.** It has no dependencies, encodes
+the exact three-message precedence, and expands to the smallest surface. Each
+candidate adapter is nine lines of boundary code plus an eleven-line
+classification helper that duplicates the production decision. Deranged and
+Bounded Integer add one dependency and no expansion in the using crate; nutype
+adds seven dependency-tree entries and 146 expanded lines with 12 extra impls.
+The Wireframe clamping comparison shows that candidates can express clamping
+(`new_saturating`, or a nutype sanitizer) but change checked-arithmetic
+overflow into rejection (`None`) rather than the legacy saturation, so no
+general numeric default follows from this audition.
+
+Residual uncertainty: the Python matrix ran on 64-bit Linux CPython 3.12.13, so
+the 32-bit conversion-overflow arm was reasoned from the shared constructor and
+the existing `cfg(target_pointer_width = "32")` test rather than executed on a
+32-bit host. Windows native pump handles were outside the matrix; consume and
+the Rust constructor were exercised on this host. Vendor internals were not
+proved; the evidence is the actual callable constructors plus the executable
+boundary tests, not Kani, Verus, or Miri results for the candidate crates.
 
 ## Conformance basis
 
@@ -186,7 +240,10 @@ For each of the four trials:
 3. Build the extension with `maturin develop` against the trial's Python
    environment and Cargo target.
 4. In a fresh interpreter, print the extension file path and its SHA-256, and
-   assert that path is inside the trial's virtual environment.
+   assert that path is inside the trial checkout. `maturin develop` installs
+   the package as editable and writes the compiled
+   `_rust_backend_native.abi3.so` into the checkout's `cuprum/` directory, so
+   the checkout root, not `sys.prefix`, is the correct origin boundary.
 5. Run the shared Python matrix and the existing boundary suites with
    `CUPRUM_REQUIRE_RUST_EXTENSION=1`.
 6. Record the matrix result: input, expected class and message, observed class
@@ -194,6 +251,36 @@ For each of the four trials:
 7. Count the adapter lines, dependency tree entries, expanded generated API
    items, and any const/default construction that actually compiles.
 
-The final decision note records the commands, versions, counts, and results
+### Observed results
+
+All four trials used Rust 1.88.0 and CPython 3.12.13.
+`cargo test -p cuprum-streams` passed 221 tests plus three doctests for the
+control, deranged, and Bounded Integer adapters, and 222 tests plus three
+doctests for nutype (the extra test is generated by nutype). The shared Python
+matrix passed 13 tests per trial, and the five existing Python boundary suites
+passed 209 tests per trial. The extension SHA-256 values were recorded per
+trial by the origin test.
+
+| Measure                        | Control    | Deranged 0.5.9 | Bounded Integer 0.6.2 | Nutype 0.8.0 |
+| ------------------------------ | ---------- | -------------- | --------------------- | ------------ |
+| Normal dependency-tree entries | 19         | 20             | 20                    | 26           |
+| Boundary block lines           | 34         | 43             | 43                    | 43           |
+| Added `lib.rs` diff lines      | 0          | 20             | 20                    | 32           |
+| Expanded lines                 | 60         | 69             | 69                    | 206          |
+| Expanded impls                 | 4          | 4              | 4                     | 16           |
+| Expanded public items          | 3          | 3              | 3                     | 7            |
+| Const construction             | No (E0015) | Yes            | Yes                   | Yes          |
+| Automatic `Default`            | No         | No             | No                    | No           |
+
+The `bounded_integer!` macro form was measured separately at 2258 expanded
+lines, 215 impls, 47 public items, and 32 `unsafe` tokens; it was not used in
+the Cuprum trial because the const-generic form avoids injecting unsafe code
+into the safe crate. The Wireframe-style clamp probe produced identical values
+for all four approaches at 0, 63, 64, 65, maximum − 1, maximum, maximum + 1, and
+`usize::MAX`; checked addition of one at the maximum returned the saturated
+maximum for the legacy clamp and nutype, but `None` for deranged and Bounded
+Integer.
+
+The final decision note records the versions, adapter code, counts, and results
 that substantiate the outcome, and states the limits of the executable tests
 and of any proof evidence retained from the existing suite.
