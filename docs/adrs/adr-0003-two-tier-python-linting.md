@@ -351,3 +351,14 @@ provisioning, and exception policy.
 
 [ADR-022: Adopt a nose code-duplication gate]:
   adr-0022-adopt-nose-duplication-gate.md
+
+## Addendum (2026-12-07): Pylint runs multi-process on a commit pin
+
+Both Pylint passes now run with `--jobs=0`, using every available core. The
+df12-python-lints plugin used to repeat each message once per worker under
+`--jobs > 1`; that is fixed by
+[df12-python-lints#65](https://github.com/leynos/df12-python-lints/pull/65). No
+release tag carries the fix yet, so `DF12_PYTHON_LINTS_REF` and the
+`pyproject.toml` dev dependency both pin commit
+`390ab091270cc3f70ac013deee8ed16f5180d802`. The earlier requirement for the
+controlled `v0.3.0` release tag is superseded until a tag carries the fix.

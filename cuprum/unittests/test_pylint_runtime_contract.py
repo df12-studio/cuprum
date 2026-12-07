@@ -85,7 +85,7 @@ def _run_df12(*arguments: str) -> subprocess.CompletedProcess[str]:
 
 def _pylint_arguments(path: pathlib.Path) -> tuple[str, ...]:
     """Select a temporary fixture through the repository's Pylint policy."""
-    return ("python", "-m", "pylint", "--jobs=1", str(path))
+    return ("python", "-m", "pylint", "--jobs=0", str(path))
 
 
 def test_classic_environment_is_pypy_312_with_pinned_tools() -> None:

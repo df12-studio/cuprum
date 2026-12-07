@@ -7991,13 +7991,14 @@ The short version is:
   handling, subprocess safety, and selected readability checks.
 - Pylint runs under PyPy so that the third tier is isolated from the project
   virtual environment and matches the lint approach used by `leynos/episodic`.
-- `$(PYLINT)` uses vanilla `python -m pylint --jobs=1` in an isolated PyPy
+- `$(PYLINT)` uses vanilla `python -m pylint --jobs=0` in an isolated PyPy
   tool environment seeded from the checksum-verified binary above. It pins
   Pylint with `--from 'pylint==$(PYLINT_VERSION)'` and Astroid with
   `--with 'astroid==$(ASTROID_VERSION)'`, currently 4.0.9 and 4.0.4, and
   verifies PyPy 8.0.0, Python 3.12, and both package versions before analysing
-  source. One worker is used deliberately, so the pass is reproducible and its
-  resource use stays bounded on shared builders.
+  source. Every available core is used (`--jobs=0`). The pinned
+  df12-python-lints commit emits each message once per run, so the output
+  matches a single worker.
 - `$(DF12_PYLINT)` keeps its own `PYLINTHOME` under CPython 3.14, so the two
   Pylint passes never share cache state.
 - `$(DF12_PYLINT)` enables every message shipped by
@@ -8447,7 +8448,7 @@ Table: Lint-related Makefile variables and their defaults.
 | `PYLINT_CACHE`          | `.cache/pylint/pypy312`                                                     | Worktree-local cache for the classic PyPy Pylint pass.                                                                      |
 | `DF12_PYLINT_CACHE`     | `.cache/pylint/cpython314`                                                  | Worktree-local cache for the DF12 CPython Pylint pass, kept separate.                                                       |
 | `PYLINT`                | Derived command                                                             | Full PyPy-backed Pylint command used by `make lint`.                                                                        |
-| `DF12_PYTHON_LINTS_REF` | `v0.3.0`                                                                    | Controlled release tag selected for DF12 lint tooling.                                                                      |
+| `DF12_PYTHON_LINTS_REF` | `390ab091…` (full SHA)                                                      | Commit pinned for DF12 lint tooling; no tag carries the fix.                                                                |
 | `DF12_PYTHON`           | `3.14`                                                                      | CPython runtime used for df12 Pylint and `ambrleaks`.                                                                       |
 | `DF12_PYLINT_MESSAGES`  | All v0.3.0 message IDs, including `R9112`                                   | Explicit allowlist for the df12 Pylint pass.                                                                                |
 | `DF12_PYLINT`           | Derived command                                                             | CPython 3.14 Pylint command loading `df12_python_lints`.                                                                    |
@@ -8555,9 +8556,9 @@ The canonical lint configuration lives in `pyproject.toml`:
   [Docstring consistency gate](#docstring-consistency-gate) below.
 - `[tool.pylint.main]`, `[tool.pylint.design]`, and
   `[tool.pylint."messages control"]` configure the second-tier Pylint pass.
-- `[dependency-groups].dev` selects the controlled `df12-python-lints` v0.3.0
-  release tag, matching the standalone scanner. The enabled message list
-  includes `R9112` (`prefer-type-statement`).
+- `[dependency-groups].dev` selects the pinned `df12-python-lints` commit
+  (`DF12_PYTHON_LINTS_REF`), matching the standalone scanner. The enabled
+  message list includes `R9112` (`prefer-type-statement`).
 - `ambrleaks.toml` contains narrow value allowlists for deterministic public
   fixture data that matches a scanner pattern.
 
