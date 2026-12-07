@@ -147,6 +147,21 @@ def _record_4321(guard: ExternalWatchdog) -> None:
     guard.record(4321)
 
 
+class _PidfdCase(typ.NamedTuple):
+    """One ordering in which cleanup must stop a live recorded child."""
+
+    context: str
+    seconds: float
+    expected_error: str
+    hold: cabc.Callable[[ExternalWatchdog, subprocess.Popen[bytes]], None]
+
+
+_PIDFD_CASES = (
+    _PidfdCase("pidfd expiry", 0.1, "external watchdog expired", _expire_and_wait),
+    _PidfdCase("pidfd survivor", 30.0, "survived owned cleanup", _record_only),
+)
+
+
 def test_the_watchdog_refuses_to_start_without_pidfds(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -172,22 +187,14 @@ def test_record_rejects_non_positive_pids() -> None:
 
 
 @pytest.mark.parametrize(
-    ("context", "seconds", "expected_error", "hold"),
-    [
-        ("pidfd expiry", 0.1, "external watchdog expired", _expire_and_wait),
-        ("pidfd survivor", 30.0, "survived owned cleanup", _record_only),
-    ],
+    "case", _PIDFD_CASES, ids=tuple(case.context for case in _PIDFD_CASES)
 )
 @pytest.mark.skipif(
     not pidfds_available(), reason="identity-safe pidfds are unavailable"
 )
 def test_pidfd_cleanup_stops_a_live_child(
     monkeypatch: pytest.MonkeyPatch,
-    *,
-    context: str,
-    seconds: float,
-    expected_error: str,
-    hold: cabc.Callable[[ExternalWatchdog, subprocess.Popen[bytes]], None],
+    case: _PidfdCase,
 ) -> None:
     """Expiry and survivor cleanup stop a live child through its pidfd."""
     sent: list[int] = []
@@ -195,10 +202,10 @@ def test_pidfd_cleanup_stops_a_live_child(
     child = _spawn_sleeper()
     try:
         with (
-            pytest.raises(AssertionError, match=expected_error),
-            ExternalWatchdog(seconds, context=context) as guard,
+            pytest.raises(AssertionError, match=case.expected_error),
+            ExternalWatchdog(case.seconds, context=case.context) as guard,
         ):
-            hold(guard, child)
+            case.hold(guard, child)
         assert sent, "cleanup must signal through the retained pidfd"
         _wait_for_kill(child)
         assert child.poll() is not None, "the pidfd signal must stop the child"
