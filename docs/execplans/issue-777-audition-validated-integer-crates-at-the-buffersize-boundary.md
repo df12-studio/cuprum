@@ -1,7 +1,7 @@
 # Audition validated integer crates at the BufferSize boundary (issue 777)
 
-Status: IN PROGRESS — delivery. The audition, decision note, and documentation
-are complete; the pull request is being prepared.
+Status: COMPLETE — implementation and documentation are complete, and the pull
+request is ready for the authorized merge.
 
 This ExecPlan is a living document. Keep Purpose, Constraints, Tolerances,
 Risks, Progress, Surprises & discoveries, Decision log, Outcomes &
@@ -122,9 +122,12 @@ do not bypass them or start competing builds.
   workload; record why it does or does not change the Cuprum outcome.
 - [x] M7: Write the decision note, update the documentation index and any
   affected design or developers' guide text, and commit.
-- [ ] M8: Run the repository gates, obtain CodeRabbit review, push the branch,
+- [x] M8: Run the repository gates, obtain CodeRabbit review, push the branch,
   and open a draft pull request that closes #777.
-- [ ] M9: Bring the pull request to equilibrium and merge once it is safe.
+- [x] M9: Bring the pull request to equilibrium and hand it to the authorized
+  merge. Equilibrium was reached on head `b08020c49`: hosted CI run
+  `47928118357` and CodeScene passed, the ExecPlan and original-issue
+  assessments cleared, and CodeRabbit approved the head.
 
 ## Surprises & discoveries
 
@@ -224,6 +227,10 @@ was not built. Windows native pump handles were outside the matrix; consume and
 the Rust constructor were exercised on this host. Vendor internals were not
 proved; the evidence is the actual callable constructors plus the executable
 boundary tests, not Kani, Verus, or Miri results for the candidate crates.
+
+Delivery: hosted CI run `47928118357` passed every required check, CodeScene
+passed, both assessment conversations cleared, and CodeRabbit approved the
+accepted head. The squash merge is the remaining authorized lifecycle step.
 
 ## Conformance basis
 
