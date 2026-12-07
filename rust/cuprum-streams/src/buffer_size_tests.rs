@@ -68,14 +68,17 @@ fn rejects_the_32_bit_usize_boundary_with_exact_messages() {
     assert_eq!(
         checked_buffer_size(i64::from(u32::MAX)),
         Err("buffer_size exceeds the maximum permitted size"),
+        "u32::MAX fits a 32-bit usize and must be rejected by the cap",
     );
     assert_eq!(
         checked_buffer_size(i64::from(u32::MAX) + 1),
         Err("buffer_size is too large"),
+        "u32::MAX plus one does not fit a 32-bit usize and must report overflow",
     );
     assert_eq!(
         checked_buffer_size(i64::MAX),
         Err("buffer_size is too large"),
+        "i64::MAX does not fit a 32-bit usize and must report overflow",
     );
 }
 
@@ -89,14 +92,17 @@ fn rejects_the_64_bit_usize_boundary_with_exact_messages() {
     assert_eq!(
         checked_buffer_size(i64::from(u32::MAX)),
         Err("buffer_size exceeds the maximum permitted size"),
+        "u32::MAX fits a 64-bit usize and must be rejected by the cap",
     );
     assert_eq!(
         checked_buffer_size(i64::from(u32::MAX) + 1),
         Err("buffer_size exceeds the maximum permitted size"),
+        "u32::MAX plus one fits a 64-bit usize and must be rejected by the cap",
     );
     assert_eq!(
         checked_buffer_size(i64::MAX),
         Err("buffer_size exceeds the maximum permitted size"),
+        "i64::MAX fits a 64-bit usize and must be rejected by the cap",
     );
 }
 
