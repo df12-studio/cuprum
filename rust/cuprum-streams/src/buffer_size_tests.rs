@@ -56,54 +56,38 @@ fn rejects_values_above_the_cap() {
     assert!(checked_buffer_size(i64::MAX).is_err());
 }
 
-/// The exact rejection message at the 32-bit `usize` conversion boundary.
+/// The exact rejection message at the target-specific `usize` boundary.
 ///
-/// `u32::MAX` fits a 32-bit `usize` and is rejected by the cap, while
-/// `u32::MAX + 1` and `i64::MAX` do not fit and report conversion overflow
-/// first. These values separate the two "too large" outcomes that a range
-/// validator alone would collapse.
-#[cfg(target_pointer_width = "32")]
+/// `u32::MAX` fits every supported `usize` and is rejected by the cap. Values
+/// above `u32::MAX` fit a 64-bit `usize` and also hit the cap, but overflow a
+/// 32-bit `usize` and must report the conversion message first. These values
+/// separate the two "too large" outcomes that a range validator alone would
+/// collapse.
+#[cfg(any(target_pointer_width = "32", target_pointer_width = "64"))]
 #[test]
-fn rejects_the_32_bit_usize_boundary_with_exact_messages() {
-    assert_eq!(
-        checked_buffer_size(i64::from(u32::MAX)),
-        Err("buffer_size exceeds the maximum permitted size"),
-        "u32::MAX fits a 32-bit usize and must be rejected by the cap",
-    );
-    assert_eq!(
-        checked_buffer_size(i64::from(u32::MAX) + 1),
-        Err("buffer_size is too large"),
-        "u32::MAX plus one does not fit a 32-bit usize and must report overflow",
-    );
-    assert_eq!(
-        checked_buffer_size(i64::MAX),
-        Err("buffer_size is too large"),
-        "i64::MAX does not fit a 32-bit usize and must report overflow",
-    );
-}
+fn rejects_the_usize_boundary_with_exact_messages() {
+    const CAP_MESSAGE: &str = "buffer_size exceeds the maximum permitted size";
+    let (overflow_message, overflow_inputs) = if cfg!(target_pointer_width = "32") {
+        (
+            "buffer_size is too large",
+            [i64::from(u32::MAX) + 1, i64::MAX],
+        )
+    } else {
+        (CAP_MESSAGE, [i64::from(u32::MAX) + 1, i64::MAX])
+    };
 
-/// The exact rejection message at the 64-bit `usize` conversion boundary.
-///
-/// All three values fit a 64-bit `usize`, so the cap decides every rejection;
-/// none reaches the conversion-overflow message.
-#[cfg(target_pointer_width = "64")]
-#[test]
-fn rejects_the_64_bit_usize_boundary_with_exact_messages() {
     assert_eq!(
         checked_buffer_size(i64::from(u32::MAX)),
-        Err("buffer_size exceeds the maximum permitted size"),
-        "u32::MAX fits a 64-bit usize and must be rejected by the cap",
+        Err(CAP_MESSAGE),
+        "u32::MAX fits usize and must be rejected by the cap",
     );
-    assert_eq!(
-        checked_buffer_size(i64::from(u32::MAX) + 1),
-        Err("buffer_size exceeds the maximum permitted size"),
-        "u32::MAX plus one fits a 64-bit usize and must be rejected by the cap",
-    );
-    assert_eq!(
-        checked_buffer_size(i64::MAX),
-        Err("buffer_size exceeds the maximum permitted size"),
-        "i64::MAX fits a 64-bit usize and must be rejected by the cap",
-    );
+    for input in overflow_inputs {
+        assert_eq!(
+            checked_buffer_size(input),
+            Err(overflow_message),
+            "input {input} must report {overflow_message:?} at this target width",
+        );
+    }
 }
 
 proptest! {
