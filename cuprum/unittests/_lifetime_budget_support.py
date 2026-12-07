@@ -652,12 +652,16 @@ class _Launch:
 
     ``on_started`` is called as soon as ``start()`` returns, before any wait.
     An external watchdog can then record the child immediately, so a recipe
-    that wedges before the first wait is still externally bound.
+    that wedges before the first wait is still externally bound. A registration
+    failure in that observer settles the started handle through the ownership
+    context. ``start_timeout`` is the default wait deadline passed to
+    ``start()``, never a lifetime bound.
     """
 
     command: SafeCmd
     context: ExecutionContext
     on_started: cabc.Callable[[RunningCommand], None] | None = None
+    start_timeout: float | None = None
 
 
 async def _settle_observer_failure(handle: RunningCommand) -> None:
@@ -683,7 +687,10 @@ async def _start_launch(launch: _Launch) -> RunningCommand:
     RunningCommand
         The owned handle, before any wait begins.
     """
-    handle = await launch.command.start(context=launch.context)
+    handle = await launch.command.start(
+        context=launch.context,
+        timeout=launch.start_timeout,
+    )
     if launch.on_started is not None:
         try:
             launch.on_started(handle)
