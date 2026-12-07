@@ -39,6 +39,7 @@ from cuprum import (
     sh,
 )
 from cuprum.events import ExecEvent, TerminalOutcome
+from cuprum.sh import SignalAfterExitError
 from cuprum.unittests._lifetime_budget_support import (
     _bounded,
     _Budget,
@@ -48,6 +49,7 @@ from cuprum.unittests._lifetime_budget_support import (
     _start_launch,
 )
 from tests.helpers.lifetime_cleanup import (
+    ExternalCleanupUnavailableError,
     ExternalWatchdog,
     assert_owned_cleanup,
     loop_task_exception_recorder,
@@ -445,13 +447,14 @@ def test_inherit_expiry_leaves_a_pipe_holding_descendant(tmp_path: Path) -> None
         async def run_case() -> None:
             """Expire an INHERIT run and inspect the surviving descendant."""
             with loop_task_exception_recorder() as loop_messages:
+                handles: list[RunningCommand] = []
                 handle, expiry = await _arm_after_ready(
                     _Launch(
                         _PYTHON(*pipe_holding_child_argv(pid_file)),
                         _context(),
-                        lambda handle: guard.record(handle.pid),
+                        _recording_observer(guard, handles),
                     ),
-                    _record_descendant(pid_file, guard, "INHERIT"),
+                    _record_descendant(pid_file, guard, "INHERIT", handles),
                     _wait_for_descendant,
                     budget=_BUDGET_S,
                 )
@@ -490,13 +493,14 @@ def test_own_group_expiry_reclaims_a_pipe_holding_descendant(
                     cancel_grace=_GRACE_S,
                     process_group=ProcessGroupPolicy.OWN_GROUP,
                 )
+                handles: list[RunningCommand] = []
                 handle, expiry = await _arm_after_ready(
                     _Launch(
                         _PYTHON(*pipe_holding_child_argv(pid_file)),
                         context,
-                        lambda handle: guard.record(handle.pid),
+                        _recording_observer(guard, handles),
                     ),
-                    _record_descendant(pid_file, guard, "OWN_GROUP"),
+                    _record_descendant(pid_file, guard, "OWN_GROUP", handles),
                     _wait_for_descendant,
                     budget=_BUDGET_S,
                 )
@@ -748,8 +752,18 @@ def _record_descendant(
     pid_file: Path,
     guard: ExternalWatchdog,
     context: str,
+    handles: list[RunningCommand],
 ) -> cabc.Callable[[], cabc.Coroutine[typ.Any, typ.Any, None]]:
-    """Return a readiness step that records the descendant with the guard."""
+    """Return a readiness step that records the descendant with the guard.
+
+    If no identity-safe handle can be retained for the descendant, the direct
+    child is asked to reclaim its own descendant before the failure propagates.
+
+    Returns
+    -------
+    cabc.Callable[[], cabc.Coroutine[typ.Any, typ.Any, None]]
+        The readiness coroutine that records the descendant.
+    """
 
     def read_and_record() -> None:
         """Read the descendant's pid file and register it in this worker."""
@@ -762,9 +776,40 @@ def _record_descendant(
 
     async def ready() -> None:
         """Wait for the descendant to be recorded by the worker."""
-        await asyncio.to_thread(read_and_record)
+        try:
+            await asyncio.to_thread(read_and_record)
+        except ExternalCleanupUnavailableError:
+            await _reclaim_descendant(handles)
+            raise
 
     return ready
+
+
+async def _reclaim_descendant(handles: list[RunningCommand]) -> None:
+    """Ask the direct child to kill and reap its descendant via ``SIGUSR1``.
+
+    The child is the descendant's own parent, so the kill inside it cannot
+    address a recycled PID. The signal is best-effort: a child that has already
+    exited has no descendant left to reclaim through this route.
+    """
+    if not handles:
+        return
+    with contextlib.suppress(SignalAfterExitError):
+        await handles[0].signal(signal.SIGUSR1)
+
+
+def _recording_observer(
+    guard: ExternalWatchdog,
+    handles: list[RunningCommand],
+) -> cabc.Callable[[RunningCommand], None]:
+    """Return an observer that records the direct child and keeps its handle."""
+
+    def observe(handle: RunningCommand) -> None:
+        """Keep the handle and record its child with the guard."""
+        handles.append(handle)
+        guard.record(handle.pid)
+
+    return observe
 
 
 async def _wait_for_descendant() -> None:

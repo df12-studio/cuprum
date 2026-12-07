@@ -153,10 +153,22 @@ _GRANDCHILD_SOURCE = "; ".join((
 
 # The parent spawns the grandchild and then blocks. It passes its own stdout
 # and stderr straight through, which is what leaves the grandchild holding the
-# pipe after the parent is gone.
-_PARENT_SOURCE = "; ".join((
-    "import subprocess, sys, time",
-    "subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2]])",
+# pipe after the parent is gone. SIGUSR1 is a reclaim request for the case
+# where the test cannot retain an identity-safe handle for the grandchild: the
+# parent is the grandchild's own parent, so it can kill and reap it without any
+# recycled-PID risk, then exits.
+_PARENT_SOURCE = "\n".join((
+    "import os, signal, subprocess, sys, time",
+    "",
+    "child = subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2]])",
+    "",
+    "def _reclaim(*_args):",
+    "    if child.poll() is None:",
+    "        child.kill()",
+    "    child.wait()",
+    "    os._exit(0)",
+    "",
+    "signal.signal(signal.SIGUSR1, _reclaim)",
     f"time.sleep({_BLOCK_SECONDS})",
 ))
 
@@ -168,7 +180,9 @@ def pipe_holding_child_argv(
 
     The child spawns a grandchild that inherits the run's stdout and stderr and
     ignores ``SIGTERM``, so the grandchild owns the write ends of those pipes
-    and no signal aimed at the direct child can dislodge it.
+    and no signal aimed at the direct child can dislodge it. ``SIGUSR1`` asks
+    the child to kill and reap the grandchild before exiting, giving a caller
+    that lost its identity-safe handle a parentage-based reclaim path.
 
     Parameters
     ----------

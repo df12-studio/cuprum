@@ -21,14 +21,16 @@ import pytest
 from cuprum import ExecutionContext, ProcessGroupPolicy
 from cuprum.unittests._lifetime_budget_support import _Launch, _start_launch
 from cuprum.unittests.test_running_command_lifetime_budget import (
-    _arm_after_ready,
     _BUDGET_S,
-    _child,
-    _context,
     _EXTERNAL_BOUND_S,
     _GRACE_S,
     _PYTHON,
+    _SHORT_CHILD,
+    _arm_after_ready,
+    _child,
+    _context,
     _record_descendant,
+    _recording_observer,
     _wait_for_descendant,
 )
 from tests.helpers.lifetime_cleanup import (
@@ -105,6 +107,56 @@ def test_a_failed_child_registration_settles_the_started_child(
         asyncio.run(run_case())
 
 
+def test_a_failed_inherit_descendant_registration_reclaims_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An INHERIT descendant is reclaimed by its own parent on failure."""
+    pid_file = tmp_path / "grandchild.pid"
+    real_open = os.pidfd_open
+    opened: list[int] = []
+
+    def first_only(pid: int, *flags: int) -> int:
+        """Admit one registration handle, then refuse the next."""
+        if flags:
+            return int(real_open(pid, *flags))
+        if opened:
+            raise OSError(errno.EMFILE, "too many open files")
+        descriptor = int(real_open(pid))
+        opened.append(pid)
+        return descriptor
+
+    monkeypatch.setattr(os, "pidfd_open", first_only)
+    with ExternalWatchdog(_EXTERNAL_BOUND_S, context="failed INHERIT") as guard:
+
+        async def run_case() -> None:
+            """Fail descendant registration and inspect the reclaimed child."""
+            with loop_task_exception_recorder() as loop_messages:
+                handles: list[RunningCommand] = []
+                with pytest.raises(
+                    ExternalCleanupUnavailableError, match="cannot open"
+                ):
+                    await _arm_after_ready(
+                        _Launch(
+                            _PYTHON(*pipe_holding_child_argv(pid_file)),
+                            _context(),
+                            _recording_observer(guard, handles),
+                        ),
+                        _record_descendant(pid_file, guard, "INHERIT", handles),
+                        _wait_for_descendant,
+                        budget=_BUDGET_S,
+                    )
+                descendant = wait_for_pid_file(pid_file, seconds=5, context="INHERIT")
+                assert handles, "the direct child must have been recorded"
+                direct = handles[0].pid
+                assert direct is not None, "the child must report a PID"
+                wait_for_process_death(direct)
+                wait_for_process_death(descendant, context="INHERIT reclaim")
+                assert_owned_cleanup(loop_messages)
+
+        asyncio.run(run_case())
+
+
 def test_a_failed_descendant_registration_settles_the_owned_group(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -125,22 +177,16 @@ def test_a_failed_descendant_registration_settles_the_owned_group(
         return descriptor
 
     monkeypatch.setattr(os, "pidfd_open", first_only)
-    started: list[int] = []
     context = ExecutionContext(
         cancel_grace=_GRACE_S,
         process_group=ProcessGroupPolicy.OWN_GROUP,
     )
     with ExternalWatchdog(_EXTERNAL_BOUND_S, context="failed descendant") as guard:
 
-        def observer(handle: RunningCommand) -> None:
-            """Remember and register the direct child."""
-            assert handle.pid is not None, "the child must report a PID"
-            started.append(handle.pid)
-            guard.record(handle.pid)
-
         async def run_case() -> None:
             """Fail descendant registration and inspect the settled group."""
             with loop_task_exception_recorder() as loop_messages:
+                handles: list[RunningCommand] = []
                 with pytest.raises(
                     ExternalCleanupUnavailableError, match="cannot open"
                 ):
@@ -148,15 +194,17 @@ def test_a_failed_descendant_registration_settles_the_owned_group(
                         _Launch(
                             _PYTHON(*pipe_holding_child_argv(pid_file)),
                             context,
-                            observer,
+                            _recording_observer(guard, handles),
                         ),
-                        _record_descendant(pid_file, guard, "OWN_GROUP"),
+                        _record_descendant(pid_file, guard, "OWN_GROUP", handles),
                         _wait_for_descendant,
                         budget=_BUDGET_S,
                     )
                 descendant = wait_for_pid_file(pid_file, seconds=5, context="OWN_GROUP")
-                assert started, "the direct child must have been registered"
-                wait_for_process_death(started[0])
+                assert handles, "the direct child must have been registered"
+                direct = handles[0].pid
+                assert direct is not None, "the child must report a PID"
+                wait_for_process_death(direct)
                 wait_for_process_death(descendant, context="owned-group teardown")
                 assert_owned_cleanup(loop_messages)
 
