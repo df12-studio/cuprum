@@ -302,6 +302,7 @@ def test_a_failed_child_registration_settles_the_started_child(
     real_open = os.pidfd_open
 
     def refusing_open(pid: int, *flags: int) -> int:
+        """Refuse registration handles while letting asyncio's probe through."""
         if flags:
             return int(real_open(pid, *flags))
         raise OSError(errno.EMFILE, "too many open files")
@@ -346,6 +347,7 @@ def test_a_failed_descendant_registration_settles_the_owned_group(
     opened: list[int] = []
 
     def first_only(pid: int, *flags: int) -> int:
+        """Admit one registration handle, then refuse the next."""
         if flags:
             return int(real_open(pid, *flags))
         if opened:

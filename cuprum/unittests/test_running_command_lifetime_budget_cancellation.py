@@ -604,7 +604,12 @@ class _StubCommand:
         """Return *handle* from every start."""
         self._handle = handle
 
-    async def start(self, *, context: ExecutionContext) -> RunningCommand:
+    async def start(
+        self,
+        *,
+        context: ExecutionContext,
+        timeout: float | None = None,  # ruff: ignore[async-function-with-timeout] - mirrors SafeCmd.start
+    ) -> RunningCommand:
         """Return the prepared handle, ignoring the execution context."""
         return self._handle
 

@@ -123,7 +123,12 @@ class _DelayedStartCommand:
         self._recorded = recorded
         self._enter_advance = enter_advance
 
-    async def start(self, *, context: ExecutionContext) -> _ExpiringHandle:
+    async def start(
+        self,
+        *,
+        context: ExecutionContext,
+        timeout: float | None = None,  # ruff: ignore[async-function-with-timeout] - mirrors SafeCmd.start
+    ) -> _ExpiringHandle:
         """Charge *delay* to the clock, then return the handle."""
         self._clock.advance(self._delay)
         return _ExpiringHandle(
