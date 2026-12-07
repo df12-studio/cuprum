@@ -41,7 +41,7 @@ def assert_rejected_before_zip(
         msg = "the preflight rejection must precede ZipFile construction"
         raise AssertionError(msg)
 
-    monkeypatch.setattr("benchmarks._artefact_archive._open_zip", fail_zip)
+    monkeypatch.setattr(zipfile, "ZipFile", fail_zip)
     with pytest.raises(case.error, match=case.match):
         extract_artefact_archive(
             archive_bytes=case.archive_bytes,

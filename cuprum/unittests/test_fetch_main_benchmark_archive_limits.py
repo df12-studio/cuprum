@@ -7,6 +7,7 @@ limit across members, a member-count limit, and cleanup of partial outputs.
 
 from __future__ import annotations
 
+import errno
 import typing as typ
 import zipfile
 
@@ -84,24 +85,6 @@ def test_extract_counts_directory_entries_in_the_declared_size(
         limits=_limits(max_member_bytes=1024, max_total_bytes=4096),
         match="exceeding the limit of 1024",
     )
-
-
-def test_extract_rejects_archive_with_too_many_members(
-    tmp_path: pth.Path,
-) -> None:
-    """An archive declaring more entries than the ceiling is rejected."""
-    archive_bytes = _zip_bytes({f"part-{index}.json": b"{}" for index in range(3)})
-
-    with pytest.raises(ValueError, match="exceeding the limit of 2"):
-        extract_artefact_archive(
-            archive_bytes=archive_bytes,
-            output_dir=tmp_path / "output",
-            limits=ArchiveLimits(
-                max_member_bytes=1024,
-                max_total_bytes=1024,
-                max_members=2,
-            ),
-        )
 
 
 def test_extract_rejects_excess_members_before_constructing_the_zip(
@@ -190,7 +173,7 @@ def test_extract_removes_partial_outputs_after_a_write_failure(
     })
     output_dir = tmp_path / "output"
 
-    with pytest.raises(OSError, match=r"File exists|directory|denied"):
+    with pytest.raises(FileExistsError) as excinfo:
         extract_artefact_archive(
             archive_bytes=archive_bytes,
             output_dir=output_dir,
@@ -200,6 +183,10 @@ def test_extract_removes_partial_outputs_after_a_write_failure(
                 max_members=10,
             ),
         )
+
+    assert excinfo.value.errno == errno.EEXIST, (
+        "the staging path must collide with the earlier file member"
+    )
 
     assert not published_names(output_dir), (
         "cleanup must remove the written child and the blocking directory"
@@ -219,7 +206,7 @@ def test_extract_accepts_a_multi_chunk_member_within_both_budgets(
         output_dir=output_dir,
         limits=ArchiveLimits(
             max_member_bytes=2 * 1024 * 1024,
-            max_total_bytes=4 * 1024 * 1024,
+            max_total_bytes=len(member_bytes),
             max_members=10,
         ),
     )
