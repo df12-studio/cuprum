@@ -156,19 +156,31 @@ _GRANDCHILD_SOURCE = "; ".join((
 # pipe after the parent is gone. SIGUSR1 is a reclaim request for the case
 # where the test cannot retain an identity-safe handle for the grandchild: the
 # parent is the grandchild's own parent, so it can kill and reap it without any
-# recycled-PID risk, then exits.
+# recycled-PID risk. The handler is installed and the signal blocked before the
+# spawn, so a request cannot arrive before the Popen it must reclaim exists;
+# the acknowledgement file is written only after the reap, so the caller can
+# wait for it before terminating the parent.
 _PARENT_SOURCE = "\n".join((
-    "import os, signal, subprocess, sys, time",
+    "import os, pathlib, signal, subprocess, sys, time",
     "",
-    "child = subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2]])",
+    "holder = []",
     "",
     "def _reclaim(*_args):",
-    "    if child.poll() is None:",
-    "        child.kill()",
-    "    child.wait()",
+    "    child = holder[0] if holder else None",
+    "    if child is not None:",
+    "        if child.poll() is None:",
+    "            child.kill()",
+    "        child.wait()",
+    "    ack = pathlib.Path(sys.argv[2] + '.reclaimed')",
+    "    staged = ack.parent / (ack.name + '.part')",
+    "    staged.write_text('reclaimed')",
+    "    os.replace(staged, ack)",
     "    os._exit(0)",
     "",
+    "signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGUSR1})",
     "signal.signal(signal.SIGUSR1, _reclaim)",
+    "holder.append(subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2]]))",
+    "signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGUSR1})",
     f"time.sleep({_BLOCK_SECONDS})",
 ))
 
@@ -181,8 +193,10 @@ def pipe_holding_child_argv(
     The child spawns a grandchild that inherits the run's stdout and stderr and
     ignores ``SIGTERM``, so the grandchild owns the write ends of those pipes
     and no signal aimed at the direct child can dislodge it. ``SIGUSR1`` asks
-    the child to kill and reap the grandchild before exiting, giving a caller
-    that lost its identity-safe handle a parentage-based reclaim path.
+    the child to kill and reap the grandchild before exiting; it writes
+    ``<pid_file>.reclaimed`` only after the reap, giving a caller that lost its
+    identity-safe handle a parentage-based reclaim path with an acknowledgement
+    it can wait for.
 
     Parameters
     ----------

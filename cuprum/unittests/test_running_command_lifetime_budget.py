@@ -20,9 +20,6 @@ cannot stop a blocked child there without risking a recycled PID.
 from __future__ import annotations
 
 import asyncio
-import contextlib
-import os
-import signal
 import sys
 import time
 import typing as typ
@@ -31,7 +28,6 @@ import pytest
 
 from cuprum import (
     ExecutionContext,
-    ProcessGroupPolicy,
     Program,
     ProgramCatalogue,
     TimeoutExpired,
@@ -39,7 +35,6 @@ from cuprum import (
     sh,
 )
 from cuprum.events import ExecEvent, TerminalOutcome
-from cuprum.sh import SignalAfterExitError
 from cuprum.unittests._lifetime_budget_support import (
     _bounded,
     _Budget,
@@ -49,7 +44,6 @@ from cuprum.unittests._lifetime_budget_support import (
     _start_launch,
 )
 from tests.helpers.lifetime_cleanup import (
-    ExternalCleanupUnavailableError,
     ExternalWatchdog,
     assert_owned_cleanup,
     loop_task_exception_recorder,
@@ -57,10 +51,8 @@ from tests.helpers.lifetime_cleanup import (
     pidfds_available,
 )
 from tests.helpers.timeouts import (
-    pipe_holding_child_argv,
     process_is_running,
     stubborn_child_argv,
-    wait_for_pid_file,
     wait_for_process_death,
 )
 
@@ -432,89 +424,6 @@ def test_a_stubborn_child_is_escalated_and_reported_as_killed(
         asyncio.run(run_case())
 
 
-def test_inherit_expiry_leaves_a_pipe_holding_descendant(tmp_path: Path) -> None:
-    """``INHERIT`` stops the direct child and leaves its descendant behind.
-
-    That is the documented containment limit rather than a leak the recipe can
-    fix: no process group is signalled, so a descendant holding the inherited
-    pipes survives. The case asserts the survivor explicitly and then kills it,
-    so the external watchdog and the leak check can still insist the direct
-    child and the run's own tasks are gone.
-    """
-    pid_file = tmp_path / "grandchild.pid"
-    with ExternalWatchdog(_EXTERNAL_BOUND_S, context="INHERIT descendant") as guard:
-
-        async def run_case() -> None:
-            """Expire an INHERIT run and inspect the surviving descendant."""
-            with loop_task_exception_recorder() as loop_messages:
-                handles: list[RunningCommand] = []
-                handle, expiry = await _arm_after_ready(
-                    _Launch(
-                        _PYTHON(*pipe_holding_child_argv(pid_file)),
-                        _context(),
-                        _recording_observer(guard, handles),
-                    ),
-                    _record_descendant(pid_file, guard, "INHERIT", handles),
-                    _wait_for_descendant,
-                    budget=_BUDGET_S,
-                )
-                descendant = wait_for_pid_file(pid_file, seconds=5, context="INHERIT")
-                assert expiry is not None
-                recorded = handle.result
-                assert recorded is not None, "the stopped child must be recorded"
-                assert recorded.exit_code in _STOPPED
-                assert process_is_running(descendant), (
-                    "INHERIT signals no group, so the pipe-holding descendant "
-                    "survives; this is the documented limit, not a clean teardown"
-                )
-                assert_owned_cleanup(loop_messages)
-                _kill_descendant(descendant)
-                wait_for_process_death(descendant)
-
-        asyncio.run(run_case())
-
-
-def test_own_group_expiry_reclaims_a_pipe_holding_descendant(
-    tmp_path: Path,
-) -> None:
-    """``OWN_GROUP`` reaches a descendant that stayed in the child's group.
-
-    The same child as the ``INHERIT`` case is spawned as a group leader, so the
-    expiry's escalation reaches the descendant and the drain does not have to
-    wait out the pipe.
-    """
-    pid_file = tmp_path / "grandchild.pid"
-    with ExternalWatchdog(_EXTERNAL_BOUND_S, context="OWN_GROUP descendant") as guard:
-
-        async def run_case() -> None:
-            """Expire an OWN_GROUP run and inspect the reclaimed descendant."""
-            with loop_task_exception_recorder() as loop_messages:
-                context = ExecutionContext(
-                    cancel_grace=_GRACE_S,
-                    process_group=ProcessGroupPolicy.OWN_GROUP,
-                )
-                handles: list[RunningCommand] = []
-                handle, expiry = await _arm_after_ready(
-                    _Launch(
-                        _PYTHON(*pipe_holding_child_argv(pid_file)),
-                        context,
-                        _recording_observer(guard, handles),
-                    ),
-                    _record_descendant(pid_file, guard, "OWN_GROUP", handles),
-                    _wait_for_descendant,
-                    budget=_BUDGET_S,
-                )
-                descendant = wait_for_pid_file(pid_file, seconds=5, context="OWN_GROUP")
-                assert expiry is not None
-                recorded = handle.result
-                assert recorded is not None, "the stopped child must be recorded"
-                assert recorded.exit_code in _STOPPED
-                wait_for_process_death(descendant, context="owned-group teardown")
-                assert_owned_cleanup(loop_messages)
-
-        asyncio.run(run_case())
-
-
 def test_a_zero_budget_expires_deterministically(tmp_path: Path) -> None:
     """An already-elapsed budget stops the child without waiting for readiness."""
     marker = tmp_path / "ready"
@@ -746,81 +655,6 @@ def test_an_explicit_wait_timeout_replaces_a_zero_default(tmp_path: Path) -> Non
                 wait_for_process_death(handle.pid)
 
         asyncio.run(run_case())
-
-
-def _record_descendant(
-    pid_file: Path,
-    guard: ExternalWatchdog,
-    context: str,
-    handles: list[RunningCommand],
-) -> cabc.Callable[[], cabc.Coroutine[typ.Any, typ.Any, None]]:
-    """Return a readiness step that records the descendant with the guard.
-
-    If no identity-safe handle can be retained for the descendant, the direct
-    child is asked to reclaim its own descendant before the failure propagates.
-
-    Returns
-    -------
-    cabc.Callable[[], cabc.Coroutine[typ.Any, typ.Any, None]]
-        The readiness coroutine that records the descendant.
-    """
-
-    def read_and_record() -> None:
-        """Read the descendant's pid file and register it in this worker."""
-        descendant = wait_for_pid_file(
-            pid_file,
-            seconds=10,
-            context=f"{context} descendant",
-        )
-        guard.record(descendant, owned=False)
-
-    async def ready() -> None:
-        """Wait for the descendant to be recorded by the worker."""
-        try:
-            await asyncio.to_thread(read_and_record)
-        except ExternalCleanupUnavailableError:
-            await _reclaim_descendant(handles)
-            raise
-
-    return ready
-
-
-async def _reclaim_descendant(handles: list[RunningCommand]) -> None:
-    """Ask the direct child to kill and reap its descendant via ``SIGUSR1``.
-
-    The child is the descendant's own parent, so the kill inside it cannot
-    address a recycled PID. The signal is best-effort: a child that has already
-    exited has no descendant left to reclaim through this route.
-    """
-    if not handles:
-        return
-    with contextlib.suppress(SignalAfterExitError):
-        await handles[0].signal(signal.SIGUSR1)
-
-
-def _recording_observer(
-    guard: ExternalWatchdog,
-    handles: list[RunningCommand],
-) -> cabc.Callable[[RunningCommand], None]:
-    """Return an observer that records the direct child and keeps its handle."""
-
-    def observe(handle: RunningCommand) -> None:
-        """Keep the handle and record its child with the guard."""
-        handles.append(handle)
-        guard.record(handle.pid)
-
-    return observe
-
-
-async def _wait_for_descendant() -> None:
-    """Block until the composition cancels this interaction."""
-    await asyncio.Event().wait()
-
-
-def _kill_descendant(pid: int) -> None:
-    """Kill a descendant the documented containment limit leaves behind."""
-    with contextlib.suppress(ProcessLookupError):
-        os.kill(pid, signal.SIGKILL)
 
 
 def test_remaining_budget_floors_at_zero() -> None:

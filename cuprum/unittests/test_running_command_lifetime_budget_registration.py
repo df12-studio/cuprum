@@ -29,6 +29,8 @@ from cuprum.unittests.test_running_command_lifetime_budget import (
     _arm_after_ready,
     _child,
     _context,
+)
+from cuprum.unittests.test_running_command_lifetime_budget_descendants import (
     _record_descendant,
     _recording_observer,
     _wait_for_descendant,
@@ -147,6 +149,11 @@ def test_a_failed_inherit_descendant_registration_reclaims_it(
                         budget=_BUDGET_S,
                     )
                 descendant = wait_for_pid_file(pid_file, seconds=5, context="INHERIT")
+                ack = pid_file.with_name(pid_file.name + ".reclaimed")
+                assert ack.exists(), (
+                    "the child must acknowledge the reclaim before the parent "
+                    "is terminated"
+                )
                 assert handles, "the direct child must have been recorded"
                 direct = handles[0].pid
                 assert direct is not None, "the child must report a PID"
