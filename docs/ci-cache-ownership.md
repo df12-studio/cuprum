@@ -399,18 +399,24 @@ hit rate alone does not satisfy it.
 The gate is evaluated per family from ordinary CI activity. No family is
 adopted by the change that introduced this record.
 
-| Family         | Decision       | Owner  | Review date | Evidence | Rollback                       |
-| -------------- | -------------- | ------ | ----------- | -------- | ------------------------------ |
-| `py3.12-debug` | Not adopted    | leynos | 22 Nov 2026 | None yet | None; the archive is unchanged |
-| `py3.14-debug` | Not adopted    | leynos | 22 Nov 2026 | None yet | None; the archive is unchanged |
-| `py3.15-debug` | Not adopted    | leynos | 22 Nov 2026 | None yet | None; the archive is unchanged |
-| `py3.13-debug` | Not adopted    | leynos | 22 Nov 2026 | None yet | None; the archive is unchanged |
-| `py3.13-lint`  | Inventory only | leynos | 22 Nov 2026 | None yet | None; the archive is unchanged |
+| Family                                   | Decision       | Owner  | Review date | Evidence | Rollback                       |
+| ---------------------------------------- | -------------- | ------ | ----------- | -------- | ------------------------------ |
+| `py3.13-debug` (hosted `typecheck-test`) | Not adopted    | leynos | 22 Nov 2026 | None yet | None; the archive is unchanged |
+| `py3.14-debug`                           | Not adopted    | leynos | 22 Nov 2026 | None yet | None; the archive is unchanged |
+| `py3.15-debug`                           | Not adopted    | leynos | 22 Nov 2026 | None yet | None; the archive is unchanged |
+| `py3.13-debug` (`extension-tests`)       | Not adopted    | leynos | 22 Nov 2026 | None yet | None; the archive is unchanged |
+| `py3.13-lint`                            | Inventory only | leynos | 22 Nov 2026 | None yet | None; the archive is unchanged |
 
 _Table 5: The experiment's decisions at this revision. "None yet" is a
 statement about this change, not about the repository's history: the
 instrumentation that produces the evidence lands with this record, so no
 comparable control/candidate pair exists at the review date._
+
+The runner-placement and runner-selection contract tests were deleted under the
+CI programme's no-text-pinning waiver (December 2026): they pinned runner
+labels and expression text, not behaviour. The required context
+`Typecheck and test (Python 3.12)` no longer exists, because the 3.12 suite
+runs in the `coverage` job, and the ruleset was updated to match.
 
 Reasons, per family:
 

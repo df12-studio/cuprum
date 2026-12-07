@@ -5,7 +5,7 @@ own every cache they depend on. Neither property is exercised by ordinary
 tests: a workflow that silently moves back to a GitHub-hosted label, or grows a
 second owner for `~/.cargo/registry`, still passes every functional suite. The
 manifests below are therefore the declared intent, and the tests in
-``tests/test_ci_runner_placement.py`` and ``tests/test_ci_cache_ownership.py``
+``tests/test_ci_cache_ownership.py`` and the compiler-cache suites
 read the workflows back against them through ``tests/helpers/ci_workflows.py``.
 """
 

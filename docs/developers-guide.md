@@ -361,11 +361,11 @@ key and its restore-key prefix as environment values. A restore and its save
 cannot disagree, and the rendered key is printed into the run summary so any
 miss can be explained from the run alone.
 
-| Key family | Paths                                                                                        | Key inputs                                                                                                                          | Writer                                                        |
-| ---------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| `cargo-`   | `~/.cargo/registry`, `~/.cargo/git`                                                          | generation, OS, arch, runner environment, hash of `rust/Cargo.lock` and `rust/rust-toolchain.toml`                                  | `extension-tests`                                             |
-| `tool-`    | `~/.cargo/bin`, `~/.local/bin`, `~/.cache/uv`, `~/.local/share/uv`, `.uv-cache`, `.uv-tools` | the above plus Ubuntu release, Python version, nextest pin, hash of `uv.lock`, `pyproject.toml`, `Makefile`, and the sccache action | `typecheck-test` (3.12, 3.14, 3.15), `extension-tests` (3.13) |
-| `sccache-` | `~/.cache/sccache`                                                                           | generation, OS, arch, runner environment, Ubuntu release, run identifier                                                            | `typecheck-test`, `lint-test`, and the other compiling jobs   |
+| Key family | Paths                                                                                        | Key inputs                                                                                                                          | Writer                                                                                    |
+| ---------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `cargo-`   | `~/.cargo/registry`, `~/.cargo/git`                                                          | generation, OS, arch, runner environment, hash of `rust/Cargo.lock` and `rust/rust-toolchain.toml`                                  | `extension-tests`                                                                         |
+| `tool-`    | `~/.cargo/bin`, `~/.local/bin`, `~/.cache/uv`, `~/.local/share/uv`, `.uv-cache`, `.uv-tools` | the above plus Ubuntu release, Python version, nextest pin, hash of `uv.lock`, `pyproject.toml`, `Makefile`, and the sccache action | `typecheck-test` (3.13, 3.14, 3.15), `coverage-main.yml` (3.12), `extension-tests` (3.13) |
+| `sccache-` | `~/.cache/sccache`                                                                           | generation, OS, arch, runner environment, Ubuntu release, run identifier                                                            | `typecheck-test`, `lint-test`, and the other compiling jobs                               |
 
 Compiler-cache writers remove the unused preinstalled Android SDK and .NET
 installation before their first cache operation. The cleanup step in
@@ -602,20 +602,21 @@ deduplication had just reduced to a typechecker.
 
 Every job that compiles Rust installs the wrapper and reports its counters:
 `lint-test`, `extension-tests`, `coverage`, `benchmark-ratchet`,
-`coverage-upload`, and every `typecheck-test` leg. The matrix has no 3.13 leg:
-the coverage job runs that interpreter's suite and `extension-tests` runs its
-`make typecheck`, so no leg is gated by `python-suite`, and every leg compiles
-on every event. A job that installs sccache and then reports zero compile
-requests looks exactly like one whose `RUSTC_WRAPPER` never reached the
-compiler, which is a failure this repository has already had, and a leftover
-`matrix.python-suite` guard would now skip its step outright, because no leg
-declares the key. Each job zeroes the counters before its build and writes
-`sccache --show-stats`, plus the JSON form, into the step summary afterwards.
-The probe is not masked with `|| true`: a compiler cache that cannot report is
-a broken compiler cache, and a job reporting zero compile requests is a failed
-integration rather than a cold cache. Run 33748907011 recorded exactly that for
-`lint-test`, whose wrapper never reached the clippy and Whitaker builds; it now
-uses the same checksum-verified installer as the rest.
+`coverage-upload`, and every `typecheck-test` leg. The matrix runs 3.13, 3.14
+and 3.15 on hosted runners; the 3.12 suite runs in the `coverage` job and
+`extension-tests` runs the native boundary on 3.13, so no leg is gated by
+`python-suite`, and every leg compiles on every event. A job that installs
+sccache and then reports zero compile requests looks exactly like one whose
+`RUSTC_WRAPPER` never reached the compiler, which is a failure this repository
+has already had, and a leftover `matrix.python-suite` guard would now skip its
+step outright, because no leg declares the key. Each job zeroes the counters
+before its build and writes `sccache --show-stats`, plus the JSON form, into
+the step summary afterwards. The probe is not masked with `|| true`: a compiler
+cache that cannot report is a broken compiler cache, and a job reporting zero
+compile requests is a failed integration rather than a cold cache. Run
+33748907011 recorded exactly that for `lint-test`, whose wrapper never reached
+the clippy and Whitaker builds; it now uses the same checksum-verified
+installer as the rest.
 
 Cuprum's Ubicloud cache listing was empty before this migration, because
 `benchmark-ratchet` was its only Ubicloud job. Check the first `main` run's
@@ -1159,11 +1160,14 @@ workflow) and reports each defect, and
 `tests/test_ci_test_coverage_overlap.py::test_the_coverage_thread_budget_is_the_billed_vcpu_count`
 enforces the rule for both workflows.
 
-pytest stays serial. `PYTEST_WORKERS` defaults to `0` and the coverage action
-runs with `pytest-workers: ''`, because the batches compile and reuse the same
-Cargo target directory and xdist workers would contend on one build lock rather
-than overlap. `-n auto` is rejected outright: it reads the host's core count,
-not the two cores the job is billed for.
+The coverage gate's pytest stays serial. `PYTEST_WORKERS` defaults to `0` and
+the coverage action runs with `pytest-workers: ''`, because the batches compile
+and reuse the same Cargo target directory and xdist workers would contend on
+one build lock rather than overlap. `-n auto` is rejected there: it reads the
+host's core count, not the two cores the job is billed for. The hosted
+`typecheck-test` matrix is different: it runs `make develop` once, so the build
+is finished before any worker starts, and then
+`make test-python PYTEST_WORKERS=auto`.
 
 Codegen selection stays per job. Every gate uses the LLVM backend unless an
 invocation opts in to Cranelift. The coverage gate cannot use Cranelift,
@@ -4099,6 +4103,20 @@ through unchanged, and Cargo uses every core when it is unset. Set
 `--test-threads` and the `cargo test` fallback takes after `--`.
 `BUILD_JOBS=-jN` is appended verbatim to the Rust test commands and no longer
 sets `CARGO_BUILD_JOBS` or `RAYON_NUM_THREADS`.
+
+`PYTEST_EXTRA_DESELECT` (empty by default) is appended to the grouped pytest
+command. The hosted `typecheck-test` matrix sets it to
+`--deselect=cuprum/unittests/test_pipeline.py`, because that module aborts the
+interpreter when the native extension is installed (issue #124); the `coverage`
+job runs it without an extension.
+
+Before `make develop`, the matrix runs
+`rustup toolchain install --profile minimal` inside `rust/`. The
+`rust/rust-toolchain.toml` file names `rust-analyzer`, which the setup action
+does not install, and several xdist workers would otherwise each ask rustup for
+it at once and corrupt one another's install. The hosted legs also install the
+pinned `mold` and dev-fast toolchain through `.github/actions/setup-dev-fast`
+before `make develop`.
 
 ## Tracing adapter span lifecycle
 
@@ -7787,13 +7805,13 @@ The short version is:
   handling, subprocess safety, and selected readability checks.
 - Pylint runs under PyPy so that the third tier is isolated from the project
   virtual environment and matches the lint approach used by `leynos/episodic`.
-- `$(PYLINT)` uses vanilla `python -m pylint --jobs=1` in an isolated PyPy
+- `$(PYLINT)` uses vanilla `python -m pylint --jobs=0` in an isolated PyPy
   tool environment seeded from the checksum-verified binary above. It pins
   Pylint with `--from 'pylint==$(PYLINT_VERSION)'` and Astroid with
   `--with 'astroid==$(ASTROID_VERSION)'`, currently 4.0.9 and 4.0.4, and
   verifies PyPy 8.0.0, Python 3.12, and both package versions before analysing
-  source. One worker is used deliberately, so the pass is reproducible and its
-  resource use stays bounded on shared builders.
+  source. Pylint takes every available core, so the pass finishes sooner on the
+  billed runner.
 - `$(DF12_PYLINT)` keeps its own `PYLINTHOME` under CPython 3.14, so the two
   Pylint passes never share cache state.
 - `$(DF12_PYLINT)` enables every message shipped by
