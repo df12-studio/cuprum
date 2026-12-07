@@ -32,8 +32,8 @@ from tests.helpers.ci_runners import (
     steps,
 )
 from tests.helpers.ci_shared_actions import (
-    GENERATE_COVERAGE_GUARDED_REVISIONS,
     SHARED_ACTIONS_PREFIX,
+    assert_generate_coverage_guarded_pin,
     uses_shared_action,
 )
 from tests.helpers.ci_workflows import workflow_document
@@ -53,20 +53,6 @@ PULL_REQUEST_LANE = ("ci.yml", "coverage")
 MAIN = "refs/heads/main"
 
 
-def _assert_guarded_coverage_pin(uses: object) -> None:
-    """Assert the coverage action pin is a reviewed, guarded revision."""
-    assert uses_shared_action(uses, GENERATE_COVERAGE), (
-        f"the coverage step must pin {GENERATE_COVERAGE} to a full commit SHA"
-    )
-    assert isinstance(uses, str), "the coverage step must name a string action"
-    revision = uses.rsplit("@", 1)[-1]
-    assert revision in GENERATE_COVERAGE_GUARDED_REVISIONS, (
-        f"generate-coverage is pinned at unreviewed revision {revision}; append "
-        "it to GENERATE_COVERAGE_GUARDED_REVISIONS after confirming the "
-        "baseline-publication guard"
-    )
-
-
 def _coverage_step(workflow_name: str, job_name: str) -> Step:
     """Return the single shared-coverage step of a job."""
     matches = [
@@ -79,7 +65,7 @@ def _coverage_step(workflow_name: str, job_name: str) -> Step:
         f"once, found {len(matches)}"
     )
     step = matches[0]
-    _assert_guarded_coverage_pin(step.get("uses"))
+    assert_generate_coverage_guarded_pin(step.get("uses"), GENERATE_COVERAGE)
     return step
 
 
@@ -401,4 +387,4 @@ def test_an_unreviewed_coverage_revision_is_rejected() -> None:
     unreviewed = "0" * 40
     uses = f"{SHARED_ACTIONS_PREFIX}{GENERATE_COVERAGE}@{unreviewed}"
     with pytest.raises(AssertionError, match="unreviewed revision"):
-        _assert_guarded_coverage_pin(uses)
+        assert_generate_coverage_guarded_pin(uses, GENERATE_COVERAGE)

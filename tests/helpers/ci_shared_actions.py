@@ -42,3 +42,31 @@ def uses_shared_action(uses: object, action: str) -> bool:
         and uses.startswith(prefix)
         and _FULL_SHA.fullmatch(uses.removeprefix(prefix)) is not None
     )
+
+
+def assert_generate_coverage_guarded_pin(uses: object, action: str) -> None:
+    """Assert a coverage-action pin is a reviewed, guarded revision.
+
+    Parameters
+    ----------
+    uses : object
+        The workflow step's ``uses`` value.
+    action : str
+        The bare coverage action name.
+
+    Raises
+    ------
+    AssertionError
+        If ``uses`` is not a full-SHA pin of ``action``, or the revision is not
+        in ``GENERATE_COVERAGE_GUARDED_REVISIONS``.
+    """
+    assert uses_shared_action(uses, action), (
+        f"the coverage step must pin {action} to a full commit SHA"
+    )
+    assert isinstance(uses, str), "the coverage step must name a string action"
+    revision = uses.rsplit("@", 1)[-1]
+    assert revision in GENERATE_COVERAGE_GUARDED_REVISIONS, (
+        f"{action} is pinned at unreviewed revision {revision}; append it to "
+        "GENERATE_COVERAGE_GUARDED_REVISIONS after confirming the "
+        "baseline-publication guard"
+    )
