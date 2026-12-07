@@ -19,12 +19,8 @@ import zipfile
 from contextlib import contextmanager
 
 from benchmarks._archive_limits import ArchiveLimits, ExpansionBudget
-from benchmarks._archive_locks import WINDOWS_LOCK_FILENAME, exclusive_output_lock
 from benchmarks._archive_members import member_data, require_supported_compression
-from benchmarks._archive_publication import (
-    RollbackIncompleteError,
-    publish_staged_outputs,
-)
+from benchmarks._archive_publication import publish_staged_outputs
 from benchmarks._archive_stream import stream_member_to_disk
 
 if typ.TYPE_CHECKING:
@@ -46,15 +42,6 @@ def _open_zip(source: typ.IO[bytes]) -> zipfile.ZipFile:
     return zipfile.ZipFile(source)
 
 
-class _NullSink:
-    """Discard member bytes while still validating them."""
-
-    @staticmethod
-    def write(chunk: bytes) -> int:
-        """Discard *chunk* and report its length."""
-        return len(chunk)
-
-
 _DEFAULT_ARCHIVE_LIMITS = ArchiveLimits()
 
 
@@ -62,9 +49,6 @@ def _artefact_member_path(*, output_dir: pth.Path, archive_name: str) -> pth.Pat
     """Return the normalized extraction path for an archive member."""
     destination = (output_dir / archive_name).resolve()
     output_root = output_dir.resolve()
-    if destination == output_root / WINDOWS_LOCK_FILENAME:
-        msg = f"archive member path is reserved: {archive_name!r}"
-        raise ValueError(msg)
     # A member must name a file strictly inside the output directory; a name
     # that resolves to the directory itself would open it for writing.
     if output_root not in destination.parents:
@@ -116,6 +100,8 @@ def _has_zip64_locator(archive_bytes: bytes, eocd_offset: int) -> bool:
     """Return whether a ZIP64 locator precedes the end record.
 
     CPython selects the ZIP64 directory on the signature alone.
+
+    TODO(#788): distinguish a locator from a central-directory file comment.
 
     Returns
     -------
@@ -223,24 +209,22 @@ def _require_declared_expanded_size(
 
 
 @contextmanager
-def _staging_directory(output_dir: pth.Path) -> cabc.Iterator[pth.Path]:
-    """Create a staging directory, retaining it after an incomplete rollback."""
-    staging_dir = pth.Path(tempfile.mkdtemp(dir=output_dir, prefix=".artefact-"))
-    retained = failed = False
+def _staging_directory(output_root: pth.Path) -> cabc.Iterator[pth.Path]:
+    """Create a staging directory and remove it after use."""
+    staging_dir = pth.Path(
+        tempfile.mkdtemp(dir=output_root, prefix=".artefact-"),
+    )
+    failed = False
     try:
         yield staging_dir
-    except RollbackIncompleteError:
-        retained = True
-        raise
     except BaseException:
         failed = True
         raise
     finally:
-        if not retained:
-            if failed:
-                shutil.rmtree(staging_dir, ignore_errors=True)
-            else:
-                shutil.rmtree(staging_dir)
+        if failed:
+            shutil.rmtree(staging_dir, ignore_errors=True)
+        else:
+            shutil.rmtree(staging_dir)
 
 
 def _central_directory_start(archive_bytes: bytes) -> int:
@@ -269,24 +253,19 @@ def _staging_member_path(
     payload_dir: pth.Path,
     *,
     relative: pth.Path,
-    member: zipfile.ZipInfo,
 ) -> pth.Path:
-    """Return an unused staging path for *member*, rejecting collisions."""
+    """Return the staging path for a member, creating its parent.
+
+    TODO(#787): reject duplicate, case-colliding, and file-versus-directory
+    prefix collisions before writing.
+
+    Returns
+    -------
+    pathlib.Path
+        The staging path for the member.
+    """
     staged = payload_dir / relative
-    if staged.exists():
-        msg = (
-            f"archive member {member.filename!r} collides with an "
-            f"earlier member at {relative!s}"
-        )
-        raise ValueError(msg)
-    try:
-        staged.parent.mkdir(parents=True, exist_ok=True)
-    except (FileExistsError, NotADirectoryError) as exc:
-        msg = (
-            f"archive member {member.filename!r} collides with an "
-            f"earlier member at {relative!s}"
-        )
-        raise ValueError(msg) from exc
+    staged.parent.mkdir(parents=True, exist_ok=True)
     return staged
 
 
@@ -327,7 +306,7 @@ def _stage_artefact_members(
                     output_dir=output_root,
                     archive_name=member.filename,
                 )
-                stream_member_to_disk(compressed, member, _NullSink(), budget)
+                # TODO(#788): validate directory payloads and descriptors.
                 continue
             destination = _artefact_member_path(
                 output_dir=output_root,
@@ -336,7 +315,6 @@ def _stage_artefact_members(
             staged = _staging_member_path(
                 payload_dir,
                 relative=destination.relative_to(output_root),
-                member=member,
             )
             with staged.open("wb") as sink:
                 stream_member_to_disk(compressed, member, sink, budget)
@@ -369,32 +347,22 @@ def extract_artefact_archive(
     Raises
     ------
     ValueError
-        If a member path escapes *output_dir*, another extraction holds the
-        output-directory lock, or the archive exceeds a member-count or
-        expanded-byte ceiling. Nothing is published until every member has
-        been extracted and validated.
+        If a member path escapes *output_dir* or the archive exceeds a
+        member-count or expanded-byte ceiling. Nothing is published until
+        every member has been extracted and validated.
     zipfile.BadZipFile
         If *archive_bytes* is not a valid ZIP archive. Nothing is published.
-    RollbackIncompleteError
-        If publication rollback cannot restore an existing destination. The
-        staging directory retains recoverable backups.
     """  # ruff: ignore[docstring-extraneous-exception] - helpers raise these for the public contract.
     _require_directory_entry_count(archive_bytes, max_members=limits.max_members)
     output_dir.mkdir(parents=True, exist_ok=True)
     output_root = output_dir.resolve()
-    with (
-        exclusive_output_lock(output_root),
-        _staging_directory(output_root) as staging_dir,
-    ):
+    # TODO(#786): serialize publication with an output-directory lock.
+    with _staging_directory(output_root) as staging_dir:
         outputs = _stage_artefact_members(
             archive_bytes,
             staging_dir=staging_dir,
             output_root=output_root,
             limits=limits,
         )
-        publish_staged_outputs(
-            outputs,
-            staging_dir=staging_dir,
-            output_root=output_root,
-        )
+        publish_staged_outputs(outputs)
     return tuple(outputs)

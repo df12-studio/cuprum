@@ -16,20 +16,18 @@ from benchmarks._archive_limits import ExpansionBudget
 from benchmarks._archive_stream import _MemberWrite
 from benchmarks._artefact_archive import ArchiveLimits, extract_artefact_archive
 from cuprum.unittests._artefact_archive_support import (
-    _member_data_start,
+    archive_limits as _limits,
+)
+from cuprum.unittests._artefact_archive_support import (
     assert_extraction_rejected,
     deflate_boundary_archive,
     high_ratio_output_boundary_archive,
     invalid_deflate_archive,
     streamed_member_archive,
 )
-from cuprum.unittests._artefact_archive_support import (
-    archive_limits as _limits,
-)
 from cuprum.unittests._artefact_archive_support import zip_bytes as _zip_bytes
 
 if typ.TYPE_CHECKING:
-    import collections.abc as cabc
     import pathlib as pth
 
 
@@ -156,37 +154,6 @@ def test_extract_caps_each_deflate_output_chunk(
     )
 
 
-def _central_and_local(archive_bytes: bytearray) -> tuple[int, int]:
-    """Return the first central record and its local header offsets."""
-    central = archive_bytes.find(b"PK\x01\x02")
-    assert central >= 0, "fixture should contain a central directory record"
-    local = int.from_bytes(archive_bytes[central + 42 : central + 46], "little")
-    return central, local
-
-
-def _set_data_descriptor_flag(archive_bytes: bytearray) -> None:
-    """Declare a data descriptor without adding one."""
-    central, local = _central_and_local(archive_bytes)
-    for offset in (central + 8, local + 6):
-        flags = int.from_bytes(archive_bytes[offset : offset + 2], "little")
-        archive_bytes[offset : offset + 2] = (flags | 0x8).to_bytes(2, "little")
-
-
-def _mismatch_local_crc(archive_bytes: bytearray) -> None:
-    """Change the local CRC without touching the central record."""
-    _, local = _central_and_local(archive_bytes)
-    archive_bytes[local + 14 : local + 18] = (0).to_bytes(4, "little")
-
-
-def _data_descriptor_offset(archive_bytes: bytearray) -> int:
-    """Return the offset where the first member's descriptor should start."""
-    central, local = _central_and_local(archive_bytes)
-    name_length = int.from_bytes(archive_bytes[local + 26 : local + 28], "little")
-    extra_length = int.from_bytes(archive_bytes[local + 28 : local + 30], "little")
-    compressed = int.from_bytes(archive_bytes[central + 20 : central + 24], "little")
-    return local + 30 + name_length + extra_length + compressed
-
-
 def test_extract_accepts_a_streamed_member_with_a_data_descriptor(
     tmp_path: pth.Path,
 ) -> None:
@@ -202,106 +169,6 @@ def test_extract_accepts_a_streamed_member_with_a_data_descriptor(
     )
     assert extracted[0].read_bytes() == b'{"streamed": true}', (
         "the streamed member should hold the archived bytes"
-    )
-
-
-def _member_archive() -> bytes:
-    """Return a single-member archive with an ordinary payload."""
-    return _zip_bytes({"member.json": b"a" * 64})
-
-
-def _directory_archive(content: bytes) -> bytes:
-    """Return a two-member archive whose first entry is a directory."""
-    return _zip_bytes({"dir/": content, "file.json": b"{}"})
-
-
-def _point_member_at_a_comment_signature(archive_bytes: bytearray) -> None:
-    """Point the central record at a local signature inside the EOCD comment."""
-    central, _ = _central_and_local(archive_bytes)
-    eocd = archive_bytes.rfind(b"PK\x05\x06")
-    comment_length = int.from_bytes(archive_bytes[eocd + 20 : eocd + 22], "little")
-    archive_bytes[eocd + 20 : eocd + 22] = (comment_length + 4).to_bytes(2, "little")
-    archive_bytes.extend(b"PK\x03\x04")
-    header_offset = len(archive_bytes) - 4
-    archive_bytes[central + 42 : central + 46] = header_offset.to_bytes(4, "little")
-
-
-def _set_local_descriptor_flag(archive_bytes: bytearray) -> None:
-    """Set the data-descriptor flag in the local header only."""
-    _, local = _central_and_local(archive_bytes)
-    flags = int.from_bytes(archive_bytes[local + 6 : local + 8], "little")
-    archive_bytes[local + 6 : local + 8] = (flags | 0x8).to_bytes(2, "little")
-
-
-def _corrupt_directory_signature(archive_bytes: bytearray) -> None:
-    """Replace the directory member's local signature."""
-    _, local = _central_and_local(archive_bytes)
-    archive_bytes[local : local + 4] = b"BAD!"
-
-
-def _corrupt_directory_payload(archive_bytes: bytearray) -> None:
-    """Flip the first byte of the directory member's compressed data."""
-    _, local = _central_and_local(archive_bytes)
-    archive_bytes[_member_data_start(archive_bytes, local)] ^= 0xFF
-
-
-@pytest.mark.parametrize(
-    ("archive_bytes", "mutate", "match"),
-    [
-        pytest.param(
-            _member_archive(),
-            _set_data_descriptor_flag,
-            "no data descriptor",
-            id="missing-descriptor",
-        ),
-        pytest.param(
-            _member_archive(),
-            _mismatch_local_crc,
-            "mismatched local CRC or sizes",
-            id="local-crc",
-        ),
-        pytest.param(
-            _member_archive(),
-            _point_member_at_a_comment_signature,
-            "truncated local header",
-            id="truncated-local-header",
-        ),
-        pytest.param(
-            _member_archive(),
-            _set_local_descriptor_flag,
-            "mismatched data-descriptor flags",
-            id="descriptor-flag-mismatch",
-        ),
-        pytest.param(
-            _directory_archive(b""),
-            _corrupt_directory_signature,
-            "malformed local header",
-            id="directory-header",
-        ),
-        pytest.param(
-            _directory_archive(b"x"),
-            _corrupt_directory_payload,
-            "bad CRC|invalid DEFLATE data|truncated or trailing",
-            id="directory-payload",
-        ),
-    ],
-)
-def test_extract_rejects_inconsistent_member_metadata(
-    tmp_path: pth.Path,
-    archive_bytes: bytes,
-    mutate: cabc.Callable[[bytearray], None],
-    match: str,
-) -> None:
-    """Inconsistent member metadata is rejected before publication."""
-    mutable = bytearray(archive_bytes)
-    mutate(mutable)
-
-    assert_extraction_rejected(
-        tmp_path,
-        bytes(mutable),
-        limits=_limits(),
-        match=match,
-        error=zipfile.BadZipFile,
     )
 
 

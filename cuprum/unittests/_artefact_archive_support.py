@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses as dc
 import io
-import json
-import pathlib as pth
 import struct
 import typing as typ
 import zipfile
@@ -12,20 +11,43 @@ import zlib
 
 import pytest
 
-from benchmarks._archive_locks import WINDOWS_LOCK_FILENAME
 from benchmarks._artefact_archive import ArchiveLimits, extract_artefact_archive
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    import pathlib as pth
 
 
-def _retained_backup(staging_dir: pth.Path) -> tuple[pth.Path, str]:
-    """Return the retained backup path and its recorded destination."""
-    manifest = json.loads(
-        (staging_dir / "backup" / "manifest.json").read_text(encoding="utf-8")
-    )
-    ((backup, destination),) = manifest.items()
-    return pth.Path(backup), destination
+@dc.dataclass(frozen=True, slots=True)
+class _PreflightRejection:
+    """Describe an archive the preflight must reject before ZipFile."""
+
+    archive_bytes: bytes
+    limits: ArchiveLimits
+    match: str
+    error: type[Exception] = ValueError
+
+
+def assert_rejected_before_zip(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+    *,
+    case: _PreflightRejection,
+) -> None:
+    """Assert the preflight rejects the archive before ZipFile is built."""
+
+    def fail_zip(*_args: object, **_kwargs: object) -> typ.NoReturn:
+        """Fail if ZipFile is constructed before the preflight rejects."""
+        msg = "the preflight rejection must precede ZipFile construction"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr("benchmarks._artefact_archive._open_zip", fail_zip)
+    with pytest.raises(case.error, match=case.match):
+        extract_artefact_archive(
+            archive_bytes=case.archive_bytes,
+            output_dir=tmp_path / "output",
+            limits=case.limits,
+        )
 
 
 def _local_header_offset(archive_bytes: bytes | bytearray, central: int) -> int:
@@ -100,10 +122,8 @@ def archive_limits(
 
 
 def published_names(directory: pth.Path) -> list[str]:
-    """Return sorted entries, excluding the Windows publication lock file."""
-    return sorted(
-        path.name for path in directory.iterdir() if path.name != WINDOWS_LOCK_FILENAME
-    )
+    """Return the sorted entry names in *directory*."""
+    return sorted(path.name for path in directory.iterdir())
 
 
 def assert_extraction_rejected(
