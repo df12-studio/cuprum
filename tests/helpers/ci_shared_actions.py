@@ -56,17 +56,23 @@ def assert_generate_coverage_guarded_pin(uses: object, action: str) -> None:
 
     Raises
     ------
+    TypeError
+        If ``uses`` is not a string.
     AssertionError
         If ``uses`` is not a full-SHA pin of ``action``, or the revision is not
         in ``GENERATE_COVERAGE_GUARDED_REVISIONS``.
     """
-    assert uses_shared_action(uses, action), (
-        f"the coverage step must pin {action} to a full commit SHA"
-    )
-    assert isinstance(uses, str), "the coverage step must name a string action"
+    if not isinstance(uses, str):
+        message = "the coverage step must name a string action"
+        raise TypeError(message)
+    if not uses_shared_action(uses, action):
+        message = f"the coverage step must pin {action} to a full commit SHA"
+        raise AssertionError(message)
     revision = uses.rsplit("@", 1)[-1]
-    assert revision in GENERATE_COVERAGE_GUARDED_REVISIONS, (
-        f"{action} is pinned at unreviewed revision {revision}; append it to "
-        "GENERATE_COVERAGE_GUARDED_REVISIONS after confirming the "
-        "baseline-publication guard"
-    )
+    if revision not in GENERATE_COVERAGE_GUARDED_REVISIONS:
+        message = (
+            f"{action} is pinned at unreviewed revision {revision}; append it "
+            "to GENERATE_COVERAGE_GUARDED_REVISIONS after confirming the "
+            "baseline-publication guard"
+        )
+        raise AssertionError(message)
