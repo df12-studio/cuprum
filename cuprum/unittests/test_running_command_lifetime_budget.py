@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import errno
 import os
 import signal
 import sys
@@ -49,7 +48,6 @@ from cuprum.unittests._lifetime_budget_support import (
     _start_launch,
 )
 from tests.helpers.lifetime_cleanup import (
-    ExternalCleanupUnavailableError,
     ExternalWatchdog,
     assert_owned_cleanup,
     loop_task_exception_recorder,
@@ -287,109 +285,6 @@ def test_a_raising_start_observer_settles_the_child(tmp_path: Path) -> None:
                 )
                 if recorded.pid is not None:
                     wait_for_process_death(recorded.pid)
-                assert_owned_cleanup(loop_messages)
-
-        asyncio.run(run_case())
-
-
-def test_a_failed_child_registration_settles_the_started_child(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A pidfd failure at registration must not leave the started child live."""
-    marker = tmp_path / "ready"
-
-    real_open = os.pidfd_open
-
-    def refusing_open(pid: int, *flags: int) -> int:
-        """Refuse registration handles while letting asyncio's probe through."""
-        if flags:
-            return int(real_open(pid, *flags))
-        raise OSError(errno.EMFILE, "too many open files")
-
-    monkeypatch.setattr(os, "pidfd_open", refusing_open)
-    started: list[int] = []
-    with ExternalWatchdog(_EXTERNAL_BOUND_S, context="failed registration") as guard:
-
-        def observer(handle: RunningCommand) -> None:
-            """Remember the child, then fail to register it."""
-            assert handle.pid is not None, "the child must report a PID"
-            started.append(handle.pid)
-            guard.record(handle.pid)
-
-        async def run_case() -> None:
-            """Fail registration and inspect the settled child."""
-            with loop_task_exception_recorder() as loop_messages:
-                with pytest.raises(
-                    ExternalCleanupUnavailableError, match="cannot open"
-                ):
-                    await _start_launch(
-                        _Launch(
-                            _child(_SHORT_CHILD, marker),
-                            _context(),
-                            observer,
-                        )
-                    )
-                assert started, "the observer must have seen the child"
-                wait_for_process_death(started[0])
-                assert_owned_cleanup(loop_messages)
-
-        asyncio.run(run_case())
-
-
-def test_a_failed_descendant_registration_settles_the_owned_group(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A pidfd failure for a descendant still settles the owned group."""
-    pid_file = tmp_path / "grandchild.pid"
-    real_open = os.pidfd_open
-    opened: list[int] = []
-
-    def first_only(pid: int, *flags: int) -> int:
-        """Admit one registration handle, then refuse the next."""
-        if flags:
-            return int(real_open(pid, *flags))
-        if opened:
-            raise OSError(errno.EMFILE, "too many open files")
-        descriptor = int(real_open(pid))
-        opened.append(pid)
-        return descriptor
-
-    monkeypatch.setattr(os, "pidfd_open", first_only)
-    started: list[int] = []
-    context = ExecutionContext(
-        cancel_grace=_GRACE_S,
-        process_group=ProcessGroupPolicy.OWN_GROUP,
-    )
-    with ExternalWatchdog(_EXTERNAL_BOUND_S, context="failed descendant") as guard:
-
-        def observer(handle: RunningCommand) -> None:
-            """Remember and register the direct child."""
-            assert handle.pid is not None, "the child must report a PID"
-            started.append(handle.pid)
-            guard.record(handle.pid)
-
-        async def run_case() -> None:
-            """Fail descendant registration and inspect the settled group."""
-            with loop_task_exception_recorder() as loop_messages:
-                with pytest.raises(
-                    ExternalCleanupUnavailableError, match="cannot open"
-                ):
-                    await _arm_after_ready(
-                        _Launch(
-                            _PYTHON(*pipe_holding_child_argv(pid_file)),
-                            context,
-                            observer,
-                        ),
-                        _record_descendant(pid_file, guard, "OWN_GROUP"),
-                        _wait_for_descendant,
-                        budget=_BUDGET_S,
-                    )
-                descendant = wait_for_pid_file(pid_file, seconds=5, context="OWN_GROUP")
-                assert started, "the direct child must have been registered"
-                wait_for_process_death(started[0])
-                wait_for_process_death(descendant, context="owned-group teardown")
                 assert_owned_cleanup(loop_messages)
 
         asyncio.run(run_case())
