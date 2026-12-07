@@ -248,7 +248,7 @@ jobs:
       # Merman CLI 0.7.0 needs Rust 1.95+, while the project gates must keep
       # running with the supported Rust 1.88.0 toolchain below.
       - name: Install Rust toolchain for Nixie
-        uses: leynos/shared-actions/.github/actions/setup-rust@6cec89bac47a21cf756d68d638a9a510998e57f8
+        uses: leynos/shared-actions/.github/actions/setup-rust@a9e83dc3b9692e13912aeef001968007f99d232f
         with:
           toolchain: '1.95.0'
           cache-provider: external
@@ -270,24 +270,24 @@ jobs:
       - name: Install mdtablefix
         # The shared action accepts only releases with correct multi-platform
         # metadata and fails closed instead of compiling a formatter in CI.
-        uses: leynos/shared-actions/.github/actions/install-mdtablefix@0606ca899ce2995a0c4bc78e660e80832e6e8855
+        uses: leynos/shared-actions/.github/actions/install-mdtablefix@a9e83dc3b9692e13912aeef001968007f99d232f
         with:
           version: ${{ env.MDTABLEFIX_VERSION }}
 
       - name: Install Nixie
-        uses: leynos/shared-actions/.github/actions/install-nixie@c4ed5ffaf0640b1907d5359a87fd1677034eec27
+        uses: leynos/shared-actions/.github/actions/install-nixie@a9e83dc3b9692e13912aeef001968007f99d232f
 
       # The formatter profile needs nightly-only settings. Install its pinned
       # maintenance toolchain before restoring the supported project compiler.
       - name: Install formatter Rust toolchain
-        uses: leynos/shared-actions/.github/actions/setup-rust@6cec89bac47a21cf756d68d638a9a510998e57f8
+        uses: leynos/shared-actions/.github/actions/setup-rust@a9e83dc3b9692e13912aeef001968007f99d232f
         with:
           toolchain: 'nightly-2026-05-28'
           cache-provider: external
           use-sccache: 'false'
 
       - name: Install project Rust toolchain
-        uses: leynos/shared-actions/.github/actions/setup-rust@6cec89bac47a21cf756d68d638a9a510998e57f8
+        uses: leynos/shared-actions/.github/actions/setup-rust@a9e83dc3b9692e13912aeef001968007f99d232f
         with:
           toolchain: '1.88.0'
           cache-provider: external
@@ -339,16 +339,16 @@ jobs:
       # Installs the pinned yamllint, actionlint and shellcheck, each verified
       # against a digest embedded in the action, ahead of the `make lint` below.
       - name: Install the YAML lint tools
-        uses: leynos/shared-actions/.github/actions/install-yaml-lint@a108423efa7fb83565089449f2647d34286a48a4
+        uses: leynos/shared-actions/.github/actions/install-yaml-lint@a9e83dc3b9692e13912aeef001968007f99d232f
 
       - name: Run lint, including Skylos dead-code detection
         run: /usr/bin/make lint
 
       - name: Dead-code gate
-        uses: leynos/shared-actions/.github/actions/df12-skylos@a0519a1476ab769ca7b8badfa794f3751213f1ea
+        uses: leynos/shared-actions/.github/actions/df12-skylos@a9e83dc3b9692e13912aeef001968007f99d232f
 
       - name: Duplication gate
-        uses: leynos/shared-actions/.github/actions/df12-duplication@a0519a1476ab769ca7b8badfa794f3751213f1ea
+        uses: leynos/shared-actions/.github/actions/df12-duplication@a9e83dc3b9692e13912aeef001968007f99d232f
 
       # The accelerated lint pass uses a maintenance nightly, so retain a
       # separate fragment-free compilation check on the published Rust MSRV.
@@ -471,80 +471,42 @@ jobs:
           vcpus: ${{ env.LINUX_RUNNER_VCPUS }}
 
   typecheck-test:
-    # The experimental entry alone appends the pull-request policy, so its
-    # check name says "not run on pull requests" on every event and a reviewer
-    # cannot read its green as validation. The suffix is keyed on the matrix
-    # entry rather than on `github.event_name`, which would rename the required
-    # 3.12 and 3.14 contexts on a pull request and leave no single context for
-    # a required check. Both scalar lines stay at this indent: a more-indented
-    # continuation in a folded scalar keeps its line break and puts a newline
-    # inside the expression.
-    name: >-
-      Typecheck and test (Python ${{ matrix.python-label }}${{ matrix.experimental
-      && ', not run on pull requests' || '' }})
-    continue-on-error: ${{ matrix.experimental }}
-    # A pull request from a fork cannot obtain an Ubicloud runner, so the fork
-    # arm falls back to a GitHub-hosted label and only forks take it. Keep the
-    # continuation at this indent: a more-indented continuation in a folded
-    # scalar keeps its line break and puts a newline inside the expression.
-    # GitHub evaluates the broken value regardless, so a green run is not
-    # evidence; `test_placement_expressions_parse_to_one_line` is.
-    runs-on: >-
-      ${{ (github.event.pull_request.head.repo.fork
-      || github.event.pull_request.user.login == 'dependabot[bot]')
-      && 'ubuntu-latest' || 'ubicloud-standard-2' }}
+    # The check name is the interpreter alone, so each leg's context is stable
+    # across events and names no runner.
+    name: Typecheck and test (Python ${{ matrix.python-version }})
+    # None of these legs is a required context, so none needs Ubicloud: they
+    # run on the GitHub-hosted pool, which is free on a public repository, on
+    # every event including a push to `main`, so each leg's cache writer is
+    # hosted too. The required interpreter, 3.12, runs in the `coverage` job.
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      # The experimental leg is not a required check and may fail silently, so
-      # on a pull request it can only spend. GitHub cannot skip one matrix leg
-      # (a job-level `if:` cannot read `matrix`, and `exclude` runs before
-      # `include`), so every step carries this flag instead: on a pull request
-      # the 3.15.2 leg starts, skips every step, and reports success without
-      # doing anything. That conclusion is why the job's name carries the
-      # ", not run on pull requests" suffix: a green check whose steps never
-      # ran has been cited as validation of a pull request, and the name is
-      # read where the steps are not. It still runs on push to `main` and on
-      # dispatch; only the push writes its compiler family, since the saves
-      # need a push.
-      LEG_RUNS: ${{ !(matrix.experimental && github.event_name == 'pull_request') }}
       MDTABLEFIX_VERSION: '0.6.1'
       DEV_FAST_TOOLCHAIN: 'nightly-2026-08-23'
     strategy:
       fail-fast: false
       matrix:
         include:
-          # No 3.13 leg: the coverage job runs that interpreter's suite, and
-          # `extension-tests` runs its typechecker, so a leg here would only
-          # start a runner to repeat one of them.
-          - python-version: '3.12'
-            python-label: '3.12'
-            allow-prereleases: false
-            experimental: false
+          # No 3.12 leg: the `coverage` job runs that interpreter's suite and
+          # its typechecker, so a leg here would only start a runner to repeat
+          # them. 3.13 is the stable ABI's middle interpreter, and its
+          # compiler-cache family is this leg's own: `extension-tests` writes
+          # 3.13 objects on the Ubicloud lane, and a hosted archive never
+          # crosses to it.
+          - python-version: '3.13'
           - python-version: '3.14'
-            python-label: '3.14'
-            allow-prereleases: false
-            experimental: false
-          # The experimental leg names an exact stable patch, and the label
-          # must equal the request: the label is what the check context and
-          # the leg's readers spell, so a version bump updates the version,
-          # the label, the cache-family manifest and the documentation
-          # together. `allow-prereleases` stays false so a request for a patch
-          # that has not been released fails to set up rather than silently
-          # installing a pre-release of another version.
-          - python-version: '3.15.2'
-            python-label: '3.15.2'
-            allow-prereleases: false
-            experimental: true
+          # 3.15 is generally available, so it is an ordinary leg that asks
+          # for the minor version and takes whichever stable patch is current.
+          - python-version: '3.15'
     steps:
       - name: Check out repository
-        if: env.LEG_RUNS == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
 
       # Frees the same 16.9 GB as in `lint-test`; see the comment there.
       - name: Free preinstalled toolchains the job does not use
-        if: runner.os == 'Linux' && env.LEG_RUNS == 'true'
+        if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
@@ -557,13 +519,11 @@ jobs:
       # starts with about 31 GB free, and disk, not memory, is what kills a job
       # on this shape.
       - name: Start resource sampler
-        if: env.LEG_RUNS == 'true'
         uses: ./.github/actions/resource-sampler
         with:
           mode: start
           vcpus: ${{ env.LINUX_RUNNER_VCPUS }}
       - name: Compute cache keys
-        if: env.LEG_RUNS == 'true'
         uses: ./.github/actions/cache-keys
         with:
           python-version: ${{ matrix.python-version }}
@@ -572,7 +532,6 @@ jobs:
           compiler-shape: debug
 
       - name: Restore the Cargo registry
-        if: env.LEG_RUNS == 'true'
         id: cargo-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
@@ -583,7 +542,6 @@ jobs:
           restore-keys: ${{ env.CARGO_CACHE_PREFIX }}
 
       - name: Restore the installed tools
-        if: env.LEG_RUNS == 'true'
         id: tool-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
@@ -598,7 +556,6 @@ jobs:
           restore-keys: ${{ env.TOOL_CACHE_PREFIX }}
 
       - name: Start the compiler-cache restore timer
-        if: env.LEG_RUNS == 'true'
         uses: ./.github/actions/compiler-cache-evidence
         with:
           mode: mark
@@ -606,7 +563,6 @@ jobs:
 
       - name: Restore the compiler cache
         id: sccache-dir
-        if: env.LEG_RUNS == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.cache/sccache
@@ -617,14 +573,13 @@ jobs:
       # any miss from the run summary alone rather than by re-deriving the
       # key from the workflow source.
       - name: Stop the compiler-cache restore timer
-        if: env.LEG_RUNS == 'true'
         uses: ./.github/actions/compiler-cache-evidence
         with:
           mode: mark
           marker: restore-end
 
       - name: Record cache observations
-        if: always() && env.LEG_RUNS == 'true'
+        if: always()
         shell: bash
         env:
           CARGO_CACHE_HIT: ${{ steps.cargo-cache.outputs.cache-hit }}
@@ -645,43 +600,42 @@ jobs:
 
       - name: Set up sccache
         id: sccache
-        if: env.LEG_RUNS == 'true'
         uses: ./.github/actions/setup-sccache
 
       - name: Set up Python
-        if: env.LEG_RUNS == 'true'
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
         with:
           python-version: ${{ matrix.python-version }}
-          allow-prereleases: ${{ matrix.allow-prereleases }}
 
       - name: Install uv
-        if: env.LEG_RUNS == 'true'
         uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
         with:
           enable-cache: false
 
       - name: Install Rust toolchain
-        if: env.LEG_RUNS == 'true'
-        uses: leynos/shared-actions/.github/actions/setup-rust@6cec89bac47a21cf756d68d638a9a510998e57f8
+        uses: leynos/shared-actions/.github/actions/setup-rust@a9e83dc3b9692e13912aeef001968007f99d232f
         with:
           toolchain: '1.88.0'
           cache-provider: external
           use-sccache: 'false'
           install-binstall: 'false'
 
+      # `make develop` builds through dev-fast, which refuses to run without the
+      # pinned `mold` linker. The hosted image ships none (and a newer image drops it),
+      # so install the checksum-verified binary rather than rely on the image.
+      - name: Install Linux dev-fast prerequisites
+        uses: ./.github/actions/setup-dev-fast
+
       # The shared action owns its own cache and re-verifies a restored
       # binary, so the tool cache neither carries nor skips this install. The
       # binary goes outside `~/.local/bin`, which the tool cache archives.
       - name: Install makeutil
         id: makeutil
-        if: env.LEG_RUNS == 'true'
-        uses: leynos/shared-actions/.github/actions/install-makeutil@ebe2f3105334283441f4c915eb979a0f4b9f2c04
+        uses: leynos/shared-actions/.github/actions/install-makeutil@a9e83dc3b9692e13912aeef001968007f99d232f
         with:
           bin-dir: ${{ runner.temp }}/makeutil/bin
 
       - name: Verify makeutil
-        if: env.LEG_RUNS == 'true'
         shell: bash
         env:
           INSTALLED_VERSION: ${{ steps.makeutil.outputs.version }}
@@ -694,13 +648,11 @@ jobs:
       # The full Python suite exercises the native mdtablefix file selector.
       # Restoring the tool cache is an optimization, not a prerequisite.
       - name: Install mdtablefix
-        if: env.LEG_RUNS == 'true'
-        uses: leynos/shared-actions/.github/actions/install-mdtablefix@0606ca899ce2995a0c4bc78e660e80832e6e8855
+        uses: leynos/shared-actions/.github/actions/install-mdtablefix@a9e83dc3b9692e13912aeef001968007f99d232f
         with:
           version: ${{ env.MDTABLEFIX_VERSION }}
 
       - name: Snapshot the compiler cache before the typecheck
-        if: env.LEG_RUNS == 'true'
         uses: ./.github/actions/compiler-cache-evidence
         with:
           mode: snapshot
@@ -720,17 +672,16 @@ jobs:
       # select a different patch than the one this leg asked for, and the leg
       # would validate a version it never requested.
       - name: Run typechecker
-        if: env.LEG_RUNS == 'true'
         env:
           UV_PYTHON: ${{ matrix.python-version }}
         run: make typecheck
 
       # `make typecheck` has built `.venv` by now, and the cache could have
       # supplied one. Prove the environment the suites below will use is the
-      # interpreter this leg requested: `3.12` accepts any 3.12 patch, while
-      # `3.15.2` accepts only 3.15.2.
+      # interpreter this leg requested: each leg accepts any patch of its minor
+      # version.
       - name: Snapshot the compiler cache after the typecheck
-        if: always() && env.LEG_RUNS == 'true'
+        if: always()
         uses: ./.github/actions/compiler-cache-evidence
         with:
           mode: snapshot
@@ -746,7 +697,6 @@ jobs:
           pr-number: ${{ github.event.pull_request.number }}
 
       - name: Verify project interpreter
-        if: env.LEG_RUNS == 'true'
         shell: bash
         env:
           EXPECTED_PYTHON: ${{ matrix.python-version }}
@@ -773,11 +723,9 @@ jobs:
       # pytest. Install it here so a cold rustup download does not consume the
       # test's 30-second timeout.
       - name: Install dev-fast doctest toolchain
-        if: env.LEG_RUNS == 'true'
         run: rustup toolchain install "$DEV_FAST_TOOLCHAIN" --profile minimal
 
       - name: Snapshot the compiler cache before the Python tests
-        if: env.LEG_RUNS == 'true'
         uses: ./.github/actions/compiler-cache-evidence
         with:
           mode: snapshot
@@ -797,21 +745,28 @@ jobs:
       # has no leg on the interpreter the coverage job already runs, because
       # that would be the same suite on the same interpreter twice.
       #
-      # `make test-python` sets no Cargo job count, so Cargo takes whatever
-      # `CARGO_BUILD_JOBS` says. The job is billed for `LINUX_RUNNER_VCPUS`
-      # vCPUs whether or not it uses them, so name that count explicitly.
-      # pytest itself stays serial: its batches compile and reuse the same
-      # Cargo target directory, so xdist workers would contend on one build
-      # lock rather than overlap.
+      # The extension is built once, by `make develop`, before pytest starts,
+      # so the xdist workers import a finished build rather than each
+      # compiling it against one Cargo target directory. The job is billed for
+      # `LINUX_RUNNER_VCPUS` vCPUs whether or not it uses them, so name that
+      # count explicitly for Cargo.
       - name: Run tests
-        if: env.LEG_RUNS == 'true'
         env:
           UV_PYTHON: ${{ matrix.python-version }}
         run: |
-          CARGO_BUILD_JOBS="${LINUX_RUNNER_VCPUS}" make test-python
+          export CARGO_BUILD_JOBS="${LINUX_RUNNER_VCPUS}"
+          # `rust/rust-toolchain.toml` names `rust-analyzer`, which the setup
+          # action does not install. Several xdist workers would otherwise
+          # each ask rustup for it at once and corrupt one another's install.
+          (cd rust && rustup toolchain install --profile minimal)
+          make develop
+          # `test_pipeline.py` aborts the interpreter with the extension
+          # installed (issue #124); the coverage job runs it without one.
+          make test-python PYTEST_WORKERS=auto \
+            PYTEST_EXTRA_DESELECT=--deselect=cuprum/unittests/test_pipeline.py
 
       - name: Snapshot the compiler cache after the Python tests
-        if: always() && env.LEG_RUNS == 'true'
+        if: always()
         uses: ./.github/actions/compiler-cache-evidence
         with:
           mode: snapshot
@@ -827,7 +782,7 @@ jobs:
           pr-number: ${{ github.event.pull_request.number }}
 
       - name: Record compiler-cache effectiveness
-        if: always() && steps.sccache.outputs.status != 'fallback' && env.LEG_RUNS == 'true'
+        if: always() && steps.sccache.outputs.status != 'fallback'
         shell: bash
         run: |
           set -euo pipefail
@@ -841,15 +796,15 @@ jobs:
           } >> "${GITHUB_STEP_SUMMARY}"
 
       # One writer per key. This matrix installs the whole tool set (nextest
-      # included) on its interpreters, so it owns their tool archives;
-      # `extension-tests` owns the 3.13 one. Saving only on `main`,
+      # included) on its interpreters, so it owns their hosted-lane tool
+      # archives; `extension-tests` owns the Ubicloud lane's 3.13 one and
+      # `coverage-main.yml` its 3.12 one. Saving only on `main`,
       # and only after a miss, keeps pull requests from racing each other for a
       # key they are not trusted to publish.
       - name: Save the installed tools
         if: >-
           github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-          steps.tool-cache.outputs.cache-hit != 'true' &&
-          env.LEG_RUNS == 'true'
+          steps.tool-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: |
@@ -863,16 +818,17 @@ jobs:
 
       - name: Start the compiler-cache save timer
         if: >-
-          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-          env.LEG_RUNS == 'true'
+          github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: ./.github/actions/compiler-cache-evidence
         with:
           mode: mark
           marker: save
 
       - name: Save the compiler cache
-        # Each leg compiles the extension against its own interpreter, and
-        # `pyo3` is built without `abi3`, so those objects serve no other leg.
+        # The Rust contracts the Python tests build are compiled against the
+        # leg's own interpreter, and the `pyo3` build script rebuilds for each
+        # interpreter even on the stable ABI, so those objects serve no other
+        # leg.
         # The interpreter is part of the key, so each leg is the sole writer of
         # its own family rather than three legs racing for one.
         #
@@ -883,8 +839,7 @@ jobs:
         # dispatch measuring warm caches, from publishing into a family it is
         # not trusted to own.
         if: >-
-          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-          env.LEG_RUNS == 'true'
+          github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.cache/sccache
@@ -892,15 +847,14 @@ jobs:
 
       - name: Stop the compiler-cache save timer
         if: >-
-          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-          env.LEG_RUNS == 'true'
+          github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: ./.github/actions/compiler-cache-evidence
         with:
           mode: mark
           marker: save-end
 
       - name: Record the typecheck bracket
-        if: always() && env.LEG_RUNS == 'true'
+        if: always()
         uses: ./.github/actions/compiler-cache-evidence
         with:
           mode: record
@@ -919,7 +873,7 @@ jobs:
           restore-hit: ${{ steps.sccache-dir.outputs.cache-matched-key != '' }}
 
       - name: Record the Python-test bracket
-        if: always() && env.LEG_RUNS == 'true'
+        if: always()
         uses: ./.github/actions/compiler-cache-evidence
         with:
           mode: record
@@ -938,7 +892,7 @@ jobs:
           restore-hit: ${{ steps.sccache-dir.outputs.cache-matched-key != '' }}
 
       - name: Upload the compiler-cache evidence
-        if: always() && env.LEG_RUNS == 'true'
+        if: always()
         uses: ./.github/actions/compiler-cache-evidence
         with:
           mode: upload
@@ -948,7 +902,7 @@ jobs:
       # Last, and unconditional, so a job that failed on disk still reports the
       # high-water mark that explains why.
       - name: Report peak resource use
-        if: always() && env.LEG_RUNS == 'true'
+        if: always()
         uses: ./.github/actions/resource-sampler
         with:
           mode: report
@@ -1110,7 +1064,7 @@ jobs:
       # pinned toolchain the other Rust-touching jobs use rather than whatever
       # the runner image happens to ship.
       - name: Install Rust toolchain
-        uses: leynos/shared-actions/.github/actions/setup-rust@6cec89bac47a21cf756d68d638a9a510998e57f8
+        uses: leynos/shared-actions/.github/actions/setup-rust@a9e83dc3b9692e13912aeef001968007f99d232f
         with:
           toolchain: '1.88.0'
           cache-provider: external
@@ -1187,7 +1141,8 @@ jobs:
             printf '%s\n' "${fence}"
           } >> "${GITHUB_STEP_SUMMARY}"
 
-      # The 3.13 tool family's writer, since the matrix has no 3.13 leg. The
+      # The Ubicloud-lane 3.13 tool family's writer; the matrix's 3.13 leg is
+      # on the hosted lane and writes a different archive. The
       # same main-only, miss-only guard as the matrix's own save, so pull
       # requests never race for a key they are not trusted to publish.
       - name: Save the installed tools
@@ -1404,7 +1359,7 @@ jobs:
           enable-cache: false
 
       - name: Install project Rust toolchain
-        uses: leynos/shared-actions/.github/actions/setup-rust@6cec89bac47a21cf756d68d638a9a510998e57f8
+        uses: leynos/shared-actions/.github/actions/setup-rust@a9e83dc3b9692e13912aeef001968007f99d232f
         with:
           toolchain: '1.88.0'
           cache-provider: external
@@ -1584,7 +1539,6 @@ jobs:
       contents: read
     needs:
       - lint-test
-      - typecheck-test
     env:
       # The shared coverage action kills `cargo` after this many seconds,
       # defaulting to 1,800 and mentioning it nowhere. Written down and
@@ -1599,6 +1553,9 @@ jobs:
       CARGO_HTTP_MULTIPLEXING: 'false'
       CARGO_NET_RETRY: '5'
       MDTABLEFIX_VERSION: '0.6.1'
+      # The required interpreter. uv resolves every `make` recipe below to it,
+      # whatever other CPython the runner image carries.
+      UV_PYTHON: '3.12'
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -1617,7 +1574,7 @@ jobs:
       - name: Compute cache keys
         uses: ./.github/actions/cache-keys
         with:
-          python-version: '3.13'
+          python-version: '3.12'
           generation: ${{ env.CACHE_GENERATION }}
           ubuntu-release: ${{ env.UBUNTU_RELEASE }}
           compiler-shape: coverage
@@ -1693,8 +1650,7 @@ jobs:
         if: >-
           ${{ !(github.event.pull_request.head.repo.fork
           || github.event.pull_request.user.login == 'dependabot[bot]') }}
-        uses: "leynos/shared-actions/.github/actions/\
-          export-ubicloud-cache-credentials@dbe2e22ceaf498d85512679ccded38be9dbe7777"
+        uses: "leynos/shared-actions/.github/actions/export-ubicloud-cache-credentials@a9e83dc3b9692e13912aeef001968007f99d232f"
 
       - name: Set up sccache
         id: sccache
@@ -1714,7 +1670,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
         with:
-          python-version: '3.13'
+          python-version: '3.12'
 
       - name: Install uv
         uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
@@ -1722,7 +1678,7 @@ jobs:
           enable-cache: false
 
       - name: Install Rust toolchain
-        uses: leynos/shared-actions/.github/actions/setup-rust@6cec89bac47a21cf756d68d638a9a510998e57f8
+        uses: leynos/shared-actions/.github/actions/setup-rust@a9e83dc3b9692e13912aeef001968007f99d232f
         with:
           toolchain: '1.88.0'
           cache-provider: external
@@ -1732,7 +1688,7 @@ jobs:
       # Coverage runs the full Python suite, including native selector parity.
       # The restored tool cache is optional, so provision the pinned binary.
       - name: Install mdtablefix
-        uses: leynos/shared-actions/.github/actions/install-mdtablefix@0606ca899ce2995a0c4bc78e660e80832e6e8855
+        uses: leynos/shared-actions/.github/actions/install-mdtablefix@a9e83dc3b9692e13912aeef001968007f99d232f
         with:
           version: ${{ env.MDTABLEFIX_VERSION }}
 
@@ -1741,7 +1697,7 @@ jobs:
       # binary goes outside `~/.local/bin`, which the tool cache archives.
       - name: Install makeutil
         id: makeutil
-        uses: leynos/shared-actions/.github/actions/install-makeutil@ebe2f3105334283441f4c915eb979a0f4b9f2c04
+        uses: leynos/shared-actions/.github/actions/install-makeutil@a9e83dc3b9692e13912aeef001968007f99d232f
         with:
           bin-dir: ${{ runner.temp }}/makeutil/bin
 
@@ -1761,6 +1717,12 @@ jobs:
       - name: Install code
         run: make build
 
+      # The required typecheck, on the required interpreter. It ran in the
+      # `typecheck-test` 3.12 leg until that leg left Ubicloud; the coverage
+      # job is the one lane that is both required and on Python 3.12.
+      - name: Run typechecker
+        run: make typecheck
+
       # Python-only coverage via the shared action. cuprum's repository
       # root has no Cargo.toml (the Rust workspace lives under rust/), so
       # detect.py classifies it as a Python project; cobertura is
@@ -1772,7 +1734,7 @@ jobs:
       # treats changes within one percentage point as measurement noise.
       #
       - name: Generate coverage
-        uses: leynos/shared-actions/.github/actions/generate-coverage@a5765019912a8ab6882b12db049c7cde635f3a85
+        uses: leynos/shared-actions/.github/actions/generate-coverage@a9e83dc3b9692e13912aeef001968007f99d232f
         env:
           # The same warnings posture and the same core budget the
           # uninstrumented run used.
@@ -2146,7 +2108,7 @@ jobs:
           enable-cache: false
 
       - name: Install Rust toolchain
-        uses: leynos/shared-actions/.github/actions/setup-rust@6cec89bac47a21cf756d68d638a9a510998e57f8
+        uses: leynos/shared-actions/.github/actions/setup-rust@a9e83dc3b9692e13912aeef001968007f99d232f
         with:
           toolchain: '1.88.0'
           cache-provider: external
@@ -2202,7 +2164,6 @@ jobs:
     timeout-minutes: 60
     needs:
       - lint-test
-      - typecheck-test
       - changes
     # Benchmarks are the estate's dominant paid-runner cost, and most CI
     # runs (Dependabot dev-dependency bumps, docs edits) cannot change

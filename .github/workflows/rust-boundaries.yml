@@ -153,11 +153,12 @@ jobs:
           cache-size: 1G
       - name: Install prebuilt verifier and solver
         id: prover
-        uses: leynos/shared-actions/.github/actions/install-prover-tools@a0519a1476ab769ca7b8badfa794f3751213f1ea
+        uses: leynos/shared-actions/.github/actions/install-prover-tools@a9e83dc3b9692e13912aeef001968007f99d232f
         env:
           # setup-uv exports UV_PYTHON=3.13, but the installer requires 3.14.
           UV_PYTHON: '3.14'
         with:
+          prover-tools-sha: 1f79c67e98ba0587c5c1ce9e5060f5864b6ce27e
           tools: verus
           runner-image: ubuntu2404
           verus-install-dir: ${{ github.workspace }}/.cache/boundary-verus
@@ -249,11 +250,12 @@ jobs:
           key: boundary-${{ matrix.check }}-${{ hashFiles('tools/kani/*', 'tools/rust-prover-tools/REF', 'Makefile') }}
       - name: Install prebuilt Kani frontend and bundle
         if: matrix.check == 'kani'
-        uses: leynos/shared-actions/.github/actions/install-prover-tools@a0519a1476ab769ca7b8badfa794f3751213f1ea
+        uses: leynos/shared-actions/.github/actions/install-prover-tools@a9e83dc3b9692e13912aeef001968007f99d232f
         env:
           # setup-uv exports UV_PYTHON=3.13, but the installer requires 3.14.
           UV_PYTHON: '3.14'
         with:
+          prover-tools-sha: 1f79c67e98ba0587c5c1ce9e5060f5864b6ce27e
           tools: kani
           runner-image: ubuntu2404
           kani-install-dir: ${{ github.workspace }}/.cache/boundary-kani/bin
@@ -270,11 +272,12 @@ jobs:
       - name: Install prebuilt Verus for the fault runs
         id: prover
         if: matrix.check == 'kani'
-        uses: leynos/shared-actions/.github/actions/install-prover-tools@a0519a1476ab769ca7b8badfa794f3751213f1ea
+        uses: leynos/shared-actions/.github/actions/install-prover-tools@a9e83dc3b9692e13912aeef001968007f99d232f
         env:
           # setup-uv exports UV_PYTHON=3.13, but the installer requires 3.14.
           UV_PYTHON: '3.14'
         with:
+          prover-tools-sha: 1f79c67e98ba0587c5c1ce9e5060f5864b6ce27e
           tools: verus
           runner-image: ubuntu2404
           verus-install-dir: ${{ github.workspace }}/.cache/boundary-verus

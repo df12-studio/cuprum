@@ -333,8 +333,8 @@ def test_python_ci_installs_the_doctest_toolchain_before_running_tests() -> None
         job, "Install dev-fast doctest toolchain", "typecheck-test"
     )
     install_condition = typ.cast("dict[str, object]", install).get("if")
-    assert install_condition == "env.LEG_RUNS == 'true'", (
-        "every leg runs pytest, so only the leg flag may gate the doctest toolchain"
+    assert install_condition is None, (
+        "every leg runs pytest, so nothing may gate the doctest toolchain"
     )
     install_command = install.get("run")
     assert install_command == (
@@ -573,7 +573,7 @@ def test_pylint_contract_covers_non_package_test_directories() -> None:
     """
     recipes = _expanded_make_recipes(repo_root(), targets=("pylint-classic",))
     assert "pylint-pypy" not in recipes
-    assert "--jobs=1" in recipes
+    assert "--jobs=0" in recipes
 
     commands = [line for line in recipes.splitlines() if " -m pylint " in line]
     relaxed = [line for line in commands if "--disable=too-many-lines" in line]

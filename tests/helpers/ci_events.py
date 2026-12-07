@@ -127,7 +127,10 @@ class Scheduled(typ.NamedTuple):
         The job key within that workflow.
     labels:
         The label or labels the event selects. A matrix job selects one per
-        leg; every other job selects exactly one.
+        leg, and a job pinned to one leg selects the owned label for that leg
+        and the hosted label for the rest, as a sorted set rather than a
+        mapping from leg to runner; every other job selects exactly one. A
+        fork's or Dependabot's pull request selects only the hosted label.
     """
 
     workflow: str
@@ -149,6 +152,11 @@ def _select(
     # request and true on a fork's, and the author login is that of the pull
     # request's opener. A fork, or the Dependabot author, takes the hosted arm.
     takes_fork_arm = bool(event.get("fork")) or event.get("author") == "dependabot[bot]"
+    if placed.pin is not None and not takes_fork_arm:
+        # Only the pinned leg keeps the owned arm; every other leg is hosted.
+        return tuple(
+            sorted({typ.cast("str", placed.owned), typ.cast("str", placed.fork)})
+        )
     return (typ.cast("str", placed.fork if takes_fork_arm else placed.owned),)
 
 

@@ -17,7 +17,7 @@ import typing as typ
 
 import pytest
 
-from tests.helpers.ci_leg_gate import ungated
+from tests.helpers.ci_leg_gate import normalized
 from tests.helpers.ci_runners import (
     CACHE_ACTION_PIN,
     CACHE_KEYS_ACTION_FILE,
@@ -37,6 +37,7 @@ from tests.helpers.ci_runners import (
     steps,
     workflow_sources,
 )
+from tests.helpers.ci_shared_actions import uses_shared_action
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -142,9 +143,8 @@ def test_every_rust_job_installs_the_wrapper_and_reports_its_counters(
     # build; the second conjunct stops it reading statistics from a server the
     # composite could not start: with no server `--show-stats` prints empty
     # default statistics, so the report would describe a job that never used
-    # the cache. The matrix job's steps each end with the leg flag, which
-    # `ungated` strips, so the remaining guard is compared as written.
-    guard = ungated(workflow_name, job_name, stats.get("if"))
+    # the cache.
+    guard = normalized(stats.get("if"))
     expected = f"always() && {NOT_FALLEN_BACK}"
     if workflow_name == "rust-boundaries.yml" and job_name == "native":
         expected = f"always() && runner.os == 'Linux' && {NOT_FALLEN_BACK}"
@@ -204,7 +204,7 @@ def test_shared_rust_setup_owns_no_cache_of_its_own() -> None:
         setup_steps = [
             step
             for step in steps(workflow_name, job_name)
-            if step.get("uses") == SETUP_RUST
+            if uses_shared_action(step.get("uses"), SETUP_RUST)
         ]
         if not setup_steps:
             continue
@@ -327,7 +327,7 @@ def test_the_compiler_cache_is_written_by_a_job_that_compiles() -> None:
     )
     # Compared whole, not by containment, so a widened or narrowed guard
     # fails either way.
-    condition = ungated("ci.yml", "typecheck-test", matrix_writers[0].get("if"))
+    condition = normalized(matrix_writers[0].get("if"))
     expected = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
     assert condition == expected, (
         f"the matrix save must carry if: {expected!r}, got {condition!r}"

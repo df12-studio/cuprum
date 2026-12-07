@@ -69,7 +69,7 @@ import typing as typ
 
 from cuprum._capture_cleanup import _cleanup_capture_sinks
 from cuprum._process_lifecycle import _shielded_cleanup, _terminate_all_shielded
-from cuprum._reclaim_reporting import _report_reclaim_failure
+from cuprum._reclaim_reporting import _ReclaimFailure, _report_reclaim_failure
 from cuprum._stream_transport import _stream_transport
 from cuprum._subprocess_output_discard import _discard_outputs
 from cuprum._teardown_policy import _TeardownPolicy
@@ -155,10 +155,12 @@ async def _stop_child(
         )
     except Exception as error:  # ruff: ignore[blind-except] - a cleanup failure is reported and the sequence continues, so the caller's own error survives.
         _report_reclaim_failure(
-            process,
-            execution,
-            operation="terminate",
-            error=error,
+            _ReclaimFailure(
+                process,
+                execution,
+                operation="terminate",
+                error=error,
+            )
         )
 
 
@@ -176,10 +178,12 @@ async def _settle_recorded_tasks(
         results = await asyncio.gather(*tasks, return_exceptions=True)
     except Exception as error:  # ruff: ignore[blind-except] - a task that cannot be settled is reported; the caller's error is already propagating.
         _report_reclaim_failure(
-            process,
-            execution,
-            operation="task_settle",
-            error=error,
+            _ReclaimFailure(
+                process,
+                execution,
+                operation="task_settle",
+                error=error,
+            )
         )
         return
     # A task that failed rather than merely cancelling is a startup failure the
@@ -189,10 +193,12 @@ async def _settle_recorded_tasks(
     for result in results:
         if isinstance(result, Exception):
             _report_reclaim_failure(
-                process,
-                execution,
-                operation="task_settle",
-                error=result,
+                _ReclaimFailure(
+                    process,
+                    execution,
+                    operation="task_settle",
+                    error=result,
+                )
             )
             return
 
@@ -215,10 +221,12 @@ async def _release_pipes(
             await _close_stdin(process, stdin, execution.observation)
         except Exception as error:  # ruff: ignore[blind-except] - the close is best-effort; its failure is reported and the output release still runs.
             _report_reclaim_failure(
-                process,
-                execution,
-                operation="stdin_close",
-                error=error,
+                _ReclaimFailure(
+                    process,
+                    execution,
+                    operation="stdin_close",
+                    error=error,
+                )
             )
     # Reported rather than suppressed in place, so a read that fails or a grace
     # that expires still leaves the close below its chance to release both
@@ -227,10 +235,12 @@ async def _release_pipes(
         await _discard_outputs(process)
     except Exception as error:  # ruff: ignore[blind-except] - a failed drain is reported so the transport close below still runs.
         _report_reclaim_failure(
-            process,
-            execution,
-            operation="output_discard",
-            error=error,
+            _ReclaimFailure(
+                process,
+                execution,
+                operation="output_discard",
+                error=error,
+            )
         )
     await _release_output_transports(process, execution)
 
@@ -281,10 +291,12 @@ async def _release_output_transports(
             close_owned()
         except Exception as error:  # ruff: ignore[blind-except] - the owner's close is best-effort and its failure is reported here.
             _report_reclaim_failure(
-                process,
-                execution,
-                operation="transport_close",
-                error=error,
+                _ReclaimFailure(
+                    process,
+                    execution,
+                    operation="transport_close",
+                    error=error,
+                )
             )
     else:
         _close_asyncio_output_transports(process, execution)
@@ -315,10 +327,12 @@ def _close_asyncio_output_transports(
             close()
         except Exception as error:  # ruff: ignore[blind-except] - each transport's close is best-effort; its failure is reported here.
             _report_reclaim_failure(
-                process,
-                execution,
-                operation="transport_close",
-                error=error,
+                _ReclaimFailure(
+                    process,
+                    execution,
+                    operation="transport_close",
+                    error=error,
+                )
             )
 
 
@@ -337,10 +351,12 @@ async def _release_captures(
         await _cleanup_capture_sinks(captures)
     except Exception as error:  # ruff: ignore[blind-except] - the shared cleanup reports its first failure here; the caller must not meet it.
         _report_reclaim_failure(
-            process,
-            execution,
-            operation="capture_cleanup",
-            error=error,
+            _ReclaimFailure(
+                process,
+                execution,
+                operation="capture_cleanup",
+                error=error,
+            )
         )
 
 

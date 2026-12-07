@@ -89,10 +89,24 @@ _FORKEXPRESSION = re.compile(
     r"\s*&&\s*'(?P<fork_arm>[^']+)'"
     r"\s*\|\|\s*'(?P<owned_arm>[^']+)'\s*\Z"
 )
-#: The estate's hosted-arm expression: the fork test or the Dependabot author
-#: test, read by position like the fork-only form. The author literal is exact.
+#: The estate's hosted-arm expression: the fork or Dependabot author test, with
+#: an optional leading push-to-main term. The author literal is exact.
 _HOSTED_EXPRESSION = re.compile(
-    r"\A\s*\(\s*(?P<fork_ref>" + re.escape(FORK_FIELD) + r")"
+    r"\A\s*\(\s*(?:\(\s*(?P<event_ref>github\.event_name)\s*==\s*'push'"
+    r"\s*&&\s*(?P<ref_ref>github\.ref)\s*==\s*'refs/heads/main'\s*\)"
+    r"\s*\|\|\s*)?(?P<fork_ref>" + re.escape(FORK_FIELD) + r")"
+    r"\s*\|\|\s*(?P<author_ref>" + re.escape(AUTHOR_FIELD) + r")"
+    r"\s*==\s*'dependabot\[bot\]'\s*\)"
+    r"\s*&&\s*'(?P<fork_arm>[^']+)'"
+    r"\s*\|\|\s*'(?P<owned_arm>[^']+)'\s*\Z"
+)
+#: The hosted-arm expression with one matrix leg kept on the owned arm. The
+#: leading term sends every leg whose pinned matrix value differs to the hosted
+#: arm on every event; the fork and Dependabot terms then apply to the pinned
+#: leg alone. The pin is read by position and its value is a literal.
+_PINNED_EXPRESSION = re.compile(
+    r"\A\s*\(\s*matrix\.(?P<pin_key>[\w-]+)\s*!=\s*'(?P<pin_value>[^']+)'"
+    r"\s*\|\|\s*(?P<fork_ref>" + re.escape(FORK_FIELD) + r")"
     r"\s*\|\|\s*(?P<author_ref>" + re.escape(AUTHOR_FIELD) + r")"
     r"\s*==\s*'dependabot\[bot\]'\s*\)"
     r"\s*&&\s*'(?P<fork_arm>[^']+)'"
@@ -123,6 +137,10 @@ class Placement(typ.NamedTuple):
     references:
         Every expression reference the declaration reads, resolved through the
         matrix values it selects.
+    pin:
+        ``(matrix key, value)`` when only the leg carrying that value keeps the
+        owned arm and every other leg takes the hosted arm on every event, or
+        ``None`` when every leg takes the same arms.
     """
 
     kind: str
@@ -130,6 +148,22 @@ class Placement(typ.NamedTuple):
     fork: str | None
     labels: frozenset[str]
     references: frozenset[str]
+    pin: tuple[str, str] | None = None
+
+    def label_for(self, leg: cabc.Mapping[str, object]) -> str | None:
+        """Return the label one matrix leg takes when no fork arm applies.
+
+        Only the pinned leg keeps the owned arm; every other leg takes the
+        hosted arm on every event. Without a pin every leg keeps the owned arm.
+
+        Returns
+        -------
+        str | None
+            The hosted label for a leg outside the pin, else the owned label.
+        """
+        if self.pin is not None and str(leg.get(self.pin[0])) != self.pin[1]:
+            return self.fork
+        return self.owned
 
 
 def declares_steps(workflow_name: str, job_name: str) -> bool:
@@ -248,7 +282,21 @@ def _literal_labels(
 
 
 def _conditional_placement(body: str) -> Placement | None:
-    """Read a fork-or-Dependabot or a fork-only conditional, else ``None``."""
+    """Read a pinned, fork-or-Dependabot or fork-only conditional, else ``None``."""
+    pinned = _PINNED_EXPRESSION.match(body)
+    if pinned is not None:
+        return Placement(
+            "fork",
+            pinned.group("owned_arm"),
+            pinned.group("fork_arm"),
+            frozenset({pinned.group("owned_arm"), pinned.group("fork_arm")}),
+            frozenset({
+                f"matrix.{pinned.group('pin_key')}",
+                pinned.group("fork_ref"),
+                pinned.group("author_ref"),
+            }),
+            (pinned.group("pin_key"), pinned.group("pin_value")),
+        )
     hosted = _HOSTED_EXPRESSION.match(body)
     if hosted is not None:
         return Placement(
@@ -256,7 +304,7 @@ def _conditional_placement(body: str) -> Placement | None:
             hosted.group("owned_arm"),
             hosted.group("fork_arm"),
             frozenset({hosted.group("owned_arm"), hosted.group("fork_arm")}),
-            frozenset({hosted.group("fork_ref"), hosted.group("author_ref")}),
+            frozenset(filter(None, hosted.groups()[:4])),
         )
     fork = _FORKEXPRESSION.match(body)
     if fork is None:

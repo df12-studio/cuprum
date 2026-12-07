@@ -254,3 +254,32 @@ def test_cancelled_logger_cannot_replace_the_timeout() -> None:
         asyncio.run(run_case())
     finally:
         logger.removeHandler(handler)
+
+
+class _UnprintableTimeout(float):
+    """A timeout whose ``%s`` conversion fails while formatting a record."""
+
+    @typ.override
+    def __str__(self) -> str:
+        """Fail as a hostile value would while the record is built."""
+        msg = "cannot render the timeout"
+        raise RuntimeError(msg)
+
+
+def test_timeout_logging_format_failure_does_not_mask_timeout() -> None:
+    """A message-formatting failure must not replace the timeout it describes."""
+
+    async def run_case() -> None:
+        """Expire immediately while the logged timeout cannot be formatted."""
+        process = _ExitedProcess()
+        execution = _DeadlineExecution(
+            ctx=ExecutionContext(),
+            timeout=_UnprintableTimeout(0.0),
+        )
+        with pytest.raises(TimeoutError):
+            await _wait_for_exit_code_within_timeout(
+                typ.cast("asyncio.subprocess.Process", process),
+                typ.cast("_SubprocessExecution", execution),
+            )
+
+    asyncio.run(run_case())

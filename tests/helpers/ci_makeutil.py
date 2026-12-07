@@ -11,9 +11,7 @@ install cannot creep back. `bin-dir` sits under the runner's temporary
 directory because the action's default, `~/.local/bin`, is archived by the
 tool cache. The verify step compares the binary's version with the one the
 action reports and requires a complete parse of the repository `Makefile`; it
-never names a version. In `typecheck-test` both steps end with the leg flag, which
-:func:`tests.helpers.ci_leg_gate.ungated` strips exactly, so no other guard can
-hide behind it.
+never names a version.
 
 This repository runs no Python module doctests, so the examples are
 documentation rather than executed assertions.
@@ -24,16 +22,15 @@ from __future__ import annotations
 import re
 import typing as typ
 
-from tests.helpers.ci_leg_gate import ungated
+from tests.helpers.ci_leg_gate import normalized
+from tests.helpers.ci_shared_actions import uses_shared_action
 
 if typ.TYPE_CHECKING:
     from tests.helpers.workflow_types import Step
 
-#: The shared action, pinned by commit. It defaults to the version it ships.
-INSTALL_ACTION: typ.Final = (
-    "leynos/shared-actions/.github/actions/install-makeutil"
-    "@ebe2f3105334283441f4c915eb979a0f4b9f2c04"
-)
+#: The shared action, by name; its revision is asserted by shape, as a bump
+#: moves it. It defaults to the version it ships.
+INSTALL_ACTION: typ.Final = "install-makeutil"
 INSTALL_STEP: typ.Final = "Install makeutil"
 VERIFY_STEP: typ.Final = "Verify makeutil"
 #: What the verify step reads from the install step, which carries this id.
@@ -93,8 +90,8 @@ def _require(condition: object, message: str) -> None:
 
 
 def _guard(workflow_name: str, job_name: str, step: Step) -> str:
-    """Return the step's guard without the leg flag."""
-    return ungated(workflow_name, job_name, step.get("if"))
+    """Return the step's guard with its whitespace normalized."""
+    return normalized(step.get("if"))
 
 
 def assert_installation(
@@ -126,7 +123,7 @@ def assert_installation(
     AssertionError: c must use the pinned install-makeutil action
     """
     _require(
-        step.get("uses") == INSTALL_ACTION,
+        uses_shared_action(step.get("uses"), INSTALL_ACTION),
         f"{contract} must use the pinned install-makeutil action",
     )
     _require(step.get("id") == INSTALL_ID, f"{contract} install step needs an id")

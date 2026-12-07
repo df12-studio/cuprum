@@ -172,8 +172,10 @@ WINDOWS_TARGET ?= x86_64-pc-windows-msvc
 # .github/workflows/build-wheels.yml builds against.
 WINDOWS_PYTHON_VERSION ?= 3.13
 PYTEST_RUSTFLAGS ?= -C codegen-units=1
-# Keep pytest serial by default: each batch may compile or reuse Rust artefacts,
-# and parallel batches contend on the Cargo build cache with little benefit.
+# Keep pytest serial by default: a session that finds no built extension
+# compiles it, and parallel workers would contend on one Cargo lock to do so.
+# CI runs `make develop` once first and then passes `PYTEST_WORKERS=auto`, and
+# a contributor can do the same after building the extension.
 PYTEST_WORKERS ?= 0
 # The parser half of the workflow integration harness. Deliberately separate
 # from ACT_SCENARIO_TARGETS: this half is pure string handling over recorded
@@ -182,7 +184,6 @@ PYTEST_WORKERS ?= 0
 ACT_PARSER_TARGETS ?= tests/integration/test_act_stream_parsing.py
 # The scenario half, run by `test-act` rather than by `test-python`.
 ACT_SCENARIO_TARGETS ?= tests/integration/test_workflow_integration.py \
-  tests/integration/test_experimental_leg_integration.py \
   tests/integration/test_extension_typecheck_integration.py
 PYTEST_TARGETS ?= cuprum/unittests/test_*.py \
   tests/test_ci_*.py \
@@ -211,6 +212,8 @@ PYTEST_TARGETS ?= cuprum/unittests/test_*.py \
   scripts/tests/test_cargo_snapshot_root.py \
   scripts/tests/test_cargo_workspace_state.py \
   scripts/tests/test_check_fmt_import_order_contract.py \
+  scripts/tests/test_check_kani_inventory.py \
+  scripts/tests/test_check_kani_inventory_validation.py \
   scripts/tests/test_install_pypy312.py \
   scripts/tests/test_prepare_cargo_state.py \
   scripts/tests/test_pytest_*.py \
@@ -226,6 +229,11 @@ PYTEST_GROUPED_TARGETS ?= tests/test_native_sdist.py tests/test_py_typed_marker.
 PYTEST_INDIVIDUAL_TARGETS = $(filter-out $(PYTEST_GROUPED_TARGETS),$(PYTEST_TARGETS))
 PYTEST_SELECTED_TARGETS = $(sort $(foreach target,$(PYTEST_TARGETS),$(wildcard $(target))))
 PYTEST_GROUPED_DESELECT = $(foreach target,$(PYTEST_GROUPED_TARGETS),--deselect $(target))
+# Modules a caller keeps out of a session, as `--deselect` arguments. The matrix
+# legs build the extension first and use this to leave out `test_pipeline.py`,
+# which aborts the interpreter with the extension installed (issue #124); the
+# coverage job runs it without the extension.
+PYTEST_EXTRA_DESELECT ?=
 # The modules gated on the compiled extension. Deliberately not the whole
 # suite: with the extension installed, test_pipeline.py trips the descriptor
 # close race in issue #124 and aborts the interpreter. One definition here,
@@ -233,7 +241,12 @@ PYTEST_GROUPED_DESELECT = $(foreach target,$(PYTEST_GROUPED_TARGETS),--deselect 
 # A module listed here runs on the Windows runner too, so anything POSIX-only
 # must carry its own platform skip rather than relying on the job's platform:
 # `test_pipeline_post_exit_deadline.py` is one such module.
-EXTENSION_TEST_TARGETS ?= cuprum/unittests/test_rust_streams.py \
+EXTENSION_TEST_TARGETS ?= cuprum/unittests/test_live_byte_streams.py \
+  cuprum/unittests/test_live_byte_stream_api.py \
+  cuprum/unittests/test_live_byte_stream_cancellation.py \
+  cuprum/unittests/test_live_byte_stream_capture.py \
+  cuprum/unittests/test_live_byte_stream_platform.py \
+  cuprum/unittests/test_rust_streams.py \
   cuprum/unittests/test_rust_consume_stream.py \
   cuprum/unittests/test_rust_streams_boundary_property.py \
   cuprum/unittests/test_rust_streams_roundtrip_property.py \
@@ -363,7 +376,7 @@ PYLINT_ENV = PYLINTHOME=$(PYLINT_CACHE)
 DF12_PYLINT_ENV = PYLINTHOME=$(DF12_PYLINT_CACHE)
 PYLINT = $(PYLINT_ENV) $(UV_RUN_ENV) uv tool run --python $(PYLINT_PYTHON) \
   --from 'pylint==$(PYLINT_VERSION)' --with 'astroid==$(ASTROID_VERSION)' \
-  python -m pylint --jobs=1
+  python -m pylint --jobs=0
 TYPOS_CONFIG_BUILDER_VERSION ?= v0.1.3
 TYPOS_CONFIG_BUILDER = $(UV_RUN_ENV) uv tool run --python 3.14 --from \
   "git+https://github.com/leynos/typos-config-builder.git@$(TYPOS_CONFIG_BUILDER_VERSION)" \
@@ -665,7 +678,7 @@ test: test-selection test-python test-rust ## Run the Python and Rust suites seq
 test-python: test-selection build uv $(VENV_TOOLS) makeutil ## Run the Python suite
 	@$(PYTEST_COLOUR_COMMAND); for pattern in $(foreach target,$(PYTEST_INDIVIDUAL_TARGETS),$(call shell_quote,$(target))); do \
 	  set -- $$pattern; [ -e "$$1" ] || continue; \
-	  RUSTFLAGS="$(PYTEST_RUSTFLAGS)" $(PYTEST) -v -n $(PYTEST_WORKERS) $(PYTEST_GROUPED_DESELECT) "$$@" || exit $$?; \
+	  RUSTFLAGS="$(PYTEST_RUSTFLAGS)" $(PYTEST) -v -n $(PYTEST_WORKERS) $(PYTEST_GROUPED_DESELECT) $(PYTEST_EXTRA_DESELECT) "$$@" || exit $$?; \
 	done
 	@$(PYTEST_COLOUR_COMMAND); set -- $(filter $(PYTEST_GROUPED_TARGETS),$(PYTEST_SELECTED_TARGETS)); \
 	if [ "$$#" -gt 0 ]; then \
@@ -929,7 +942,24 @@ MIRI_TOOLCHAIN = nightly-2026-08-07
 # no `-Zmiri-*` flag.
 MIRI_STREAM_RUSTFLAGS = -C target-feature=-sse,-sse2,-sse3,-ssse3,-sse4.1,-sse4.2,-avx,-avx2
 KANI_VERSION = 0.67.0
-KANI_LIBRARY_PATH = $(HOME)/.kani/kani-$(KANI_VERSION)/toolchain/lib:$(HOME)/.kani/kani-$(KANI_VERSION)/lib
+# `cargo kani setup`, run by the shared installer, places the qualified release
+# root here. The supervisor qualifies this root once and derives every harness
+# command from it, so it is named rather than left to an ambient default.
+KANI_INSTALLATION ?= $(HOME)/.kani/kani-$(KANI_VERSION)
+KANI_HARNESS_TIMEOUT ?= 1200
+# The current 13 harnesses finish in under five seconds (the longest observed
+# is 4.17 seconds), so the supervisor's
+# original five-second default could not sample any of them. Sample every
+# 0.1 seconds so each proof contributes at least one process-group and
+# host-memory measurement; the sampling overhead is negligible at this scale.
+KANI_SAMPLE_INTERVAL ?= 0.1
+KANI_HEARTBEAT ?= 15
+KANI_WATCHDOG_MIB ?= 1024
+KANI_EVIDENCE_DIR = $(CURDIR)/rust/target/boundary-verification
+KANI_HARNESS_INVENTORY = $(KANI_EVIDENCE_DIR)/kani-harnesses.json
+KANI_EVIDENCE_JSONL = $(KANI_EVIDENCE_DIR)/kani-evidence.jsonl
+KANI_REPORT = $(KANI_EVIDENCE_DIR)/kani-report.json
+KANI_EXPECTED_HARNESSES = $(CURDIR)/tools/kani/HARNESSES
 
 .PHONY: boundary-verus boundary-kani boundary-miri boundary-test \
 	boundary-download-integration
@@ -951,9 +981,29 @@ PROVER_TOOLS_CACHED_FIRST = PATH="$(KANI_CACHED_BIN):$(LOCAL_TOOL_PATH)" \
 	$(UV_ENV) $(PROVER_TOOLS_RUN)
 boundary-kani: export PATH := $(KANI_CACHED_BIN):$(PATH)
 boundary-kani: ## Check bounded native ownership and existing policy proofs
+	@mkdir -p "$(KANI_EVIDENCE_DIR)"
 	$(PROVER_TOOLS_CACHED_FIRST) kani check-version
-	cd $(RUST_DIR) && LD_LIBRARY_PATH="$(KANI_LIBRARY_PATH)" $(CARGO) kani --package cuprum-native-io
-	cd $(RUST_DIR) && LD_LIBRARY_PATH="$(KANI_LIBRARY_PATH)" $(CARGO) kani --package cuprum-streams
+	$(PROVER_TOOLS_CACHED_FIRST) kani harnesses list \
+	  --repo-root "$(CURDIR)/rust" \
+	  --package cuprum-native-io \
+	  --package cuprum-streams \
+	  --output "$(KANI_HARNESS_INVENTORY)"
+	$(UV_RUN_ENV) uv run python "scripts/check_kani_inventory.py" \
+	  --inventory "$(KANI_HARNESS_INVENTORY)" \
+	  --expected "$(KANI_EXPECTED_HARNESSES)"
+	$(PROVER_TOOLS_CACHED_FIRST) kani harnesses run \
+	  --repo-root "$(CURDIR)/rust" \
+	  --cwd "$(CURDIR)/rust" \
+	  --package cuprum-native-io \
+	  --package cuprum-streams \
+	  --inventory "$(KANI_HARNESS_INVENTORY)" \
+	  --installation "$(KANI_INSTALLATION)" \
+	  --timeout-seconds $(KANI_HARNESS_TIMEOUT) \
+	  --sample-interval-seconds $(KANI_SAMPLE_INTERVAL) \
+	  --heartbeat-seconds $(KANI_HEARTBEAT) \
+	  --watchdog-mib $(KANI_WATCHDOG_MIB) \
+	  --jsonl "$(KANI_EVIDENCE_JSONL)" \
+	  --report "$(KANI_REPORT)"
 
 boundary-miri: ## Interpret native resource and Miri-compatible stream paths
 	cd $(RUST_DIR) && $(CARGO) +$(MIRI_TOOLCHAIN) miri test --package cuprum-native-io --lib

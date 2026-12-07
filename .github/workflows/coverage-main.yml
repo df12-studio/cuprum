@@ -66,6 +66,8 @@ jobs:
       # rather than inherited: the action's 1,800 s default is mentioned
       # nowhere in this repository, and this lane is the cold writer.
       RUN_RUST_CARGO_WAIT_TIMEOUT: '3300'
+      # The required interpreter, matching ci.yml's coverage job.
+      UV_PYTHON: '3.12'
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -87,7 +89,7 @@ jobs:
       - name: Compute cache keys
         uses: ./.github/actions/cache-keys
         with:
-          python-version: '3.13'
+          python-version: '3.12'
           generation: ${{ env.CACHE_GENERATION }}
           ubuntu-release: ${{ env.UBUNTU_RELEASE }}
           compiler-shape: coverage
@@ -158,8 +160,7 @@ jobs:
         # end of a double-quoted YAML scalar elides the break and the next
         # line's indentation, so the value is the single reference it
         # reads as, not two joined by a space.
-        uses: "leynos/shared-actions/.github/actions/\
-          export-ubicloud-cache-credentials@dbe2e22ceaf498d85512679ccded38be9dbe7777"
+        uses: "leynos/shared-actions/.github/actions/export-ubicloud-cache-credentials@a9e83dc3b9692e13912aeef001968007f99d232f"
 
       - name: Set up sccache
         id: sccache
@@ -173,7 +174,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
         with:
-          python-version: '3.13'
+          python-version: '3.12'
 
       - name: Install uv
         uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
@@ -184,7 +185,7 @@ jobs:
       # same pinned toolchain the pull-request coverage job uses rather than
       # whatever the runner image ships.
       - name: Install Rust toolchain
-        uses: leynos/shared-actions/.github/actions/setup-rust@6cec89bac47a21cf756d68d638a9a510998e57f8
+        uses: leynos/shared-actions/.github/actions/setup-rust@a9e83dc3b9692e13912aeef001968007f99d232f
         with:
           toolchain: '1.88.0'
           cache-provider: external
@@ -194,7 +195,7 @@ jobs:
       # Trunk coverage runs the same native selector parity test as PR coverage.
       # The restored tool cache is optional, so provision the pinned binary.
       - name: Install mdtablefix
-        uses: leynos/shared-actions/.github/actions/install-mdtablefix@0606ca899ce2995a0c4bc78e660e80832e6e8855
+        uses: leynos/shared-actions/.github/actions/install-mdtablefix@a9e83dc3b9692e13912aeef001968007f99d232f
         with:
           version: ${{ env.MDTABLEFIX_VERSION }}
 
@@ -203,7 +204,7 @@ jobs:
       # binary goes outside `~/.local/bin`, which the tool cache archives.
       - name: Install makeutil
         id: makeutil
-        uses: leynos/shared-actions/.github/actions/install-makeutil@ebe2f3105334283441f4c915eb979a0f4b9f2c04
+        uses: leynos/shared-actions/.github/actions/install-makeutil@a9e83dc3b9692e13912aeef001968007f99d232f
         with:
           bin-dir: ${{ runner.temp }}/makeutil/bin
 
@@ -249,7 +250,7 @@ jobs:
       # and without the check `always` would publish its coverage as the
       # authoritative baseline.
       - name: Generate coverage
-        uses: leynos/shared-actions/.github/actions/generate-coverage@a5765019912a8ab6882b12db049c7cde635f3a85
+        uses: leynos/shared-actions/.github/actions/generate-coverage@a9e83dc3b9692e13912aeef001968007f99d232f
         env:
           # The same warnings posture and the same core budget the
           # uninstrumented run used.
@@ -293,7 +294,7 @@ jobs:
         # A dispatch may start from any branch, and CodeScene accepts uploads
         # only for the branch it analyses, so the ref is part of the guard.
         if: steps.codescene-token.outputs.available == 'true' && github.ref == 'refs/heads/main'
-        uses: leynos/shared-actions/.github/actions/upload-codescene-coverage@a5765019912a8ab6882b12db049c7cde635f3a85
+        uses: leynos/shared-actions/.github/actions/upload-codescene-coverage@a9e83dc3b9692e13912aeef001968007f99d232f
         with:
           format: cobertura
           mode: upload
@@ -314,7 +315,7 @@ jobs:
             printf '%s\n' "${fence}"
           } >> "${GITHUB_STEP_SUMMARY}"
 
-      # This job owns the `py3.13-coverage` compiler-cache family, and only
+      # This job owns the `py3.12-coverage` compiler-cache family, and only
       # that family. It runs the whole Rust suite under instrumentation, so on
       # `main` it is by a wide margin the heaviest compiler in the estate.
       #
@@ -355,6 +356,25 @@ jobs:
             echo "No instrumented build tree found to discard"
           fi
           df -h .
+
+      # The 3.12 tool family's writer. The pull-request `coverage` job in
+      # ci.yml restores this archive on the same Ubicloud lane and has no save
+      # step of its own, because only a push to `main` may publish. Saved only
+      # on a miss, so a warm key is never rewritten.
+      - name: Save the installed tools
+        if: >-
+          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          steps.tool-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.local/bin
+            ~/.cache/uv
+            ~/.local/share/uv
+            .uv-cache
+            .uv-tools
+          key: ${{ env.TOOL_CACHE_KEY }}
 
       # Last, and unconditional, so a job that failed on disk still reports the
       # high-water mark that explains why.

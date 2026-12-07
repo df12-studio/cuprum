@@ -1,6 +1,6 @@
 """Tests for the placement reader itself, driven by synthetic declarations.
 
-The placement contracts in `tests/test_ci_runner_placement.py` are
+The placement contracts in the cache-ownership and compiler-cache suites are
 parametrized over this repository's own workflows, which are correct. A rule
 cannot be proved by the sources it guards: parametrized over correct files it
 passes whether or not it discriminates, so the reader is driven directly here
@@ -24,6 +24,11 @@ HOSTED = "ubuntu-latest"
 FORK_EXPRESSION = f"${{{{ {reader.FORK_FIELD} && '{HOSTED}' || '{OWNED}' }}}}"
 HOSTED_EXPRESSION = (
     f"${{{{ ({reader.FORK_FIELD} || {reader.AUTHOR_FIELD} == 'dependabot[bot]') "
+    f"&& '{HOSTED}' || '{OWNED}' }}}}"
+)
+PINNED_EXPRESSION = (
+    "${{ (matrix.python-version != '3.12' "
+    f"|| {reader.FORK_FIELD} || {reader.AUTHOR_FIELD} == 'dependabot[bot]') "
     f"&& '{HOSTED}' || '{OWNED}' }}}}"
 )
 
@@ -105,17 +110,52 @@ def test_a_sibling_field_is_reported_as_a_different_condition(
     )
 
 
-def test_the_hosted_expression_reads_the_fork_and_author_tests(
+@pytest.mark.parametrize(
+    ("expression", "pin", "references"),
+    [
+        pytest.param(
+            HOSTED_EXPRESSION,
+            None,
+            {reader.FORK_FIELD, reader.AUTHOR_FIELD},
+            id="fork-and-author",
+        ),
+        pytest.param(
+            PINNED_EXPRESSION,
+            ("python-version", "3.12"),
+            {"matrix.python-version", reader.FORK_FIELD, reader.AUTHOR_FIELD},
+            id="pinned-leg",
+        ),
+    ],
+)
+def test_the_hosted_expressions_read_their_conditions_by_position(
     monkeypatch: pytest.MonkeyPatch,
+    expression: str,
+    pin: tuple[str, str] | None,
+    references: set[str],
 ) -> None:
-    """Read the combined fork and Dependabot condition by position."""
-    _declare(monkeypatch, {"runs-on": HOSTED_EXPRESSION, "steps": []})
+    """Read the fork and Dependabot condition, and any leg pin, by position."""
+    _declare(monkeypatch, {"runs-on": expression, "steps": []})
     placed = reader.placement("w.yml", "j")
     assert placed.kind == "fork", f"expected a fork placement, got {placed.kind}"
+    assert placed.pin == pin, f"pin was {placed.pin!r}"
     assert placed.fork == HOSTED, f"hosted arm was {placed.fork!r}"
     assert placed.owned == OWNED, f"owned arm was {placed.owned!r}"
-    assert placed.references == frozenset({reader.FORK_FIELD, reader.AUTHOR_FIELD}), (
+    assert placed.references == frozenset(references), (
         f"references were {sorted(placed.references)}"
+    )
+
+
+def test_only_the_pinned_leg_keeps_the_owned_label(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Resolve each leg's label: the pinned one owned, every other hosted."""
+    _declare(monkeypatch, {"runs-on": PINNED_EXPRESSION, "steps": []})
+    placed = reader.placement("w.yml", "j")
+    assert placed.label_for({"python-version": "3.12"}) == OWNED, (
+        "the pinned leg must keep the owned label"
+    )
+    assert placed.label_for({"python-version": "3.14"}) == HOSTED, (
+        "a leg outside the pin must take the hosted label"
     )
 
 
@@ -127,16 +167,20 @@ def test_the_hosted_expression_reads_the_fork_and_author_tests(
         .replace(reader.FORK_FIELD, "TMP")
         .replace(reader.AUTHOR_FIELD, reader.FORK_FIELD)
         .replace("TMP", reader.AUTHOR_FIELD),
+        PINNED_EXPRESSION.replace("!=", "=="),
+        PINNED_EXPRESSION.replace(reader.AUTHOR_FIELD, "github.actor"),
     ],
-    ids=["actor-for-author", "fields-swapped"],
+    ids=["actor-for-author", "fields-swapped", "equality-pin", "pinned-actor"],
 )
 def test_only_the_exact_hosted_condition_is_modelled(
     monkeypatch: pytest.MonkeyPatch, expression: str
 ) -> None:
-    """Refuse `github.actor` and a swapped pair of fields.
+    """Refuse `github.actor`, a swapped pair of fields and a non-inequality pin.
 
     The roles of the two references matter: with the fields swapped every
-    pull request has a truthy author login and would take the hosted arm.
+    pull request has a truthy author login and would take the hosted arm. An
+    equality pin would send the pinned leg to the hosted arm and every other
+    leg to Ubicloud, so it is refused rather than read as the reviewed shape.
     """
     _declare(monkeypatch, {"runs-on": expression, "steps": []})
     with pytest.raises(AssertionError, match="cannot model"):

@@ -4,14 +4,11 @@ from __future__ import annotations
 
 import pytest
 
-from tests.helpers.ci_leg_gate import ungated
+from tests.helpers.ci_leg_gate import normalized
 from tests.helpers.ci_runners import job, steps, workflow_env
+from tests.helpers.ci_shared_actions import uses_shared_action
 
-_SHARED_ACTION_REVISION = "0606ca899ce2995a0c4bc78e660e80832e6e8855"
-_INSTALL_MDTABLEFIX = (
-    "leynos/shared-actions/.github/actions/install-mdtablefix@"
-    f"{_SHARED_ACTION_REVISION}"
-)
+_INSTALL_MDTABLEFIX = "install-mdtablefix"
 _FULL_PYTHON_TEST_STEPS = [
     ("ci.yml", "lint-test", "Markdown formatter checker tests"),
     ("ci.yml", "typecheck-test", "Run tests"),
@@ -38,7 +35,7 @@ def test_full_python_test_jobs_install_mdtablefix_before_running_tests(
     )
     installer = installers[0]
 
-    assert installer.get("uses") == _INSTALL_MDTABLEFIX, (
+    assert uses_shared_action(installer.get("uses"), _INSTALL_MDTABLEFIX), (
         f"{workflow_name}:{job_name} must use the pinned shared mdtablefix installer"
     )
     inputs = installer.get("with")
@@ -76,8 +73,8 @@ def test_typecheck_python_suite_installs_mdtablefix_on_every_leg() -> None:
         if step.get("name") == "Install mdtablefix"
     )
 
-    guard = ungated("ci.yml", "typecheck-test", installer.get("if"))
+    guard = normalized(installer.get("if"))
     assert not guard, (
-        "typecheck-test must install mdtablefix on every leg, gated only by "
-        f"the leg flag, got if: {installer.get('if')!r}"
+        "typecheck-test must install mdtablefix on every leg, unguarded, "
+        f"got if: {installer.get('if')!r}"
     )

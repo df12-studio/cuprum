@@ -14,7 +14,7 @@ import typing as typ
 import pytest
 
 from tests.helpers.ci_cache_families import CacheFamily, writer_families
-from tests.helpers.ci_leg_gate import ungated
+from tests.helpers.ci_leg_gate import normalized
 from tests.helpers.ci_runners import (
     CACHE_FAMILY_WRITERS,
     CACHE_KEYS_ACTION,
@@ -37,6 +37,7 @@ from tests.helpers.ci_runners import (
     steps,
     workflow_env,
 )
+from tests.helpers.ci_shared_actions import uses_shared_action
 
 if typ.TYPE_CHECKING:
     from tests.helpers.workflow_types import Step
@@ -240,7 +241,7 @@ def test_every_restore_is_reported_in_the_run_summary(
         f"{workflow_name}:{job_name} must record its cache observations once"
     )
     report = reports[0]
-    assert ungated(workflow_name, job_name, report.get("if")) == "always()", (
+    assert normalized(report.get("if")) == "always()", (
         f"{workflow_name}:{job_name} must record observations even on failure"
     )
     script = report.get("run")
@@ -317,7 +318,7 @@ def test_coverage_delegates_archive_cache_ownership(
     coverage_step = next(
         step
         for step in steps(workflow_name, job_name)
-        if step.get("uses") == GENERATE_COVERAGE
+        if uses_shared_action(step.get("uses"), GENERATE_COVERAGE)
     )
     inputs = step_inputs(
         coverage_step, f"{workflow_name}:{job_name} coverage must declare inputs"
