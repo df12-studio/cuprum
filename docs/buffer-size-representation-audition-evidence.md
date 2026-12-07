@@ -434,15 +434,14 @@ asserted the extension origin and printed its SHA-256.
 
 ## Exact 32-bit messages
 
-The maintained boundary suite now contains target-width tests in
+The maintained boundary suite now contains one target-aware test in
 `rust/cuprum-streams/src/buffer_size_tests.rs`:
 
-- `rejects_the_32_bit_usize_boundary_with_exact_messages` asserts
+- `rejects_the_usize_boundary_with_exact_messages` asserts on 32-bit that
   `u32::MAX` -> `buffer_size exceeds the maximum permitted size`,
   `u32::MAX + 1` -> `buffer_size is too large`, and `i64::MAX` ->
-  `buffer_size is too large`.
-- `rejects_the_64_bit_usize_boundary_with_exact_messages` asserts all three
-  inputs -> `buffer_size exceeds the maximum permitted size`.
+  `buffer_size is too large`; on 64-bit it asserts all three inputs ->
+  `buffer_size exceeds the maximum permitted size`.
 
 The maintained target-width tests ran on the maintained crate on the host and on
 `i686-unknown-linux-musl` (six `buffer_size_tests` selected on each). The
@@ -463,20 +462,10 @@ The probe driver is common; each crate adds its adapter's `checked_buffer_size`
 from the sections above:
 
 ```rust
-const CAP: i64 = 1 << 30;
+const MAX_BUFFER_SIZE: usize = 1 << 30;
 const NON_POSITIVE: &str = "buffer_size must be greater than zero";
 const TOO_LARGE: &str = "buffer_size is too large";
 const ABOVE_CAP: &str = "buffer_size exceeds the maximum permitted size";
-
-fn classify_rejection(buffer_size: i64) -> &'static str {
-    if buffer_size <= 0 {
-        NON_POSITIVE
-    } else if usize::try_from(buffer_size).is_err() {
-        TOO_LARGE
-    } else {
-        ABOVE_CAP
-    }
-}
 
 fn main() {
     let both = if cfg!(target_pointer_width = "32") {
@@ -499,6 +488,20 @@ fn main() {
 }
 ```
 
+Assemble each probe as follows, keeping exactly one `classify_rejection`
+function (the candidate adapter block supplies it; the control does not need
+it):
+
+- **Control:** the handwritten `checked_buffer_size` block; the driver's
+  `MAX_BUFFER_SIZE` is its only constant.
+- **Deranged:** `use deranged::RangedI64;`, the adapter's
+  `MAX_BUFFER_SIZE_I64`, and its `classify_rejection`.
+- **Bounded Integer:** `use bounded_integer::BoundedI64;`, the adapter's
+  `MAX_BUFFER_SIZE_I64`, and its `classify_rejection`.
+- **Nutype:** `use nutype::nutype;`, the crate-level `MAX_BUFFER_SIZE_I64`,
+  the `validated` module, and the adapter's `classify_rejection`. The module's
+  `crate::MAX_BUFFER_SIZE_I64` resolves to the probe crate root.
+
 The full trial suites already passed the full-domain
 `buffer_size_tests::matches_bounds` proptest on `i686-unknown-linux-musl` with
 each candidate constructor.
@@ -512,16 +515,23 @@ each candidate constructor.
 | Bounded Integer | `cuprum/_rust_backend_native.abi3.so` | `216fc3f03c14269840588c69fc228754104a25d4ac32233af558dfcecd905a6a` |
 | Nutype          | `cuprum/_rust_backend_native.abi3.so` | `e277298528a20ba92ff9b7dc374342fc8e8de8c003d82d3f93696875a90ae984` |
 
-The compiled matrix asserted the expected class and message for both entry
-points; every trial matched this table:
+The compiled Python matrix ran only on 64-bit Linux CPython 3.12.13; the 64-bit
+column below is what it observed. The 32-bit column is not a Python
+observation: it is the expectation exercised by the maintained target-width
+test and the standalone probes for the three large inputs, and by the
+full-domain `matches_bounds` proptest for the remaining values.
 
-| Input                 | 64-bit expected and observed | 32-bit expected and observed |
-| --------------------- | ---------------------------- | ---------------------------- |
-| `-1`, `0`, `i64::MIN` | non-positive                 | non-positive                 |
-| `1`, `65536`, `1 GiB` | accepted                     | accepted                     |
-| `1 GiB + 1`           | above-cap message            | above-cap message            |
-| 4 GiB                 | above-cap message            | conversion-overflow message  |
-| `i64::MAX`            | above-cap message            | conversion-overflow message  |
+| Input                           | 64-bit Python matrix observed | 32-bit Rust test or probe basis          |
+| ------------------------------- | ----------------------------- | ---------------------------------------- |
+| `-65536`, `-1`, `0`, `i64::MIN` | non-positive                  | non-positive (`matches_bounds`)          |
+| `1`, `65536`, `1 GiB` (consume) | accepted                      | accepted (`matches_bounds`; no transfer) |
+| `1 GiB + 1`                     | above-cap message             | above-cap message (`matches_bounds`)     |
+| 4 GiB                           | above-cap message             | conversion-overflow message (exact test) |
+| `i64::MAX`                      | above-cap message             | conversion-overflow message (exact test) |
+
+The pump matrix used buffer size 2 for the accepted minimum; size 1 is
+exercised through consume and the Rust constructor because the control hangs at
+a one-byte pipe-to-pipe pump transfer.
 
 | Trial           | Rust tests       | Python matrix | Existing Python suites | 32-bit library tests |
 | --------------- | ---------------- | ------------- | ---------------------- | -------------------- |
