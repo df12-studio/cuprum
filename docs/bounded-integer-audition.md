@@ -133,14 +133,36 @@ then calls the generated `try_new`; a separate raw `try_new` path demonstrates
 rejection:
 
 ```rust
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FrameLimitError {
+    BelowMinimum,
+    AboveMaximum,
+}
+
 #[nutype(
     validate(greater_or_equal = 64, less_or_equal = 16_777_216),
     derive(Clone, Copy, Debug, Eq, PartialEq),
 )]
 struct FrameLengthValue(usize);
 
-pub fn new_saturating(value: usize) -> Result<Self, FrameLimitError> {
-    Self::try_new(clamp_frame_length(value))
+pub struct NutypeFrameLimit(FrameLengthValue);
+
+impl NutypeFrameLimit {
+    pub fn new_saturating(value: usize) -> Result<Self, FrameLimitError> {
+        Self::try_new(clamp_frame_length(value))
+    }
+
+    pub fn try_new(value: usize) -> Result<Self, FrameLimitError> {
+        match FrameLengthValue::try_new(value) {
+            Ok(inner) => Ok(Self(inner)),
+            Err(FrameLengthValueError::GreaterOrEqualViolated) => {
+                Err(FrameLimitError::BelowMinimum)
+            }
+            Err(FrameLengthValueError::LessOrEqualViolated) => {
+                Err(FrameLimitError::AboveMaximum)
+            }
+        }
+    }
 }
 ```
 
