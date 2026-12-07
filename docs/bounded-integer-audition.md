@@ -21,7 +21,10 @@ frame-length clamp. It compares that clamping workload with Cuprum's rejecting
 [Cuprum #777](https://github.com/leynos/cuprum/issues/777) auditions
 separately. Wireframe's duplicated client and server policy is owned by
 [Wireframe #992](https://github.com/leynos/wireframe/issues/992); this note
-does not modify Wireframe and does not duplicate that consolidation.
+does not modify Wireframe and does not duplicate that consolidation. The shared
+bounding-primitives trackers are
+[Cuprum #757](https://github.com/leynos/cuprum/issues/757) and
+[Wireframe #987](https://github.com/leynos/wireframe/issues/987).
 
 The audition is disposable evidence. It adds no production dependency, generic
 factory, shared macro, or toolchain change.
@@ -377,11 +380,3 @@ are unchanged.
 - Wireframe's pinned revision predates any consolidation from #992. The
   boundary table should be rechecked against the consolidated policy when that
   change lands.
-
-## References
-
-- [Cuprum #778: Audition bounded integers against Wireframe frame-length clamping](https://github.com/leynos/cuprum/issues/778)
-- [Cuprum #777: Audition validated integer crates at the BufferSize boundary](https://github.com/leynos/cuprum/issues/777)
-- [Cuprum #757: shared bounding-primitives tracker](https://github.com/leynos/cuprum/issues/757)
-- [Wireframe #992: centralize the client and server frame-length range policy](https://github.com/leynos/wireframe/issues/992)
-- [Wireframe #987: bounding primitives tracker](https://github.com/leynos/wireframe/issues/987)
