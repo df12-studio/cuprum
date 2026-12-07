@@ -1171,15 +1171,15 @@ modules therefore run under `make test-python` with `PYTEST_PURE_WORKERS`
 (default `4`) and `--dist $(PYTEST_PURE_DIST)` (default `loadfile`, which keeps
 each module's fixtures on one worker). Measured on the same two cores: the unit
 batch took 561 s serial, 268 s under `-n 2 loadfile` (`load` 281 s, `worksteal`
-261 s with one timing-sensitive failure) and 148 s under `-n 4 loadfile` (one
-run in three hit a timing-sensitive `rusage` assertion; two were clean); the
-workflow contracts took 123 s serial, 66 s at two workers and 72 s at four; the
-first behaviour batch 58 s and 32 s at two. Four workers win on the unit batch
-because it waits on timeouts and children rather than the CPU, and the
-contracts gain nothing past two, so four is a compromise that never loses by
-more than about ten percent. The `scripts/tests` batches gained nothing and
-stay serial. `-n auto` is rejected outright: it reads the host's core count,
-not the two cores the job is billed for.
+261 s with one timing-sensitive failure) and 148 s under `-n 4 loadfile` (the
+one timing-sensitive `rusage` assertion it exposed now spins the child past a
+scheduler tick); the workflow contracts took 123 s serial, 66 s at two workers
+and 72 s at four; the first behaviour batch 58 s and 32 s at two. Four workers
+win on the unit batch because it waits on timeouts and children rather than the
+CPU, and the contracts gain nothing past two, so four is a compromise that
+never loses by more than about ten percent. The `scripts/tests` batches gained
+nothing and stay serial. `-n auto` is rejected outright: it reads the host's
+core count, not the two cores the job is billed for.
 
 Codegen selection stays per job. Every gate uses the LLVM backend unless an
 invocation opts in to Cranelift. The coverage gate cannot use Cranelift,
