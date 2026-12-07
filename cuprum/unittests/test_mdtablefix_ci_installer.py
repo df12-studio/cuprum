@@ -5,7 +5,8 @@ from __future__ import annotations
 import pytest
 
 from tests.helpers.ci_leg_gate import normalized
-from tests.helpers.ci_runners import job, steps, uses_shared_action, workflow_env
+from tests.helpers.ci_runners import job, steps, workflow_env
+from tests.helpers.ci_shared_actions import uses_shared_action
 
 _INSTALL_MDTABLEFIX = "install-mdtablefix"
 _FULL_PYTHON_TEST_STEPS = [

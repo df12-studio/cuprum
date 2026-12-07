@@ -30,9 +30,9 @@ from tests.helpers.ci_runners import (
     job_env,
     step_inputs,
     steps,
-    uses_shared_action,
     workflow_env,
 )
+from tests.helpers.ci_shared_actions import uses_shared_action
 
 if typ.TYPE_CHECKING:
     from tests.helpers.workflow_types import Step
@@ -52,7 +52,7 @@ RUST_EXECUTION_INPUTS: typ.Final = {
 }
 #: The interpreter the coverage job runs pytest on. The matrix leg for this
 #: version must not run the Python suite as well.
-COVERED_PYTHON_VERSION = "3.13"
+COVERED_PYTHON_VERSION = "3.12"
 #: The exact expression a runner-bounded env value must carry.
 VCPU_EXPRESSION = "${{ env.LINUX_RUNNER_VCPUS }}"
 #: Commands that execute the Rust suite. `make test-python` and
@@ -267,7 +267,7 @@ def test_the_covered_interpreter_does_not_repeat_the_python_suite() -> None:
 
     The matrix has no leg on the interpreter the coverage job runs, so its
     test step can be unconditional. That interpreter is still typechecked:
-    `extension-tests` runs it and runs `make typecheck`.
+    the `coverage` job runs `make typecheck`.
     """
     matrix_job = job("ci.yml", "typecheck-test")
     strategy = matrix_job.get("strategy")
@@ -283,18 +283,18 @@ def test_the_covered_interpreter_does_not_repeat_the_python_suite() -> None:
     ]
     assert not covered, (
         f"no matrix leg may run {COVERED_PYTHON_VERSION}: the coverage job runs "
-        f"its suite and extension-tests its typechecker; found {covered}"
+        f"its suite and its typechecker; found {covered}"
     )
     typecheck = [
         step
-        for step in steps("ci.yml", "extension-tests")
+        for step in steps("ci.yml", "coverage")
         if " ".join(str(step.get("run", "")).split()) == "make typecheck"
     ]
     assert len(typecheck) == 1, (
-        f"extension-tests must run `make typecheck` once for "
+        f"coverage must run `make typecheck` once for "
         f"{COVERED_PYTHON_VERSION}, found {len(typecheck)}"
     )
-    assert "if" not in typecheck[0], "the 3.13 typecheck must not be guarded"
+    assert "if" not in typecheck[0], "the covered typecheck must not be guarded"
 
 
 def test_the_extension_gate_is_not_a_duplicate_run() -> None:

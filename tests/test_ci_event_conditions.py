@@ -1,6 +1,6 @@
 """Tests for the event-condition evaluator behind the runner-selection scenarios.
 
-`tests/behaviour/test_ci_runner_selection.py` exercises the evaluator through
+The behavioural runner-selection scenarios once exercised the evaluator through
 this repository's workflows, which between them use one `==` guard on an event
 name and little else. That left the `!=` branch unexercised: inverting the
 comparison passed every scenario, because no scheduled workflow depends on it.
