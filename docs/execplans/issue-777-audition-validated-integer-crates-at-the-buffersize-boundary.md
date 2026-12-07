@@ -209,9 +209,9 @@ classification helper that duplicates the production decision. Deranged and
 Bounded Integer add one dependency and no expansion in the using crate; nutype
 adds seven dependency-tree entries and 146 expanded lines with 12 extra impls.
 The Wireframe clamping comparison shows that candidates can express clamping
-(`new_saturating`, or a nutype sanitizer) but change checked-arithmetic
-overflow into rejection (`None`) rather than the legacy saturation, so no
-general numeric default follows from this audition.
+(`new_saturating`, or a nutype sanitizer). Deranged and Bounded Integer change
+checked-arithmetic overflow into rejection (`None`), while nutype saturates
+like the legacy clamp, so no general numeric default follows from this audition.
 
 Residual uncertainty: the Python matrix ran on 64-bit Linux CPython 3.12.13. A
 32-bit cross-check ran the `cuprum-streams` library tests for every variant on
