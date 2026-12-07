@@ -134,7 +134,7 @@ fn checked_buffer_size(buffer_size: i64) -> Result<usize, &'static str> {
 | ----------------------------- | -------------------- | -------------- | --------------- | ------------------ |
 | Normal dependency entries     | 19                   | 20             | 20              | 26                 |
 | Boundary block                | 34 lines             | 43 lines       | 43 lines        | 43 lines           |
-| Expanded crate lines          | 60                   | 69             | 69              | 206                |
+| Expanded adapter lines        | 60                   | 69             | 69              | 206                |
 | Expanded impls                | 4                    | 4              | 4               | 16                 |
 | Expanded public items         | 3                    | 3              | 3               | 7                  |
 | Const construction            | No                   | Yes            | Yes             | Yes                |
@@ -198,8 +198,8 @@ adds mutable access:
 - Deranged keeps its value private and offers `new`, `get`, and read-only
   access; `new_unchecked` remains `unsafe` and unused.
 - The const-generic Bounded Integer type offers checked `new` and checked
-  `new_mut`; its `new_unchecked` and `new_mut_unchecked` remain `unsafe` and
-  unused.
+  `new_mut`; its `new_unchecked`, `new_mut_unchecked`, and `get_mut` remain
+  `unsafe` and unused.
 - Nutype generates `try_new` only for a validated type; `new_unchecked` is
   absent unless its feature is enabled, and `derive(From)` is rejected when
   validation is present.

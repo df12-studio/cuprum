@@ -271,7 +271,7 @@ passed 220 library tests for the control, deranged, and Bounded Integer, and
 | Normal dependency-tree entries | 19         | 20             | 20                    | 26           |
 | Boundary block lines           | 34         | 43             | 43                    | 43           |
 | Added `lib.rs` diff lines      | 0          | 20             | 20                    | 32           |
-| Expanded lines                 | 60         | 69             | 69                    | 206          |
+| Expanded adapter lines         | 60         | 69             | 69                    | 206          |
 | Expanded impls                 | 4          | 4              | 4                     | 16           |
 | Expanded public items          | 3          | 3              | 3                     | 7            |
 | Const construction             | No (E0015) | Yes            | Yes                   | Yes          |
