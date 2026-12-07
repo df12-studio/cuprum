@@ -1,6 +1,7 @@
 # Audition validated integer crates at the BufferSize boundary (issue 777)
 
-Status: IN PROGRESS — planning and trial harness.
+Status: IN PROGRESS — delivery. The audition, decision note, and documentation
+are complete; the pull request is being prepared.
 
 This ExecPlan is a living document. Keep Purpose, Constraints, Tolerances,
 Risks, Progress, Surprises & discoveries, Decision log, Outcomes &
@@ -119,7 +120,7 @@ do not bypass them or start competing builds.
   surface counts and adapter line counts.
 - [x] M6: Compare the Wireframe frame-length clamping and checked-arithmetic
   workload; record why it does or does not change the Cuprum outcome.
-- [ ] M7: Write the decision note, update the documentation index and any
+- [x] M7: Write the decision note, update the documentation index and any
   affected design or developers' guide text, and commit.
 - [ ] M8: Run the repository gates, obtain CodeRabbit review, push the branch,
   and open a draft pull request that closes #777.
