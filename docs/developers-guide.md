@@ -8009,10 +8009,11 @@ The short version is:
 - `$(SKYLOS)` runs the installed `df12-skylos` command from
   [df12-python-lints](https://github.com/leynos/df12-python-lints) in its own
   `uv tool` environment with Python 3.14, pinned by `DF12_GATES_SHA` (a pin
-  separate from the Pylint plugin's tag). The package's `skylos` extra carries
-  the one Skylos pin. Skylos parses source with that interpreter's AST, so the
-  interpreter prevents phantom dead-code findings from newer syntax, and the
-  detector's dependencies stay out of Cuprum's application dependency closure.
+  separate from the Pylint plugin's commit pin). The package's `skylos` extra
+  carries the one Skylos pin. Skylos parses source with that interpreter's AST,
+  so the interpreter prevents phantom dead-code findings from newer syntax, and
+  the detector's dependencies stay out of Cuprum's application dependency
+  closure.
 - `$(DUPLICATION)` runs the installed `df12-duplication` command from the same
   pin over the roots in `[tool.nose]` and fails while any family is
   unsuppressed. See "Code-duplication gate" below.

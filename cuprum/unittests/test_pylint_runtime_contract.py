@@ -267,4 +267,7 @@ def test_df12_reports_each_diagnostic_once_under_any_worker_count(
     )
 
     reported = [line for line in completed.stdout.splitlines() if "C9102" in line]
+    for index in range(module_count):
+        occurrences = [line for line in reported if f"module_{index}.py" in line]
+        assert len(occurrences) == 1, completed.stdout
     assert len(reported) == module_count, completed.stdout
