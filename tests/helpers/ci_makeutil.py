@@ -23,15 +23,14 @@ import re
 import typing as typ
 
 from tests.helpers.ci_leg_gate import normalized
+from tests.helpers.ci_shared_actions import uses_shared_action
 
 if typ.TYPE_CHECKING:
     from tests.helpers.workflow_types import Step
 
-#: The shared action, pinned by commit. It defaults to the version it ships.
-INSTALL_ACTION: typ.Final = (
-    "leynos/shared-actions/.github/actions/install-makeutil"
-    "@ebe2f3105334283441f4c915eb979a0f4b9f2c04"
-)
+#: The shared action, by name; its revision is asserted by shape, as a bump
+#: moves it. It defaults to the version it ships.
+INSTALL_ACTION: typ.Final = "install-makeutil"
 INSTALL_STEP: typ.Final = "Install makeutil"
 VERIFY_STEP: typ.Final = "Verify makeutil"
 #: What the verify step reads from the install step, which carries this id.
@@ -124,7 +123,7 @@ def assert_installation(
     AssertionError: c must use the pinned install-makeutil action
     """
     _require(
-        step.get("uses") == INSTALL_ACTION,
+        uses_shared_action(step.get("uses"), INSTALL_ACTION),
         f"{contract} must use the pinned install-makeutil action",
     )
     _require(step.get("id") == INSTALL_ID, f"{contract} install step needs an id")

@@ -37,6 +37,7 @@ from tests.helpers.ci_runners import (
     steps,
     workflow_env,
 )
+from tests.helpers.ci_shared_actions import uses_shared_action
 
 if typ.TYPE_CHECKING:
     from tests.helpers.workflow_types import Step
@@ -317,7 +318,7 @@ def test_coverage_delegates_archive_cache_ownership(
     coverage_step = next(
         step
         for step in steps(workflow_name, job_name)
-        if step.get("uses") == GENERATE_COVERAGE
+        if uses_shared_action(step.get("uses"), GENERATE_COVERAGE)
     )
     inputs = step_inputs(
         coverage_step, f"{workflow_name}:{job_name} coverage must declare inputs"

@@ -5,7 +5,7 @@ own every cache they depend on. Neither property is exercised by ordinary
 tests: a workflow that silently moves back to a GitHub-hosted label, or grows a
 second owner for `~/.cargo/registry`, still passes every functional suite. The
 manifests below are therefore the declared intent, and the tests in
-``tests/test_ci_runner_placement.py`` and ``tests/test_ci_cache_ownership.py``
+``tests/test_ci_cache_ownership.py`` and the compiler-cache suites
 read the workflows back against them through ``tests/helpers/ci_workflows.py``.
 """
 
@@ -118,32 +118,18 @@ GHA_BACKEND_JOBS: typ.Final = (
     ("ci.yml", "coverage"),
     ("coverage-main.yml", "coverage-upload"),
 )
-SETUP_RUST = (
-    "leynos/shared-actions/.github/actions/setup-rust@"
-    "6cec89bac47a21cf756d68d638a9a510998e57f8"
-)
-#: The pinned shared coverage action. It drops `target` from its own cache, so
+#: The shared setup-rust action, by name (see `uses_shared_action`).
+SETUP_RUST: typ.Final = "setup-rust"
+#: The shared coverage action, by name. It drops `target` from its own cache, so
 #: the no-target-archive rule holds even if a caller ever switches back to
 #: `cache-provider: github`; it adds the `all-features`, `all-targets`, and
 #: `doctests` inputs the coverage jobs depend on; and it installs cargo-nextest
 #: from checksummed official release archives with no source-build fallback,
 #: which matters because the coverage job is now the only place nextest runs.
-#:
-#: It is deliberately ahead of `SETUP_RUST` for now. From this revision the
-#: ratchet baseline is published only on a push to `refs/heads/main` unless
+#: Its ratchet baseline is published only on a push to `refs/heads/main` unless
 #: `publish-baseline` says otherwise, and cuprum needs that: without it a pull
-#: request advances the baseline it is then measured against. Holding one SHA
-#: across the estate is still the aim, and the next estate-wide bump should
-#: bring `SETUP_RUST` up to meet this one rather than pulling this one back.
-#:
-#: Asserted by value rather than by shape, unlike the Dependabot-owned pins in
-#: `test_ci_mutation_workflow_contract.py`. A bump has to update this constant,
-#: which is the point: it makes someone confirm the new revision still keeps a
-#: pull request from publishing.
-GENERATE_COVERAGE = (
-    "leynos/shared-actions/.github/actions/generate-coverage@"
-    "a5765019912a8ab6882b12db049c7cde635f3a85"
-)
+#: request advances the baseline it is then measured against.
+GENERATE_COVERAGE: typ.Final = "generate-coverage"
 OBSERVATION_STEP = "Record cache observations"
 
 #: Repository-owned Linux build and test jobs. Every one is developer-blocking
@@ -152,7 +138,6 @@ UBICLOUD_JOBS: typ.Final[cabc.Mapping[str, tuple[str, ...]]] = {
     "build-wheels.yml": ("verify-wheel-install",),
     "ci.yml": (
         "lint-test",
-        "typecheck-test",
         "extension-tests",
         "modern-stable",
         "coverage",
@@ -175,7 +160,6 @@ FORK_REACHABLE_UBICLOUD_JOBS: typ.Final[cabc.Mapping[str, tuple[str, ...]]] = {
     "build-wheels.yml": ("verify-wheel-install",),
     "ci.yml": (
         "lint-test",
-        "typecheck-test",
         "extension-tests",
         "modern-stable",
         "coverage",
@@ -194,7 +178,7 @@ GITHUB_HOSTED_JOBS: typ.Final[cabc.Mapping[str, tuple[str, ...]]] = {
     # `workflow-harness` gate no required check and stay here, and
     # `rust-boundaries.yml`'s verifier lanes stay by this repository's own
     # decision recorded below.
-    "ci.yml": ("loom-smoke",),
+    "ci.yml": ("loom-smoke", "typecheck-test"),
     "benchmark-gate-harness.yml": ("workflow-harness",),
     "loom.yml": ("loom",),
     "release.yml": (
@@ -314,9 +298,14 @@ CACHE_WRITERS: typ.Final[cabc.Mapping[str, tuple[tuple[str, str], ...]]] = {
         ("ci.yml", "typecheck-test"),
         ("loom.yml", "loom"),
     ),
-    # The matrix writes its interpreters' archives and `extension-tests` the
-    # 3.13 one, since the matrix has no 3.13 leg.
-    "TOOL_CACHE_KEY": (("ci.yml", "extension-tests"), ("ci.yml", "typecheck-test")),
+    # The matrix writes its interpreters' hosted-lane archives,
+    # `extension-tests` the Ubicloud lane's 3.13 one, and `coverage-upload` its
+    # 3.12 one, since the matrix has no 3.12 leg.
+    "TOOL_CACHE_KEY": (
+        ("ci.yml", "extension-tests"),
+        ("ci.yml", "typecheck-test"),
+        ("coverage-main.yml", "coverage-upload"),
+    ),
 }
 #: One writer per rendered family, which is the invariant that actually
 #: matters: five jobs name ``SCCACHE_CACHE_KEY`` and publish five disjoint
@@ -333,26 +322,27 @@ CACHE_WRITERS: typ.Final[cabc.Mapping[str, tuple[tuple[str, str], ...]]] = {
 #: under instrumentation, so neither can share an archive with an unoptimized
 #: build either.
 #:
-#: The matrix has no 3.13 leg: the coverage job runs that interpreter's suite
-#: and `extension-tests` its typechecker, so `extension-tests` owns both the
-#: 3.13 unoptimized compiler family and the 3.13 tool family.
-#:
-#: Only the 3.12 leg is placed on Ubicloud. The 3.14 and 3.15 legs run on the
-#: GitHub-hosted pool on every event, a push to `main` included, so they write
-#: the `github-hosted` lane, which the same legs read on a pull request.
+#: The matrix has no 3.12 leg: the coverage job runs that interpreter, and
+#: `coverage-main.yml` writes its Ubicloud tool family (no compiler archive).
+#: All three matrix legs run on the hosted pool on every event, so they write
+#: the `github-hosted` lane they read; an archive never crosses lanes.
 CACHE_FAMILY_WRITERS: typ.Final[
     cabc.Mapping[tuple[str, str, tuple[str, ...]], tuple[str, str]]
 ] = {
     ("CARGO_CACHE_KEY", "self-hosted", ()): ("ci.yml", "extension-tests"),
-    ("TOOL_CACHE_KEY", "self-hosted", ("3.12",)): ("ci.yml", "typecheck-test"),
+    ("TOOL_CACHE_KEY", "self-hosted", ("3.12",)): (
+        "coverage-main.yml",
+        "coverage-upload",
+    ),
     ("TOOL_CACHE_KEY", "self-hosted", ("3.13",)): ("ci.yml", "extension-tests"),
+    ("TOOL_CACHE_KEY", "github-hosted", ("3.13",)): ("ci.yml", "typecheck-test"),
     ("TOOL_CACHE_KEY", "github-hosted", ("3.14",)): ("ci.yml", "typecheck-test"),
     ("TOOL_CACHE_KEY", "github-hosted", ("3.15",)): ("ci.yml", "typecheck-test"),
     ("SCCACHE_CACHE_KEY", "self-hosted", ("3.13", "lint")): (
         "ci.yml",
         "lint-test",
     ),
-    ("SCCACHE_CACHE_KEY", "self-hosted", ("3.12", "debug")): (
+    ("SCCACHE_CACHE_KEY", "github-hosted", ("3.13", "debug")): (
         "ci.yml",
         "typecheck-test",
     ),
