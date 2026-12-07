@@ -499,7 +499,8 @@ it):
 - **Bounded Integer:** `use bounded_integer::BoundedI64;`, the adapter's
   `MAX_BUFFER_SIZE_I64`, and its `classify_rejection`.
 - **Nutype:** `use nutype::nutype;`, the crate-level `MAX_BUFFER_SIZE_I64`,
-  the `validated` module, and the adapter's `classify_rejection`. The module's
+  the `validated` module, and the adapter's `classify_rejection`; add
+  `use validated::BufferSizeRange;` after the module. The module's
   `crate::MAX_BUFFER_SIZE_I64` resolves to the probe crate root.
 
 The full trial suites already passed the full-domain
@@ -515,19 +516,22 @@ each candidate constructor.
 | Bounded Integer | `cuprum/_rust_backend_native.abi3.so` | `216fc3f03c14269840588c69fc228754104a25d4ac32233af558dfcecd905a6a` |
 | Nutype          | `cuprum/_rust_backend_native.abi3.so` | `e277298528a20ba92ff9b7dc374342fc8e8de8c003d82d3f93696875a90ae984` |
 
-The compiled Python matrix ran only on 64-bit Linux CPython 3.12.13; the 64-bit
-column below is what it observed. The 32-bit column is not a Python
-observation: it is the expectation exercised by the maintained target-width
-test and the standalone probes for the three large inputs, and by the
-full-domain `matches_bounds` proptest for the remaining values.
+The compiled Python matrix ran only on 64-bit Linux CPython 3.12.13; its
+parameter list is fixed, so the 64-bit column is a deterministic observation.
+The 32-bit column is not a Python observation. The exact-message test and the
+standalone probes are fixed-value checks for the large inputs. The other 32-bit
+cells are expectations from the production precedence, not per-value
+observations: `matches_bounds` is a property test over the `i64` domain and
+does not establish that it sampled any particular value, so it is not used as
+per-input evidence.
 
-| Input                           | 64-bit Python matrix observed | 32-bit Rust test or probe basis          |
-| ------------------------------- | ----------------------------- | ---------------------------------------- |
-| `-65536`, `-1`, `0`, `i64::MIN` | non-positive                  | non-positive (`matches_bounds`)          |
-| `1`, `65536`, `1 GiB` (consume) | accepted                      | accepted (`matches_bounds`; no transfer) |
-| `1 GiB + 1`                     | above-cap message             | above-cap message (`matches_bounds`)     |
-| 4 GiB                           | above-cap message             | conversion-overflow message (exact test) |
-| `i64::MAX`                      | above-cap message             | conversion-overflow message (exact test) |
+| Input                           | 64-bit fixed Python matrix | 32-bit fixed-value result or expectation    |
+| ------------------------------- | -------------------------- | ------------------------------------------- |
+| `-65536`, `-1`, `0`, `i64::MIN` | non-positive               | expected non-positive; no fixed 32-bit case |
+| `1`, `65536`, `1 GiB` (consume) | accepted                   | expected accepted; no 32-bit transfer       |
+| `1 GiB + 1`                     | above-cap message          | expected above-cap; no fixed 32-bit case    |
+| 4 GiB                           | above-cap message          | exact test/probe: overflow message          |
+| `i64::MAX`                      | above-cap message          | exact test/probe: overflow message          |
 
 The pump matrix used buffer size 2 for the accepted minimum; size 1 is
 exercised through consume and the Rust constructor because the control hangs at
