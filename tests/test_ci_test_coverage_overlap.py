@@ -30,6 +30,7 @@ from tests.helpers.ci_runners import (
     job_env,
     step_inputs,
     steps,
+    uses_shared_action,
     workflow_env,
 )
 
@@ -83,7 +84,7 @@ def _coverage_step(workflow_name: str, job_name: str) -> Step:
     matches = [
         step
         for step in steps(workflow_name, job_name)
-        if step.get("uses") == GENERATE_COVERAGE
+        if uses_shared_action(step.get("uses"), GENERATE_COVERAGE)
     ]
     # Exactly one, not merely a first. A second invocation would run the whole
     # suite again, and checking only the first would report that as clean.
