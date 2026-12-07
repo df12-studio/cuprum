@@ -12,7 +12,7 @@ from tests.helpers.docs import repo_root
 from tests.helpers.makefile_pins import DEV_FAST_TOOLCHAIN, RUSTFMT_TOOLCHAIN
 from tests.helpers.workflow import Workflow, step_named, steps
 
-_SHARED_ACTION_REVISION = "6cec89bac47a21cf756d68d638a9a510998e57f8"
+_SHARED_ACTION_REVISION = "a9e83dc3b9692e13912aeef001968007f99d232f"
 _SETUP_RUST = (
     f"leynos/shared-actions/.github/actions/setup-rust@{_SHARED_ACTION_REVISION}"
 )

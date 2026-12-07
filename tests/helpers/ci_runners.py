@@ -120,7 +120,7 @@ GHA_BACKEND_JOBS: typ.Final = (
 )
 SETUP_RUST = (
     "leynos/shared-actions/.github/actions/setup-rust@"
-    "6cec89bac47a21cf756d68d638a9a510998e57f8"
+    "a9e83dc3b9692e13912aeef001968007f99d232f"
 )
 #: The pinned shared coverage action. It drops `target` from its own cache, so
 #: the no-target-archive rule holds even if a caller ever switches back to
@@ -129,12 +129,11 @@ SETUP_RUST = (
 #: from checksummed official release archives with no source-build fallback,
 #: which matters because the coverage job is now the only place nextest runs.
 #:
-#: It is deliberately ahead of `SETUP_RUST` for now. From this revision the
-#: ratchet baseline is published only on a push to `refs/heads/main` unless
-#: `publish-baseline` says otherwise, and cuprum needs that: without it a pull
-#: request advances the baseline it is then measured against. Holding one SHA
-#: across the estate is still the aim, and the next estate-wide bump should
-#: bring `SETUP_RUST` up to meet this one rather than pulling this one back.
+#: It tracks the estate-wide shared-actions revision, the same one `SETUP_RUST`
+#: now uses. From this revision the ratchet baseline is published only on a
+#: push to `refs/heads/main` unless `publish-baseline` says otherwise, and
+#: cuprum needs that: without it a pull request advances the baseline it is
+#: then measured against.
 #:
 #: Asserted by value rather than by shape, unlike the Dependabot-owned pins in
 #: `test_ci_mutation_workflow_contract.py`. A bump has to update this constant,
@@ -142,7 +141,7 @@ SETUP_RUST = (
 #: pull request from publishing.
 GENERATE_COVERAGE = (
     "leynos/shared-actions/.github/actions/generate-coverage@"
-    "a5765019912a8ab6882b12db049c7cde635f3a85"
+    "a9e83dc3b9692e13912aeef001968007f99d232f"
 )
 OBSERVATION_STEP = "Record cache observations"
 
