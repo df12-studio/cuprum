@@ -244,13 +244,13 @@ The adapter types keep their representation private. Compile-fail doctests
 confirm that the field cannot be read or mutated from outside, and positive
 controls confirm that the checked constructors remain usable. Deranged and
 Bounded Integer expose no infallible conversion from the raw primitive:
-`TryFrom` rejects into the range, and the outward conversion to the primitive
-is safe. Both expose unsafe unchecked paths; safe adapter code cannot reach
-them. Deranged's unsafe surface includes `new_unchecked`, `narrow_unchecked`,
-and unchecked arithmetic. Bounded Integer's includes `new_unchecked`,
-`new_ref_unchecked`, `new_mut_unchecked`, and `get_mut`. Nutype's
-`new_unchecked` and `derive_unchecked` features were not enabled, and no
-`Deref`, `AsRef`, `From`, or `DerefMut` derive was requested.
+`TryFrom` rejects values outside the range, and the outward conversion to the
+primitive is safe. Both expose unsafe unchecked paths; safe adapter code cannot
+reach them. Deranged's unsafe surface includes `new_unchecked`,
+`narrow_unchecked`, and unchecked arithmetic. Bounded Integer's includes
+`new_unchecked`, `new_ref_unchecked`, `new_mut_unchecked`, and `get_mut`.
+Nutype's `new_unchecked` and `derive_unchecked` features were not enabled, and
+no `Deref`, `AsRef`, `From`, or `DerefMut` derive was requested.
 
 ## Comparison with the `BufferSize` workload
 
