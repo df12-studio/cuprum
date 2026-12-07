@@ -68,7 +68,10 @@ _DISCOVERY_COMMAND: typ.Final[tuple[str, ...]] = (
 #: produce it.
 _CONTROL_VERSION: typ.Final[str] = "9.9.9"
 
-_REQUIREMENT = re.compile(r"^\s*-\s*required:\s*(\S+)\s*$", re.MULTILINE)
+#: Newer nextest releases append the resolved file, for example
+#: ``- required: 0.9.100 (from .config/nextest.toml)``, so the version is the
+#: token after ``required:`` and anything trailing it is not part of the value.
+_REQUIREMENT = re.compile(r"^\s*-\s*required:\s*(\S+)", re.MULTILINE)
 
 #: Make's own variables, dropped from the child environment so the nested
 #: `make --dry-run` below is a plain invocation rather than one inheriting
