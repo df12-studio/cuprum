@@ -97,7 +97,7 @@ impl DerangedFrameLimit {
     }
 
     pub const fn new(value: usize) -> Option<Self> {
-        match RangedUsize::new(value) {
+        match RangedUsize::<MIN_FRAME_LENGTH, MAX_FRAME_LENGTH>::new(value) {
             Some(inner) => Some(Self(inner)),
             None => None,
         }
@@ -107,9 +107,26 @@ impl DerangedFrameLimit {
 }
 ```
 
-Bounded Integer has the same shape, using
-`BoundedUsize<MIN_FRAME_LENGTH, MAX_FRAME_LENGTH>` and its `new_saturating` and
-`new` constructors.
+Bounded Integer has the same shape:
+
+```rust
+pub struct BoundedFrameLimit(BoundedUsize<MIN_FRAME_LENGTH, MAX_FRAME_LENGTH>);
+
+impl BoundedFrameLimit {
+    pub const fn new_saturating(value: usize) -> Self {
+        Self(BoundedUsize::new_saturating(value))
+    }
+
+    pub const fn new(value: usize) -> Option<Self> {
+        match BoundedUsize::<MIN_FRAME_LENGTH, MAX_FRAME_LENGTH>::new(value) {
+            Some(inner) => Some(Self(inner)),
+            None => None,
+        }
+    }
+
+    pub const fn get(self) -> usize { self.0.get() }
+}
+```
 
 Nutype validates construction but does not clamp. The adapter clamps first and
 then calls the generated `try_new`; a separate raw `try_new` path demonstrates
@@ -231,12 +248,20 @@ _Table 5: Policy fit by workload._
 | Runtime dependencies (defaults off) | none     | none            | none       | none           |
 | Build-time dependency surface       | none     | none            | proc macro | none           |
 
-No candidate replaces the `BufferSize` rejection boundary without losing at
-least one distinction: Deranged and Bounded Integer collapse every rejection
-into `None`, while Nutype preserves which bound failed but has no arithmetic
-and needs adapter code to clamp. A single numeric default would therefore
-either weaken `BufferSize`'s error fidelity or invent a clamping policy where
-rejection is required.
+The candidates do not remove the `BufferSize` validation policy. An adapter can
+run the positivity check, the checked conversion, and the cap check before it
+constructs a candidate value, and it can return the same three messages. That
+retains the error fidelity, but the adapter still owns the policy and the
+mapping; the candidate then adds the representation, const construction, and
+checked arithmetic. Deranged and Bounded Integer collapse an unguarded
+rejection into `None` unless the adapter checks first, while Nutype preserves a
+bound-specific reason but has no arithmetic and needs adapter code to clamp.
+
+The difference is therefore adapter cost and where the policy lives, not an
+inherent loss of error fidelity. A shared numeric default is still deferred:
+the two workloads need different adapter behaviour, and the `BufferSize`
+evidence is pending in #777. It is not deferred because one type cannot be
+wrapped to preserve either policy.
 
 For the frame-length workload alone, Deranged is the closest fit: it supplies
 native saturating and rejecting constructors, const construction, and checked
@@ -271,6 +296,11 @@ adapter crate and an integration harness that depends on both the adapters and
 the pinned Wireframe source. The adapter crate's boundary and arithmetic tables
 were executed in debug and release, and the compatibility run used Cuprum's
 Rust 1.88.0 toolchain.
+
+The two harness crates are disposable and were not retained in the repository.
+The adapter constructors above, the tables in this note, and the recorded
+commands are the retained evidence; recreating the two crates is required to
+rerun the commands.
 
 The adapter commands ran from the standalone adapter crate. The integration
 command ran from the integration harness. The Wireframe codec commands ran from

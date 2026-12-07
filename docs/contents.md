@@ -182,9 +182,9 @@ and the content boundary.
 ## Auditions and evidence
 
 - [Bounded-integer audition: frame-length clamping](bounded-integer-audition.md)
-  - reproducible comparison of Deranged, Bounded Integer, and Nutype against
-  Wireframe's frame-length clamp and Cuprum's rejecting `BufferSize` boundary,
-  with the decision to retain the handwritten policy.
+  - comparison of Deranged, Bounded Integer, and Nutype against Wireframe's
+  frame-length clamp and Cuprum's rejecting `BufferSize` boundary, with the
+  decision to retain the handwritten policy.
 
 ## Requests for comments
 
