@@ -83,9 +83,9 @@ def _run_df12(*arguments: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def _pylint_arguments(path: pathlib.Path) -> tuple[str, ...]:
+def _pylint_arguments(path: pathlib.Path, jobs: int = 0) -> tuple[str, ...]:
     """Select a temporary fixture through the repository's Pylint policy."""
-    return ("python", "-m", "pylint", "--jobs=0", str(path))
+    return ("python", "-m", "pylint", f"--jobs={jobs}", str(path))
 
 
 def test_classic_environment_is_pypy_312_with_pinned_tools() -> None:
@@ -244,3 +244,27 @@ def test_df12_diagnostic_and_make_failure_propagate(tmp_path: pathlib.Path) -> N
     assert "C9102" in df12.stdout
     assert make.returncode != 0, make.stdout
     assert pathlib.Path(sys.executable).resolve() == before
+
+
+@pytest.mark.timeout(_DF12_TIMEOUT_S)
+@pytest.mark.parametrize(
+    "jobs", [1, 2, 0], ids=["one-worker", "two-workers", "all-cores"]
+)
+def test_df12_reports_each_diagnostic_once_under_any_worker_count(
+    tmp_path: pathlib.Path, jobs: int
+) -> None:
+    """Parallel workers report one C9102 per module, not one per worker."""
+    package = tmp_path / "bare_asserts"
+    package.mkdir()
+    module_count = 6
+    for index in range(module_count):
+        (package / f"module_{index}.py").write_text("assert True\n", encoding="utf-8")
+    completed = _run_df12(
+        *_pylint_arguments(package, jobs),
+        "--disable=all",
+        "--load-plugins=df12_python_lints",
+        "--enable=C9102",
+    )
+
+    reported = [line for line in completed.stdout.splitlines() if "C9102" in line]
+    assert len(reported) == module_count, completed.stdout

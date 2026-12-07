@@ -8479,8 +8479,10 @@ identities are part of the lint contract, `verify-classic-pylint` and
 change lint behaviour without any repository change, so treat the whole trio
 like any other toolchain update. Update the `df12-python-lints` development
 dependency and `DF12_PYTHON_LINTS_REF` together so the Pylint plugin and
-standalone scanner select the same controlled release tag. When adopting a new
-release, update both references to that tag.
+standalone scanner select the same full commit SHA. The pin is a commit because
+no release tag carries the fix that stops `--jobs` from repeating each message
+once per worker. When a tag carries it, both references may return to that tag;
+until then, update both references to the new commit together.
 
 ### Episodic lint policy
 
