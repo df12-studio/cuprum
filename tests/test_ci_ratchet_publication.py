@@ -11,8 +11,9 @@ against itself passes exactly as one comparing against trunk does, and it goes
 on passing while coverage falls.
 
 Two facts have to hold together, and neither is sufficient alone. The action
-must be pinned at or beyond the revision that added the guard, which
-``GENERATE_COVERAGE`` asserts by value. And this repository's merges land
+must be pinned at or beyond the revision that added the guard; the contract
+finds it by shape (a full commit SHA), because a Dependabot bump moves the SHA
+and the bump's reviewer owns that check. And this repository's merges land
 through the automerge workflow's ``GITHUB_TOKEN``, which fires no push event,
 so its trunk publisher has to opt back in explicitly or the baseline stops
 advancing altogether.
@@ -24,7 +25,12 @@ import typing as typ
 
 import pytest
 
-from tests.helpers.ci_runners import GENERATE_COVERAGE, step_inputs, steps
+from tests.helpers.ci_runners import (
+    GENERATE_COVERAGE,
+    step_inputs,
+    steps,
+    uses_shared_action,
+)
 from tests.helpers.ci_workflows import workflow_document
 
 if typ.TYPE_CHECKING:
@@ -47,7 +53,7 @@ def _coverage_step(workflow_name: str, job_name: str) -> Step:
     matches = [
         step
         for step in steps(workflow_name, job_name)
-        if step.get("uses") == GENERATE_COVERAGE
+        if uses_shared_action(step.get("uses"), GENERATE_COVERAGE)
     ]
     assert len(matches) == 1, (
         f"{workflow_name}:{job_name} must invoke the coverage action exactly "

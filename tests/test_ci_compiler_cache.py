@@ -35,6 +35,7 @@ from tests.helpers.ci_runners import (
     jobs,
     step_inputs,
     steps,
+    uses_shared_action,
     workflow_sources,
 )
 
@@ -203,7 +204,7 @@ def test_shared_rust_setup_owns_no_cache_of_its_own() -> None:
         setup_steps = [
             step
             for step in steps(workflow_name, job_name)
-            if step.get("uses") == SETUP_RUST
+            if uses_shared_action(step.get("uses"), SETUP_RUST)
         ]
         if not setup_steps:
             continue

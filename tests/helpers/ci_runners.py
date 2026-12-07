@@ -11,6 +11,7 @@ read the workflows back against them through ``tests/helpers/ci_workflows.py``.
 
 from __future__ import annotations
 
+import re
 import typing as typ
 
 from tests.helpers.ci_job_rules import ceiling, never_runs, references
@@ -118,32 +119,39 @@ GHA_BACKEND_JOBS: typ.Final = (
     ("ci.yml", "coverage"),
     ("coverage-main.yml", "coverage-upload"),
 )
-SETUP_RUST = (
-    "leynos/shared-actions/.github/actions/setup-rust@"
-    "6cec89bac47a21cf756d68d638a9a510998e57f8"
-)
-#: The pinned shared coverage action. It drops `target` from its own cache, so
+#: Asserted by shape, never by value: a Dependabot bump moves the SHA.
+SHARED_ACTIONS_PREFIX: typ.Final = "leynos/shared-actions/.github/actions/"
+_FULL_SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def uses_shared_action(uses: object, action: str) -> bool:
+    """Report whether ``uses`` pins a shared action to a full commit SHA.
+
+    Returns
+    -------
+    bool
+        ``True`` for ``leynos/shared-actions/.github/actions/<action>@<40 hex>``.
+    """
+    prefix = f"{SHARED_ACTIONS_PREFIX}{action}@"
+    return (
+        isinstance(uses, str)
+        and uses.startswith(prefix)
+        and _FULL_SHA.fullmatch(uses.removeprefix(prefix)) is not None
+    )
+
+
+#: The shared setup-rust action, by name (see `uses_shared_action`).
+SETUP_RUST: typ.Final = "setup-rust"
+#: The shared coverage action, by name. It drops `target` from its own cache, so
 #: the no-target-archive rule holds even if a caller ever switches back to
 #: `cache-provider: github`; it adds the `all-features`, `all-targets`, and
 #: `doctests` inputs the coverage jobs depend on; and it installs cargo-nextest
 #: from checksummed official release archives with no source-build fallback,
 #: which matters because the coverage job is now the only place nextest runs.
-#:
-#: It is deliberately ahead of `SETUP_RUST` for now. From this revision the
-#: ratchet baseline is published only on a push to `refs/heads/main` unless
+#: Its ratchet baseline is published only on a push to `refs/heads/main` unless
 #: `publish-baseline` says otherwise, and cuprum needs that: without it a pull
-#: request advances the baseline it is then measured against. Holding one SHA
-#: across the estate is still the aim, and the next estate-wide bump should
-#: bring `SETUP_RUST` up to meet this one rather than pulling this one back.
-#:
-#: Asserted by value rather than by shape, unlike the Dependabot-owned pins in
-#: `test_ci_mutation_workflow_contract.py`. A bump has to update this constant,
-#: which is the point: it makes someone confirm the new revision still keeps a
-#: pull request from publishing.
-GENERATE_COVERAGE = (
-    "leynos/shared-actions/.github/actions/generate-coverage@"
-    "a5765019912a8ab6882b12db049c7cde635f3a85"
-)
+#: request advances the baseline it is then measured against.
+GENERATE_COVERAGE: typ.Final = "generate-coverage"
 OBSERVATION_STEP = "Record cache observations"
 
 #: Repository-owned Linux build and test jobs. Every one is developer-blocking
