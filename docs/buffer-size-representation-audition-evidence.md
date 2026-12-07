@@ -518,20 +518,22 @@ each candidate constructor.
 
 The compiled Python matrix ran only on 64-bit Linux CPython 3.12.13; its
 parameter list is fixed, so the 64-bit column is a deterministic observation.
-The 32-bit column is not a Python observation. The exact-message test and the
-standalone probes are fixed-value checks for the large inputs. The other 32-bit
-cells are expectations from the production precedence, not per-value
-observations: `matches_bounds` is a property test over the `i64` domain and
-does not establish that it sampled any particular value, so it is not used as
-per-input evidence.
+The 32-bit column is not a Python observation. The maintained fixed rejection
+tests (`rejects_zero_and_negative`, `rejects_values_above_the_cap`) and the
+acceptance test (`accepts_boundary_values`) run on 32-bit, but they assert only
+success or failure, not the message. The target-aware exact-message test and
+probes cover 4 GiB and `i64::MAX`. The remaining 32-bit messages are
+expectations from the production precedence; `matches_bounds` is a property
+test over the `i64` domain and is not per-value evidence.
 
-| Input                           | 64-bit fixed Python matrix | 32-bit fixed-value result or expectation    |
-| ------------------------------- | -------------------------- | ------------------------------------------- |
-| `-65536`, `-1`, `0`, `i64::MIN` | non-positive               | expected non-positive; no fixed 32-bit case |
-| `1`, `65536`, `1 GiB` (consume) | accepted                   | expected accepted; no 32-bit transfer       |
-| `1 GiB + 1`                     | above-cap message          | expected above-cap; no fixed 32-bit case    |
-| 4 GiB                           | above-cap message          | exact test/probe: overflow message          |
-| `i64::MAX`                      | above-cap message          | exact test/probe: overflow message          |
+| Input                           | 64-bit fixed Python matrix | 32-bit basis                                                   |
+| ------------------------------- | -------------------------- | -------------------------------------------------------------- |
+| `-65536`, `-1`, `0`, `i64::MIN` | non-positive message       | fixed rejection test, no message asserted; message is expected |
+| `1`, `1 GiB`                    | accepted                   | fixed acceptance test                                          |
+| `65536`                         | accepted                   | expected accepted; no fixed 32-bit test                        |
+| `1 GiB + 1`                     | above-cap message          | fixed rejection test, no message asserted; message is expected |
+| 4 GiB                           | above-cap message          | exact-message test/probe: overflow message                     |
+| `i64::MAX`                      | above-cap message          | exact-message test/probe: overflow message                     |
 
 The pump matrix used buffer size 2 for the accepted minimum; size 1 is
 exercised through consume and the Rust constructor because the control hangs at
