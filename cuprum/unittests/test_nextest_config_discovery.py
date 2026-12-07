@@ -229,3 +229,23 @@ def test_a_configuration_nextest_does_not_search_is_reported_as_absent(
         f"declares {_CONTROL_VERSION}; the reported requirement is not the "
         f"one nextest resolves, so the check above proves nothing"
     )
+
+
+@pytest.mark.parametrize(
+    ("output", "expected"),
+    [
+        ("version requirements:\n    - required: 0.9.100\n", "0.9.100"),
+        (
+            "    - required: 0.9.100 (from .config/nextest.toml)\n",
+            "0.9.100",
+        ),
+    ],
+    ids=["bare", "from-suffix"],
+)
+def test_the_requirement_is_read_with_or_without_the_source_suffix(
+    output: str, expected: str
+) -> None:
+    """Both the older and the 0.9.145 output formats yield only the version."""
+    match = _REQUIREMENT.search(output)
+    assert match is not None, output
+    assert match.group(1) == expected

@@ -8354,8 +8354,9 @@ version is the one the action ships; the step after it, `Verify makeutil`,
 requires `makeutil --version` to equal the version the action reports and a
 complete parse of the `Makefile`. It never names a version.
 `tests/test_ci_makeutil_install.py` holds the arrangement, using the step
-shapes in `tests/helpers/ci_makeutil.py`: bump the pinned action reference
-there and in the workflows together. It also refuses any other route that
+shapes in `tests/helpers/ci_makeutil.py`: the helper asserts the action's name
+and a full 40-character commit SHA, never a particular SHA, so a Dependabot
+bump of the workflows needs no edit there. It also refuses any other route that
 fetches or builds makeutil, and any job-level copy of a pin.
 
 For local test runs, put `makeutil` on `PATH` before running `make test`:
