@@ -154,12 +154,16 @@ message is target-dependent:
   above 1 GiB.
 
 Deranged's `TryFromIntError` and Bounded Integer's `TryFromError` are unit
-structs with one general display string, so they carry strictly less
-information than the typed messages. Nutype's generated error enum separates
-`GreaterOrEqualViolated` from `LessOrEqualViolated`, but it has no notion of
-the target-dependent `usize` conversion. In every case the adapter has to
-reconstruct the production decision from the original `i64`, which is the same
-logic the handwritten helper already states once.
+structs with one general display string
+(`out of range integral type conversion attempted` and
+`out of range conversion to bounded integer attempted` respectively), so they
+carry strictly less information than the typed messages. Nutype's generated
+error enum separates `GreaterOrEqualViolated` from `LessOrEqualViolated` with
+bound-specific "too small" and "too big" messages, but it has no notion of the
+target-dependent `usize` conversion. In every case the adapter reconstructs the
+production decision from the original `i64`, and the vendor message never
+reaches Python, which is the same logic the handwritten helper already states
+once.
 
 ### Generated API size
 
