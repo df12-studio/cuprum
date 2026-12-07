@@ -44,6 +44,7 @@ async def _wait_for_exit_code(
     ctx: ExecutionContext,
     *,
     owns_group: bool,
+    supervised: bool = False,
     observation: _StageObservation | None = None,
 ) -> tuple[int, float]:
     """Wait for a subprocess exit code, terminating it on expiry or cancel.
@@ -96,7 +97,11 @@ async def _wait_for_exit_code(
         # unwinding from.
         await _terminate_all_shielded(
             (process,),
-            _TeardownPolicy(ctx.cancel_grace, owns_group=owns_group),
+            _TeardownPolicy(
+                ctx.cancel_grace,
+                owns_group=owns_group,
+                supervised=supervised,
+            ),
             observations=(observation,) if observation is not None else (),
         )
         raise
@@ -151,6 +156,7 @@ async def _wait_for_exit_code_within_timeout(
             _TeardownPolicy(
                 execution.ctx.cancel_grace,
                 owns_group=execution.owns_process_group,
+                supervised=execution.supervises_descendants,
             ),
             observations=(execution.observation,),
         )
@@ -167,6 +173,7 @@ async def _wait_for_exit_code_within_timeout(
                 process,
                 execution.ctx,
                 owns_group=execution.owns_process_group,
+                supervised=execution.supervises_descendants,
                 observation=execution.observation,
             )
     except TimeoutError as exc:
