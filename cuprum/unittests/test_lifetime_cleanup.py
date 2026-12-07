@@ -94,6 +94,7 @@ def _record_pidfd_sends(
     real_send = signal.pidfd_send_signal
 
     def record_send(pidfd: int, sig: int) -> None:
+        """Record the send and deliver it through the real call."""
         sent.append(pidfd)
         real_send(pidfd, sig)
 
@@ -112,27 +113,30 @@ def _record_numeric_kills(
     )
 
 
-def _expire_and_wait(guard: ExternalWatchdog, child: subprocess.Popen[bytes]) -> None:
-    """Record a live child and wait for the expiry to kill it."""
+def _expire_and_wait(guard: ExternalWatchdog, child: subprocess.Popen[bytes]) -> bool:
+    """Record a live child, wait for the expiry, and observe its exit."""
     guard.record(child.pid)
     _wait_for_kill(child)
+    return child.poll() is not None
 
 
-def _record_only(guard: ExternalWatchdog, child: subprocess.Popen[bytes]) -> None:
+def _record_only(guard: ExternalWatchdog, child: subprocess.Popen[bytes]) -> bool:
     """Record a live child and leave the context to judge it."""
     guard.record(child.pid)
+    return child.poll() is not None
 
 
 def _record_after_expiry(
     guard: ExternalWatchdog,
     child: subprocess.Popen[bytes],
-) -> None:
-    """Wait for the expiry snapshot, then record a live child."""
+) -> bool:
+    """Wait for the expiry snapshot, record a live child, and observe its exit."""
     assert guard._snapshot_done.wait(timeout=5.0), (
         "the expiry snapshot must finish before the late record"
     )
     guard.record(child.pid)
     _wait_for_kill(child)
+    return child.poll() is not None
 
 
 def _expire_without_a_pidfd(guard: ExternalWatchdog) -> None:
@@ -154,12 +158,25 @@ class _PidfdCase(typ.NamedTuple):
     context: str
     seconds: float
     expected_error: str
-    hold: cabc.Callable[[ExternalWatchdog, subprocess.Popen[bytes]], None]
+    expect_stopped_before_exit: bool
+    hold: cabc.Callable[[ExternalWatchdog, subprocess.Popen[bytes]], bool]
 
 
 _PIDFD_CASES = (
-    _PidfdCase("pidfd expiry", 0.1, "external watchdog expired", _expire_and_wait),
-    _PidfdCase("pidfd survivor", 30.0, "survived owned cleanup", _record_only),
+    _PidfdCase(
+        context="pidfd expiry",
+        seconds=0.1,
+        expected_error="external watchdog expired",
+        expect_stopped_before_exit=True,
+        hold=_expire_and_wait,
+    ),
+    _PidfdCase(
+        context="pidfd survivor",
+        seconds=30.0,
+        expected_error="survived owned cleanup",
+        expect_stopped_before_exit=False,
+        hold=_record_only,
+    ),
 )
 
 
@@ -184,6 +201,7 @@ def test_record_fails_when_a_pidfd_cannot_be_opened(
     """An acquisition failure is loud, so no blocked body outlives the guard."""
 
     def refusing_open(_pid: int) -> int:
+        """Raise EMFILE for every registration attempt."""
         raise OSError(errno.EMFILE, "too many open files")
 
     monkeypatch.setattr(lifetime_cleanup.os, "pidfd_open", refusing_open)
@@ -217,12 +235,17 @@ def test_pidfd_cleanup_stops_a_live_child(
     sent: list[int] = []
     _record_pidfd_sends(monkeypatch, sent)
     child = _spawn_sleeper()
+    observed: list[bool] = []
     try:
         with (
             pytest.raises(AssertionError, match=case.expected_error),
             ExternalWatchdog(case.seconds, context=case.context) as guard,
         ):
-            case.hold(guard, child)
+            observed.append(case.hold(guard, child))
+        assert observed == [case.expect_stopped_before_exit], (
+            "the expiry case must have stopped the child before context exit; "
+            "the survivor case must have left it live until exit"
+        )
         assert sent, "cleanup must signal through the retained pidfd"
         _wait_for_kill(child)
         assert child.poll() is not None, "the pidfd signal must stop the child"
@@ -269,15 +292,20 @@ def test_a_pid_recorded_after_expiry_is_killed(
     sent: list[int] = []
     _record_pidfd_sends(monkeypatch, sent)
     child = _spawn_sleeper()
+    observed: list[bool] = []
     try:
         with (
             pytest.raises(AssertionError, match="external watchdog expired"),
             ExternalWatchdog(0.1, context="late pid") as guard,
         ):
-            _record_after_expiry(guard, child)
+            observed.append(_record_after_expiry(guard, child))
         assert sent, "record() must signal through the late pidfd"
+        assert observed == [True], (
+            "record() must stop the late child before the context exits; "
+            "exit-time cleanup cannot satisfy this observation"
+        )
         assert child.poll() is not None, (
-            "record() must kill a live child registered after expiry"
+            "the child must still be reaped after the late signal"
         )
     finally:
         _stop_and_reap(child)

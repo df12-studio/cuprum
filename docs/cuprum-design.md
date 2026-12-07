@@ -5790,21 +5790,33 @@ completes with the recorded result instead of raising; if the stop and the
 watchdog wake together, the composition may reap the interaction after the stop
 was delivered, and the recorded result remains authoritative.
 
+The zero clamp is the one exception to those natural-outcome guarantees. A
+watchdog that starts at or after the deadline passes a non-positive timeout,
+and §13.10.2 requires that value to expire deterministically even when the
+child has already exited. That watchdog raises `TimeoutExpired`; the recorded
+result is still readable, and the guarantees above describe a watchdog that
+starts with a positive remaining budget.
+
 The composition's precedence is cancellation, then the lifetime
 `TimeoutExpired` (with a concurrent block error chained as its cause), then the
-block error, then any other watchdog failure. A foreground `wait(timeout=...)`
-is an interaction operation: if it expires first, its own `TimeoutExpired` is
-the block error, and a watchdog that completes without expiring joins the
-interaction rather than reaping it so that expiry is delivered; if the
-watchdog's own expiry wins the race, the recorded result is authoritative. The
-interaction must finish once the child has settled, and the cancellation-
-resistant join means a caller that cannot guarantee this must bound it itself.
-The watchdog is joined with a shield-retry loop before any of those is raised,
-so its exception is retrieved and no unobserved task failure survives the
-scope. The interaction is cancelled before the context is left when the
-watchdog expires or the caller cancels, and joined after it. Neither the
-context exit nor the outer cancellation handler cancels it a second time, so a
-cleanup that awaits the child's settlement cannot delay the stop until the
+block error, then any other watchdog failure. Within the block outcomes, a
+context-exit failure outranks an interaction that ended as cancelled, in either
+ordering. A context exit's `CancelledError` with no new caller request is a
+teardown outcome rather than a caller cancellation, and a failure the
+interaction raises while unwinding outranks that teardown cancellation. A
+caller cancellation remains above every block outcome. A foreground
+`wait(timeout=...)` is an interaction operation: if it expires first, its own
+`TimeoutExpired` is the block error, and a watchdog that completes without
+expiring joins the interaction rather than reaping it so that expiry is
+delivered; if the watchdog's own expiry wins the race, the recorded result is
+authoritative. The interaction must finish once the child has settled, and the
+cancellation- resistant join means a caller that cannot guarantee this must
+bound it itself. The watchdog is joined with a shield-retry loop before any of
+those is raised, so its exception is retrieved and no unobserved task failure
+survives the scope. The interaction is cancelled before the context is left
+when the watchdog expires or the caller cancels, and joined after it. Neither
+the context exit nor the outer cancellation handler cancels it a second time,
+so a cleanup that awaits the child's settlement cannot delay the stop until the
 deadline or be interrupted while it is still unwinding. A caller cancellation
 still reaches the caller after both tasks are joined, including when it
 coincides with the interaction finishing as cancelled: a `Task.cancelling()`

@@ -339,6 +339,16 @@ class _RunningCommandSettlementMachine(_SettlementHarness, RuleBasedStateMachine
             assert self._waiter.done(), (
                 "a watchdog must complete once the child has settled"
             )
+            assert not self._waiter.cancelled(), (
+                "the stop must complete the parked watchdog, not cancel it"
+            )
+            failure = self._waiter.exception()
+            assert failure is None, (
+                f"the parked watchdog must receive the recorded result, not {failure!r}"
+            )
+            assert self._waiter.result() is self._recorded, (
+                "the parked watchdog must receive the one recorded result"
+            )
 
     @invariant()
     def a_stop_is_delivered_once_and_settles_the_run(self) -> None:

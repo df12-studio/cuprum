@@ -144,7 +144,7 @@ class ExternalWatchdog:
                 self._pidfds.setdefault(pid, pidfd)
             expired = self._expired.is_set()
         if expired:
-            self._signal(pid)
+            self.kill(pid)
 
     def __exit__(
         self,
@@ -208,8 +208,13 @@ class ExternalWatchdog:
         with self._lock:
             return tuple(self._pids)
 
-    def _signal(self, pid: int) -> bool:
-        """Kill *pid* through its identity-safe handle, refusing only without one.
+    def kill(self, pid: int) -> bool:
+        """Kill a recorded process through its retained identity-safe handle.
+
+        Parameters
+        ----------
+        pid : int
+            A process registered with :meth:`record`.
 
         Returns
         -------
@@ -229,7 +234,7 @@ class ExternalWatchdog:
 
     def _kill_all(self, pids: cabc.Iterable[int]) -> tuple[int, ...]:
         """Kill every PID in *pids*, returning those with no safe handle."""
-        return tuple(pid for pid in pids if not self._signal(pid))
+        return tuple(pid for pid in pids if not self.kill(pid))
 
     def _close_pidfds(self) -> None:
         """Release every retained process handle."""

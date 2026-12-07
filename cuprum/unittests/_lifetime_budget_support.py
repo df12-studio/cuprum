@@ -147,6 +147,8 @@ def _is_new_caller_cancellation(baseline: int) -> bool:
 async def _absorb_shielded[T](
     task: asyncio.Task[T],
     cancellation: asyncio.CancelledError | None,
+    *,
+    baseline: int | None = None,
 ) -> asyncio.CancelledError | None:
     """Wait for *task* through cancellation without abandoning it.
 
@@ -159,12 +161,21 @@ async def _absorb_shielded[T](
     task rather than receiving it here, because the documented precedence has
     to weigh it against the block's error.
 
+    Parameters
+    ----------
+    baseline : int | None, default=None
+        The cancellation count sampled before the work that is being joined.
+        ``None`` samples it here. A caller that may have requested its own
+        cancellation before the join must pass an earlier count, or that
+        request is mistaken for history.
+
     Returns
     -------
     asyncio.CancelledError | None
         The first caller cancellation absorbed.
     """
-    baseline = _cancellation_count()
+    if baseline is None:
+        baseline = _cancellation_count()
     while not task.done():
         try:
             await asyncio.shield(task)
@@ -181,11 +192,19 @@ async def _absorb_shielded[T](
 async def _join_task[T](
     task: asyncio.Task[T],
     cancellation: asyncio.CancelledError | None,
+    *,
+    baseline: int | None = None,
 ) -> tuple[asyncio.CancelledError | None, BaseException | None]:
     """Wait for *task* through cancellation and report its own outcome.
 
     A failure the task itself raised is returned rather than raised, because
     the caller has to weigh it against the block's error.
+
+    Parameters
+    ----------
+    baseline : int | None, default=None
+        The cancellation count sampled before the work being joined. See
+        :func:`_absorb_shielded`.
 
     Returns
     -------
@@ -194,7 +213,7 @@ async def _join_task[T](
         it had one. A cancelled task reports a fresh ``CancelledError`` rather
         than raising from ``exception()``.
     """
-    cancellation = await _absorb_shielded(task, cancellation)
+    cancellation = await _absorb_shielded(task, cancellation, baseline=baseline)
     if task.cancelled():
         return cancellation, asyncio.CancelledError()
     return cancellation, task.exception()
@@ -298,23 +317,45 @@ def _cancel_pending(interaction: asyncio.Task[typ.Any] | None) -> None:
         interaction.cancel()
 
 
+def _should_cancel(
+    interaction: asyncio.Task[typ.Any] | None,
+    *,
+    keep: bool,
+) -> bool:
+    """Whether the scope should request cancellation of *interaction*."""
+    if keep or interaction is None:
+        return False
+    if interaction.done():
+        return False
+    return interaction.cancelling() == 0
+
+
 def _cancel_unless_already(
     interaction: asyncio.Task[typ.Any] | None,
     *,
     cancelled: bool,
 ) -> bool:
-    """Cancel *interaction* only when it has not already been cancelled.
+    """Cancel *interaction* only when it has no cancellation pending.
+
+    An interaction that cancelled itself and is unwinding its ``finally`` is
+    still pending, but a second request would interrupt that cleanup or
+    discard the error it was about to raise. ``cancelling()`` distinguishes
+    the two cases without assuming anything about elapsed time.
 
     Returns
     -------
     bool
-        ``True`` when this call requested the cancellation.
+        ``True`` when this call requested the cancellation, not merely when
+        the task was pending.
     """
     if cancelled:
         return False
-    pending = interaction is not None and not interaction.done()
-    _cancel_pending(interaction)
-    return pending
+    if interaction is None or interaction.done():
+        return False
+    if interaction.cancelling() != 0:
+        return False
+    interaction.cancel()
+    return True
 
 
 def _ended_cancelled(interaction: asyncio.Task[typ.Any] | None) -> bool:
@@ -387,11 +428,20 @@ async def _race_scope[T](
     handle: RunningCommand,
     watchdog: asyncio.Task[CommandResult],
     interact: cabc.Callable[[], cabc.Coroutine[typ.Any, typ.Any, T]],
+    *,
+    baseline: int | None = None,
 ) -> _ScopeOutcome[T]:
     """Run the interaction inside the owned scope and resolve the race.
 
     The interaction is cancelled before the context is left when the watchdog
     expires or the caller cancels, and joined after it.
+
+    Parameters
+    ----------
+    baseline : int | None, default=None
+        The cancellation count sampled before any start observer ran. ``None``
+        samples it here, which is correct only when no earlier callback could
+        have requested the caller's cancellation.
 
     Returns
     -------
@@ -400,7 +450,8 @@ async def _race_scope[T](
         error the scope absorbed, and whether the interaction was kept or
         cancelled.
     """
-    baseline = _cancellation_count()
+    if baseline is None:
+        baseline = _cancellation_count()
     cancellation: asyncio.CancelledError | None = None
     block_error: BaseException | None = None
     interaction: asyncio.Task[T] | None = None
@@ -424,7 +475,7 @@ async def _race_scope[T](
                     # rather than reaped on a fixed window.
                     keep_interaction = True
             finally:
-                if not interaction.done() and not keep_interaction:
+                if _should_cancel(interaction, keep=keep_interaction):
                     interaction.cancel()
                     interaction_cancelled = True
     except asyncio.CancelledError as exc:
@@ -433,7 +484,10 @@ async def _race_scope[T](
             interaction, cancelled=interaction_cancelled
         )
     except BaseException as exc:  # ruff: ignore[blind-except] - ranked by the caller
-        if block_error is None:
+        # A teardown failure outranks an interaction that ended as cancelled,
+        # in either ordering. A caller cancellation is recorded separately and
+        # still takes precedence over both.
+        if block_error is None or _ended_cancelled(interaction):
             block_error = exc
         interaction_cancelled = _cancel_unless_already(
             interaction, cancelled=interaction_cancelled
@@ -452,6 +506,8 @@ async def _race_interaction[T](
     handle: RunningCommand,
     watchdog: asyncio.Task[CommandResult],
     interact: cabc.Callable[[], cabc.Coroutine[typ.Any, typ.Any, T]],
+    *,
+    baseline: int | None = None,
 ) -> _RaceOutcome[T]:
     """Race the interaction against the watchdog and settle the context.
 
@@ -461,7 +517,7 @@ async def _race_interaction[T](
         The interaction's value when it completed first, the cancellation the
         composition absorbed, and the block error it ranked.
     """
-    scope = await _race_scope(handle, watchdog, interact)
+    scope = await _race_scope(handle, watchdog, interact, baseline=baseline)
     cancellation, block_error, reaped = await _reap_interaction(
         scope.interaction,
         scope.cancellation,
@@ -537,9 +593,11 @@ async def _run_watchdog[T](
     handle: RunningCommand,
     watchdog: asyncio.Task[CommandResult],
     interact: cabc.Callable[[], cabc.Coroutine[typ.Any, typ.Any, T]],
+    *,
+    baseline: int | None = None,
 ) -> T:
     """Run the race, join the watchdog, and apply the documented precedence."""
-    outcome = await _race_interaction(handle, watchdog, interact)
+    outcome = await _race_interaction(handle, watchdog, interact, baseline=baseline)
     cancellation, expiry = await _join_task(watchdog, outcome.cancellation)
     _raise_for_outcome(cancellation, outcome.block_error, expiry)
     return typ.cast("T", outcome.value)
@@ -551,6 +609,7 @@ async def _bounded[T](
     interact: cabc.Callable[[], cabc.Coroutine[typ.Any, typ.Any, T]],
     *,
     clock: cabc.Callable[[], float] = time.monotonic,
+    baseline: int | None = None,
 ) -> T:
     """Run *interact* under the lifetime budget ending at *deadline*.
 
@@ -579,6 +638,9 @@ async def _bounded[T](
     clock : cabc.Callable[[], float], default=time.monotonic
         The clock the remaining budget is measured against. Injectable so a
         case can script spawn time without racing the wall clock.
+    baseline : int | None, default=None
+        The cancellation count sampled before any start observer ran. ``None``
+        samples it when the scope starts.
 
     Returns
     -------
@@ -596,7 +658,7 @@ async def _bounded[T](
         precedence order.
     """  # ruff: ignore[docstring-extraneous-exception] - the precedence is the contract
     watchdog = _start_watchdog(handle, deadline, clock)
-    return await _run_watchdog(handle, watchdog, interact)
+    return await _run_watchdog(handle, watchdog, interact, baseline=baseline)
 
 
 def _raise_for_outcome(
@@ -611,6 +673,12 @@ def _raise_for_outcome(
     caller is told the child's budget ended, with that block error chained as
     the cause. A non-expiry watchdog failure is last, because it describes the
     observer rather than the interaction.
+
+    The public API reports a settlement ``after`` hook's ``TimeoutExpired``
+    exactly as it reports the watchdog's own deadline. This composition cannot
+    tell the two apart, so any ``TimeoutExpired`` from the watchdog receives
+    lifetime-expiry precedence; a hook used here that needs its failure read as
+    something other than an expiry must raise a distinct error.
 
     Raises
     ------
@@ -664,8 +732,19 @@ class _Launch:
     start_timeout: float | None = None
 
 
-async def _settle_observer_failure(handle: RunningCommand) -> None:
+async def _settle_observer_failure(
+    handle: RunningCommand,
+    *,
+    baseline: int,
+) -> None:
     """Settle *handle* after its observer failed, preserving cancellation.
+
+    Parameters
+    ----------
+    baseline : int
+        The cancellation count sampled before the observer ran. An observer
+        that requests its own task's cancellation and then raises would
+        otherwise have that request mistaken for history.
 
     Raises
     ------
@@ -674,9 +753,36 @@ async def _settle_observer_failure(handle: RunningCommand) -> None:
         It outranks the observer's earlier failure.
     """  # ruff: ignore[docstring-extraneous-exception] - the instance is the cancellation this helper raises
     teardown = asyncio.ensure_future(handle.__aexit__(None, None, None))
-    cancellation, _failure = await _join_task(teardown, None)
+    cancellation, _failure = await _join_task(teardown, None, baseline=baseline)
     if cancellation is not None:
         raise cancellation
+
+
+async def _start_launch_with_baseline(
+    launch: _Launch,
+) -> tuple[RunningCommand, int]:
+    """Start *launch* and sample the caller cancellation count before its observer.
+
+    Returns
+    -------
+    tuple[RunningCommand, int]
+        The owned handle and the cancellation count sampled before
+        ``on_started`` ran, for the composition to classify later requests.
+    """
+    handle = await launch.command.start(
+        context=launch.context,
+        timeout=launch.start_timeout,
+    )
+    baseline = _cancellation_count()
+    if launch.on_started is not None:
+        try:
+            launch.on_started(handle)
+        except BaseException:
+            # The child is live and nobody else holds it yet. The ownership
+            # context is the same settlement a normal exit applies.
+            await _settle_observer_failure(handle, baseline=baseline)
+            raise
+    return handle, baseline
 
 
 async def _start_launch(launch: _Launch) -> RunningCommand:
@@ -687,18 +793,7 @@ async def _start_launch(launch: _Launch) -> RunningCommand:
     RunningCommand
         The owned handle, before any wait begins.
     """
-    handle = await launch.command.start(
-        context=launch.context,
-        timeout=launch.start_timeout,
-    )
-    if launch.on_started is not None:
-        try:
-            launch.on_started(handle)
-        except BaseException:
-            # The child is live and nobody else holds it yet. The ownership
-            # context is the same settlement a normal exit applies.
-            await _settle_observer_failure(handle)
-            raise
+    handle, _baseline = await _start_launch_with_baseline(launch)
     return handle
 
 
@@ -715,6 +810,12 @@ async def _run_bounded[T](
     budget leaves a zero remaining budget, and the composition expires
     deterministically rather than granting a fresh window.
 
+    A ``TimeoutExpired`` raised by the watchdog is recorded as the expiry
+    whatever produced it: the handle API reports a settlement ``after`` hook's
+    ``TimeoutExpired`` exactly as it reports the watchdog's deadline, so this
+    helper cannot distinguish them either. A hook used here must raise a
+    distinct error if the caller has to tell its failure from an expiry.
+
     Returns
     -------
     _LifetimeRun[T]
@@ -723,10 +824,15 @@ async def _run_bounded[T](
         failures propagate, because ``_bounded`` has already ranked them.
     """
     deadline = budget.deadline()
-    handle = await _start_launch(launch)
+    handle, baseline = await _start_launch_with_baseline(launch)
     watchdog = _start_watchdog(handle, deadline, budget.clock)
     try:
-        value = await _run_watchdog(handle, watchdog, lambda: interact(handle))
+        value = await _run_watchdog(
+            handle,
+            watchdog,
+            lambda: interact(handle),
+            baseline=baseline,
+        )
     except TimeoutExpired as raised:
         watchdog_expiry = None
         if watchdog.done() and not watchdog.cancelled():

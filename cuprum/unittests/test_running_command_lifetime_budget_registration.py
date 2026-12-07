@@ -144,7 +144,9 @@ def test_a_failed_inherit_descendant_registration_reclaims_it(
                             _context(),
                             _recording_observer(guard, handles),
                         ),
-                        _record_descendant(pid_file, guard, "INHERIT", handles),
+                        _record_descendant(
+                            pid_file, guard, "INHERIT", handles, reclaim=True
+                        ),
                         _wait_for_descendant,
                         budget=_BUDGET_S,
                     )
@@ -203,7 +205,9 @@ def test_a_failed_descendant_registration_settles_the_owned_group(
                             context,
                             _recording_observer(guard, handles),
                         ),
-                        _record_descendant(pid_file, guard, "OWN_GROUP", handles),
+                        _record_descendant(
+                            pid_file, guard, "OWN_GROUP", handles, reclaim=False
+                        ),
                         _wait_for_descendant,
                         budget=_BUDGET_S,
                     )

@@ -2007,8 +2007,12 @@ async def _reap(task, cancellation):
 
 
 def _cancel_pending(interaction):
-    """Cancel the interaction only when it is still pending."""
-    if interaction is not None and not interaction.done():
+    """Cancel the interaction only when it has no cancellation pending."""
+    if (
+        interaction is not None
+        and not interaction.done()
+        and interaction.cancelling() == 0
+    ):
         interaction.cancel()
 
 
@@ -2027,6 +2031,7 @@ async def _bounded(handle, deadline, interact):
     value = None
     keep_interaction = False
     interaction_cancelled = False
+    baseline = _cancellation_count()
     try:
         async with handle:
             interaction = asyncio.create_task(interact())
@@ -2037,9 +2042,10 @@ async def _bounded(handle, deadline, interact):
                 if interaction in done:
                     try:
                         value = interaction.result()
-                    except asyncio.CancelledError as exc:
-                        # The interaction's own cancellation is its block
-                        # error, not a caller cancellation.
+                    except BaseException as exc:
+                        # The interaction's own outcome is its block error,
+                        # whether it failed or cancelled itself. It is captured
+                        # before the context exit can replace it.
                         block_error = exc
                 elif (
                     watchdog.done()
@@ -2055,22 +2061,36 @@ async def _bounded(handle, deadline, interact):
                     interaction is not None
                     and not interaction.done()
                     and not keep_interaction
+                    and interaction.cancelling() == 0
                 ):
                     interaction.cancel()
                     interaction_cancelled = True
     except asyncio.CancelledError as exc:
-        cancellation = cancellation or exc
+        if _cancellation_count() > baseline:
+            cancellation = cancellation or exc
+        elif block_error is None:
+            # A context exit's CancelledError is a teardown outcome, not a
+            # caller request. It must not replace an interaction error.
+            block_error = exc
         if not interaction_cancelled:
             _cancel_pending(interaction)
             interaction_cancelled = True
     except BaseException as exc:
+        # A teardown failure outranks an interaction that ended as cancelled.
         block_error = exc
         if not interaction_cancelled:
             _cancel_pending(interaction)
             interaction_cancelled = True
     if interaction is not None:
         cancellation, reaped = await _reap(interaction, cancellation)
-        if block_error is None and reaped is not None:
+        if reaped is not None and (
+            block_error is None
+            or (
+                cancellation is None and isinstance(block_error, asyncio.CancelledError)
+            )
+        ):
+            # A teardown CancelledError is not a caller request. A failure the
+            # interaction raised while unwinding outranks it.
             block_error = reaped
         if (
             keep_interaction
@@ -2255,9 +2275,13 @@ that ends on its own as cancelled is an outcome, not a successful value. The
 example joins the watchdog through cancellation, retrying `asyncio.shield`
 until the task is done, and applies this precedence: the caller's cancellation,
 then the lifetime `TimeoutExpired` (with a block error chained as its cause),
-then the block error, then any other watchdog failure. Leaving the `async with`
-block remains the cleanup guarantee; the watchdog is merely one more caller of
-the same settlement.
+then the block error, then any other watchdog failure. Within the block
+outcomes, a context-exit failure outranks an interaction that ended as
+cancelled. A context exit's own `CancelledError` with no new caller request is
+a teardown outcome, not a caller cancellation, and a failure the interaction
+raises while unwinding outranks that teardown cancellation. Leaving the
+`async with` block remains the cleanup guarantee; the watchdog is merely one
+more caller of the same settlement.
 
 The budget is a stop deadline for a child that is still running, not a minimum
 lifetime: early completion can stop the child sooner, and cleanup can finish

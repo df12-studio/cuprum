@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import os
 import signal
 import sys
 import time
@@ -39,11 +38,11 @@ from tests.helpers.lifetime_cleanup import (
     loop_task_exception_recorder,
     pidfds_available,
 )
+from tests.helpers.live_byte_support import wait_ended
 from tests.helpers.timeouts import (
     pipe_holding_child_argv,
     process_is_running,
     wait_for_pid_file,
-    wait_for_process_death,
 )
 
 if typ.TYPE_CHECKING:
@@ -86,7 +85,9 @@ def test_inherit_expiry_leaves_a_pipe_holding_descendant(tmp_path: Path) -> None
                         _context(),
                         _recording_observer(guard, handles),
                     ),
-                    _record_descendant(pid_file, guard, "INHERIT", handles),
+                    _record_descendant(
+                        pid_file, guard, "INHERIT", handles, reclaim=True
+                    ),
                     _wait_for_descendant,
                     budget=_BUDGET_S,
                 )
@@ -100,8 +101,11 @@ def test_inherit_expiry_leaves_a_pipe_holding_descendant(tmp_path: Path) -> None
                     "survives; this is the documented limit, not a clean teardown"
                 )
                 assert_owned_cleanup(loop_messages)
-                _kill_descendant(descendant)
-                wait_for_process_death(descendant)
+                _kill_descendant(guard, descendant)
+                assert wait_ended(descendant, 5.0), (
+                    "the killed descendant must count as ended even if its "
+                    "adopter has not reaped the zombie yet"
+                )
 
         asyncio.run(run_case())
 
@@ -132,7 +136,9 @@ def test_own_group_expiry_reclaims_a_pipe_holding_descendant(
                         context,
                         _recording_observer(guard, handles),
                     ),
-                    _record_descendant(pid_file, guard, "OWN_GROUP", handles),
+                    _record_descendant(
+                        pid_file, guard, "OWN_GROUP", handles, reclaim=False
+                    ),
                     _wait_for_descendant,
                     budget=_BUDGET_S,
                 )
@@ -141,7 +147,10 @@ def test_own_group_expiry_reclaims_a_pipe_holding_descendant(
                 recorded = handle.result
                 assert recorded is not None, "the stopped child must be recorded"
                 assert recorded.exit_code in _STOPPED
-                wait_for_process_death(descendant, context="owned-group teardown")
+                assert wait_ended(descendant, 5.0), (
+                    "the owned group's descendant must end, allowing a zombie "
+                    "left to an adopter that has not reaped it yet"
+                )
                 assert_owned_cleanup(loop_messages)
 
         asyncio.run(run_case())
@@ -152,11 +161,15 @@ def _record_descendant(
     guard: ExternalWatchdog,
     context: str,
     handles: list[RunningCommand],
+    *,
+    reclaim: bool,
 ) -> cabc.Callable[[], cabc.Coroutine[typ.Any, typ.Any, None]]:
     """Return a readiness step that records the descendant with the guard.
 
-    If no identity-safe handle can be retained for the descendant, the direct
-    child is asked to reclaim its own descendant before the failure propagates.
+    If no identity-safe handle can be retained for the descendant, a
+    ``reclaim`` step asks the direct child to kill and reap its own descendant
+    before the failure propagates. Group ownership does not need that route:
+    the ownership context's group teardown is the cleanup under test.
 
     Returns
     -------
@@ -178,7 +191,8 @@ def _record_descendant(
         try:
             await asyncio.to_thread(read_and_record)
         except ExternalCleanupUnavailableError:
-            await _reclaim_descendant(handles, pid_file)
+            if reclaim:
+                await _reclaim_descendant(handles, pid_file)
             raise
 
     return ready
@@ -242,7 +256,6 @@ async def _wait_for_descendant() -> None:
     await asyncio.Event().wait()
 
 
-def _kill_descendant(pid: int) -> None:
-    """Kill a descendant the documented containment limit leaves behind."""
-    with contextlib.suppress(ProcessLookupError):
-        os.kill(pid, signal.SIGKILL)
+def _kill_descendant(guard: ExternalWatchdog, pid: int) -> None:
+    """Kill a descendant through the guard's retained identity-safe handle."""
+    assert guard.kill(pid), "the descendant must have a retained pidfd"

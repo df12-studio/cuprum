@@ -157,6 +157,10 @@ def test_reuse_between_the_probe_and_the_signal_is_not_detectable(
     assert target.recycled is True, (
         "the probe must be the instant the name is recycled for this witness"
     )
+    assert target.recycled_before_first_delivery is True, (
+        "the recycle must precede the first delivered signal, not merely "
+        "happen at some point in the run"
+    )
     assert handled.delivered is True, (
         "the live answer does not veto, so the signal proceeds under the name"
     )

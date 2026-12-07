@@ -104,6 +104,11 @@ class _TeardownTarget:
         #: the shared double keeps its four-argument construction contract.
         self.recycles_after_probe = False
         self.recycled = False
+        #: Whether the name had already been recycled when the first signal was
+        #: delivered. ``None`` until a delivery happens, so a case can require
+        #: that reuse preceded the first delivery rather than only that it
+        #: happened at some point in the run.
+        self.recycled_before_first_delivery: bool | None = None
         self.group_signals: list[tuple[int, int]] = []
         # Every signal *attempted* under a group name, recorded before the
         # liveness check decides whether it can be delivered. An attempt into a
@@ -148,6 +153,8 @@ class _TeardownTarget:
             return
         self.attempts.append((pgid, sig))
         self._require_live_group(pgid)
+        if not self.group_signals:
+            self.recycled_before_first_delivery = self.recycled
         self.group_signals.append((pgid, sig))
         self._apply_signal_effect(sig)
 

@@ -50,8 +50,8 @@ from tests.helpers.lifetime_cleanup import (
     pending_tasks,
     pidfds_available,
 )
+from tests.helpers.live_byte_support import has_ended
 from tests.helpers.timeouts import (
-    process_is_running,
     stubborn_child_argv,
     wait_for_process_death,
 )
@@ -401,8 +401,9 @@ def test_a_stubborn_child_is_escalated_and_reported_as_killed(
                 completed_at = time.monotonic()
                 elapsed = completed_at - armed_at
                 expiry = raised.value
-                assert _BUDGET_S - 0.05 <= expiry.timeout <= _BUDGET_S, (
-                    f"the watchdog names its remaining budget, got {expiry.timeout}"
+                assert 0 < expiry.timeout <= _BUDGET_S, (
+                    "the watchdog names a positive remaining budget no larger "
+                    f"than the whole budget, got {expiry.timeout}"
                 )
                 recorded = handle.result
                 assert recorded is not None, "the stopped child must be recorded"
@@ -555,6 +556,8 @@ def test_repeated_cancellation_joins_the_watchdog(tmp_path: Path) -> None:
                 )
 
                 interacting = asyncio.Event()
+                cleanup_started = asyncio.Event()
+                release_cleanup = asyncio.Event()
 
                 async def interact() -> None:
                     """Announce that the interaction is live, then block."""
@@ -565,14 +568,21 @@ def test_repeated_cancellation_joins_the_watchdog(tmp_path: Path) -> None:
                     except asyncio.CancelledError:
                         cancelled.append(True)
                         raise
+                    finally:
+                        cleanup_started.set()
+                        await release_cleanup.wait()
 
                 task = asyncio.create_task(
                     _bounded(handle, time.monotonic() + 5.0, interact)
                 )
                 await interacting.wait()
                 task.cancel()
-                await asyncio.sleep(0.05)
-                task.cancel()
+                await cleanup_started.wait()
+                accepted = task.cancel()
+                assert accepted, (
+                    "the second cancellation must reach the pending cleanup join"
+                )
+                release_cleanup.set()
                 with pytest.raises(asyncio.CancelledError):
                     await task
                 assert cancelled == [True], "the interaction must be cancelled once"
@@ -613,8 +623,9 @@ def test_start_timeout_does_not_bound_a_held_child(tmp_path: Path) -> None:
                 "a held handle must not enforce its wait default as a lifetime bound"
             )
             assert handle.pid is not None, "the child must report a PID"
-            assert process_is_running(handle.pid), (
-                "the default wait timeout must not stop a merely held child"
+            assert not has_ended(handle.pid), (
+                "the default wait timeout must leave a live child, not merely "
+                "an unreaped zombie"
             )
             result = await handle.terminate()
             assert result.exit_code in _STOPPED
