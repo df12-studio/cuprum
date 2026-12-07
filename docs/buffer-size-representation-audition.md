@@ -47,6 +47,12 @@ impl BufferSize {
 }
 ```
 
+The audition compared validator adapters: each candidate validates the input,
+converts the validated value, and stores it in the unchanged
+`BufferSize(usize)`. A design that stores a vendor type inside `BufferSize` was
+not auditioned, because the production type exposes only the `usize` value and
+such a field would add no behaviour.
+
 The shared Python matrix called `cuprum._rust_backend_native` directly, because
 the Python shim validates `buffer_size` itself and would otherwise hide the
 compiled boundary. Rejections covered negative, zero, maximum-plus-one, 4 GiB,
@@ -108,6 +114,8 @@ fn checked_buffer_size(buffer_size: i64) -> Result<usize, &'static str> {
 Nutype:
 
 ```rust
+const MAX_BUFFER_SIZE_I64: i64 = MAX_BUFFER_SIZE as i64;
+
 mod validated {
     use nutype::nutype;
 
@@ -222,6 +230,12 @@ adds mutable access:
 - The 32-bit cross-check on `i686-unknown-linux-musl`: 220 library tests passed
   for the control, deranged, and Bounded Integer, and 221 for nutype, including
   `buffer_size_tests::matches_bounds` over the full `i64` domain.
+- The deterministic target-width test in `buffer_size_tests.rs` passed on
+  both targets, and standalone exact-message probes for all four adapters
+  passed on both targets. On 64-bit, `u32::MAX`, `u32::MAX + 1`, and `i64::MAX`
+  all report `buffer_size exceeds the maximum permitted size`. On 32-bit,
+  `u32::MAX` reports the cap message, while `u32::MAX + 1` and `i64::MAX` report
+  `buffer_size is too large`.
 - The Wireframe-style clamp probe: clamping produced identical values for
   0, 63, 64, 65, maximum − 1, maximum, maximum + 1, and `usize::MAX` across the
   handwritten clamp, deranged, Bounded Integer, and nutype sanitizer. Checked
@@ -241,6 +255,11 @@ pump hangs on a one-byte buffer in a pipe-to-pipe transfer on Linux, while
 sizes 2 and above complete. The matrix drives one byte through consume and
 through the Rust constructor, and starts the pump integration at size 2.
 
+The trial adapters, the compiled Python matrix, the exact-message test, the
+Wireframe clamp probe, the extension hashes, and the reproduction commands are
+preserved in the
+[evidence record](buffer-size-representation-audition-evidence.md).
+
 ## Wireframe frame-length workload
 
 Wireframe issue #992 clamps a `usize` frame length to `64..=16 MiB` and
@@ -258,7 +277,8 @@ addition preserve the range and return `None`. That is a rejection policy, not
 the legacy clamping policy. Wireframe must therefore choose rejection versus
 clamping explicitly; neither crate supplies a general numeric default, and
 issue #992 can complete its separate consolidation without waiting for this
-audition.
+audition. The result was recorded on Wireframe #992 in
+[the coordination comment](https://github.com/leynos/wireframe/issues/992#issuecomment-7486885168).
 
 ## Outcome
 
@@ -278,6 +298,7 @@ candidate is adopted here.
 - [Tracker #757](https://github.com/leynos/cuprum/issues/757)
 - [Wireframe issue #992](https://github.com/leynos/wireframe/issues/992)
 - [ExecPlan](execplans/issue-777-audition-validated-integer-crates-at-the-buffersize-boundary.md)
+- [Evidence record](buffer-size-representation-audition-evidence.md)
 - [`deranged` 0.5.9](https://crates.io/crates/deranged/0.5.9)
 - [`bounded-integer` 0.6.2](https://crates.io/crates/bounded-integer/0.6.2)
 - [`nutype` 0.8.0](https://crates.io/crates/nutype/0.8.0)

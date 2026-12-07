@@ -24,6 +24,9 @@ open each document.
 - [BufferSize representation audition](buffer-size-representation-audition.md)
   - the evidence and outcome for issue #777's comparison of deranged,
   Bounded Integer, and nutype against the handwritten wrapper.
+- [BufferSize audition evidence](buffer-size-representation-audition-evidence.md)
+  - the trial adapters, compiled Python matrix, exact-message test, clamp
+  probe, and reproduction commands for the audition.
 - [Documentation style guide](documentation-style-guide.md) - documentation
   spelling, structure, Markdown, roadmap, RFC, and ADR rules.
 - [Scripting standards](scripting-standards.md) - conventions for project helper

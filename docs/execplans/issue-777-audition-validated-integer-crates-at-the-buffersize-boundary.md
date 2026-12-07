@@ -197,9 +197,10 @@ Record each discovery with the evidence that produced it.
   clamping result to justify a Cuprum dependency or a general numeric default.
 - **2026-12-07:** Retain the handwritten `BufferSize` wrapper. The candidates
   add dependency surface, collapse error detail, and require the adapter to
-  reconstruct the production precedence, while the occupied expanded surface is
-  unchanged for deranged and Bounded Integer and grows by 146 lines and 12
-  impls for nutype. None improves the boundary without changing behaviour.
+  reconstruct the production precedence. Deranged and Bounded Integer add nine
+  adapter lines and no vendor-generated code in the using crate; nutype adds
+  146 expanded lines and 12 impls. None improves the boundary without changing
+  behaviour.
 
 ## Outcomes & retrospective
 
@@ -207,12 +208,13 @@ Record each discovery with the evidence that produced it.
 the exact three-message precedence, and expands to the smallest surface. Each
 candidate adapter is nine lines of boundary code plus an eleven-line
 classification helper that duplicates the production decision. Deranged and
-Bounded Integer add one dependency and no expansion in the using crate; nutype
-adds seven dependency-tree entries and 146 expanded lines with 12 extra impls.
-The Wireframe clamping comparison shows that candidates can express clamping
-(`new_saturating`, or a nutype sanitizer). Deranged and Bounded Integer change
-checked-arithmetic overflow into rejection (`None`), while nutype saturates
-like the legacy clamp, so no general numeric default follows from this audition.
+Bounded Integer add one dependency and nine adapter lines, with no
+vendor-generated code in the using crate; nutype adds seven dependency-tree
+entries and 146 expanded lines with 12 extra impls. The Wireframe clamping
+comparison shows that candidates can express clamping (`new_saturating`, or a
+nutype sanitizer). Deranged and Bounded Integer change checked-arithmetic
+overflow into rejection (`None`), while nutype saturates like the legacy clamp,
+so no general numeric default follows from this audition.
 
 Residual uncertainty: the Python matrix ran on 64-bit Linux CPython 3.12.13. A
 32-bit cross-check ran the `cuprum-streams` library tests for every variant on
@@ -227,10 +229,14 @@ boundary tests, not Kani, Verus, or Miri results for the candidate crates.
 
 - Issue #777 and tracker #757.
 - `rust/cuprum-streams/src/lib.rs` at branch base `5c7c6f8b6`.
-- `rust/cuprum-streams/src/buffer_size_tests.rs`,
+- `rust/cuprum-streams/src/buffer_size_tests.rs`, including the
+  target-width exact-message tests added during the audition,
   `rust/cuprum-rust/src/stream_error_tests.rs`, and
   `cuprum/unittests/test_rust_streams_boundary_property.py`.
-- Wireframe issue #992 for the separate clamping workload.
+- [Audition evidence record](../buffer-size-representation-audition-evidence.md).
+- Wireframe issue #992 and the
+  [coordination comment](https://github.com/leynos/wireframe/issues/992#issuecomment-7486885168)
+  for the separate clamping workload.
 
 ## Verification plan
 
@@ -265,7 +271,9 @@ passed 209 tests per trial. The extension SHA-256 values were recorded per
 trial by the origin test. The 32-bit cross-check on `i686-unknown-linux-musl`
 passed 220 library tests for the control, deranged, and Bounded Integer, and
 221 for nutype, including `buffer_size_tests::matches_bounds` over the full
-`i64` domain.
+`i64` domain. The deterministic target-width tests assert the exact 32-bit
+messages for `u32::MAX`, `u32::MAX + 1`, and `i64::MAX`, and the 64-bit
+counterpart asserts all three cap messages; every trial passed both.
 
 | Measure                        | Control    | Deranged 0.5.9 | Bounded Integer 0.6.2 | Nutype 0.8.0 |
 | ------------------------------ | ---------- | -------------- | --------------------- | ------------ |
