@@ -1,6 +1,6 @@
 """Tests for the placement reader itself, driven by synthetic declarations.
 
-The placement contracts in `tests/test_ci_runner_placement.py` are
+The placement contracts in the cache-ownership and compiler-cache suites are
 parametrized over this repository's own workflows, which are correct. A rule
 cannot be proved by the sources it guards: parametrized over correct files it
 passes whether or not it discriminates, so the reader is driven directly here
