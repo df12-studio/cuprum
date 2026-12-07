@@ -32,6 +32,7 @@ from tests.helpers.ci_runners import (
     steps,
     workflow_env,
 )
+from tests.helpers.ci_shared_actions import uses_shared_action
 
 if typ.TYPE_CHECKING:
     from tests.helpers.workflow_types import Step
@@ -83,7 +84,7 @@ def _coverage_step(workflow_name: str, job_name: str) -> Step:
     matches = [
         step
         for step in steps(workflow_name, job_name)
-        if step.get("uses") == GENERATE_COVERAGE
+        if uses_shared_action(step.get("uses"), GENERATE_COVERAGE)
     ]
     # Exactly one, not merely a first. A second invocation would run the whole
     # suite again, and checking only the first would report that as clean.

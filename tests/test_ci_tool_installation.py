@@ -20,6 +20,7 @@ from tests.helpers.ci_runners import (
     workflow_document,
     workflow_sources,
 )
+from tests.helpers.ci_shared_actions import uses_shared_action
 
 if typ.TYPE_CHECKING:
     from tests.helpers.workflow_types import Step
@@ -118,7 +119,7 @@ def test_modern_stable_installs_the_pinned_nextest_release_from_checksums() -> N
 
 def _installs_nextest_by_input(step: Step) -> bool:
     """Report whether a step asks an installer action for cargo-nextest."""
-    if str(step.get("uses", "")) == GENERATE_COVERAGE:
+    if uses_shared_action(step.get("uses"), GENERATE_COVERAGE):
         # The coverage action installs nextest deliberately; that is the one
         # place it is meant to happen, and it is matched exactly rather than by
         # namespace so no sibling action inherits the exemption.
@@ -191,7 +192,11 @@ def test_markdown_lint_runs_through_the_pinned_action() -> None:
 @pytest.mark.parametrize(
     ("uses", "reported"),
     [
-        pytest.param(GENERATE_COVERAGE, False, id="the-sanctioned-action"),
+        pytest.param(
+            "leynos/shared-actions/.github/actions/generate-coverage@" + "0" * 40,
+            False,
+            id="the-sanctioned-action",
+        ),
         pytest.param(
             "leynos/shared-actions/.github/actions/setup-rust@" + "0" * 40,
             True,

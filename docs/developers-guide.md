@@ -8354,9 +8354,18 @@ version is the one the action ships; the step after it, `Verify makeutil`,
 requires `makeutil --version` to equal the version the action reports and a
 complete parse of the `Makefile`. It never names a version.
 `tests/test_ci_makeutil_install.py` holds the arrangement, using the step
-shapes in `tests/helpers/ci_makeutil.py`: bump the pinned action reference
-there and in the workflows together. It also refuses any other route that
-fetches or builds makeutil, and any job-level copy of a pin.
+shapes in `tests/helpers/ci_makeutil.py`: the helper asserts the action's name
+and a full 40-character commit SHA, never a particular SHA, so a Dependabot
+bump of the workflows needs no edit there. The shared predicate is
+`uses_shared_action(uses, name)` in `tests/helpers/ci_shared_actions.py`; the
+action constants (`SETUP_RUST`, `GENERATE_COVERAGE`, `INSTALL_ACTION`) are bare
+action names, and `cuprum/unittests/test_uses_shared_action.py` holds its
+accept and reject cases and property tests. The coverage action is the
+exception to the shape-only rule: its pin must also appear in
+`GENERATE_COVERAGE_GUARDED_REVISIONS`, because a revision before the guard can
+publish a pull request's baseline. Append each reviewed bump to that list. It
+also refuses any other route that fetches or builds makeutil, and any job-level
+copy of a pin.
 
 For local test runs, put `makeutil` on `PATH` before running `make test`:
 download `makeutil-x86_64-unknown-linux-musl` (or the `aarch64` build) from the
