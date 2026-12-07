@@ -18,9 +18,10 @@ Retaining the handwritten wrapper was an explicitly valid outcome.
 
 Four isolated checkouts were created from the delivery branch with
 `git archive`. Each had its own Cargo target directory, Python virtual
-environment, and `maturin develop` extension build. The control checkout was
-unmodified. The candidate trials changed only the private representation and
-the dependency stanza:
+environment, and `maturin develop` extension build. The control's production
+code was unmodified; every trial received the same temporary Python matrix
+module. The candidate trials changed only the private representation and the
+dependency stanza:
 
 | Trial           | Dependency                  | Features                               | Resolved |
 | --------------- | --------------------------- | -------------------------------------- | -------- |
@@ -47,7 +48,10 @@ The shared Python matrix called `cuprum._rust_backend_native` directly, because
 the Python shim validates `buffer_size` itself and would otherwise hide the
 compiled boundary. It covered negative, zero, minimum, default, maximum,
 maximum-plus-one, 4 GiB, `i64::MIN`, and `i64::MAX` through both entry points,
-and proved each extension's origin and SHA-256 in a fresh process.
+and proved each extension's origin and SHA-256 in a fresh process. A separate
+32-bit cross-check ran the `cuprum-streams` library tests for every variant on
+`i686-unknown-linux-musl` with Rust 1.88.0, exercising the full-domain boundary
+proptest against a 32-bit `usize`.
 
 ## Adapter code
 
@@ -132,7 +136,7 @@ fn checked_buffer_size(buffer_size: i64) -> Result<usize, &'static str> {
 | Automatic `Default`           | No                   | No             | No              | No                 |
 | Error detail for rejection    | Three exact messages | One unit error | One unit error  | Two bound variants |
 | Adapter re-derives precedence | No                   | Yes            | Yes             | Yes                |
-| Unsafe in the using crate     | No                   | No             | No              | No                 |
+| Vendor `unsafe` emitted       | No                   | No             | No              | No                 |
 
 ### Error fidelity
 
@@ -166,7 +170,10 @@ crate with `#![forbid(unsafe_code)]` only because lints are suppressed for
 foreign macro expansions; a local `unsafe` block in the same probe crate was
 still rejected. For an audited safe crate that treats `forbid(unsafe_code)` as
 a real boundary, the macro form is not acceptable. The const-generic form emits
-no unsafe code in the using crate and was the form auditioned.
+no vendor `unsafe` code in the using crate; its only `unsafe` token is the
+compiler-generated `TrivialClone` impl that the control also produces, and
+nutype has a second such impl from its generated error enum. The const-generic
+form was the form auditioned.
 
 ### Const and default construction
 
@@ -199,23 +206,25 @@ adds mutable access:
   passed for the control, deranged, and Bounded Integer adapters; 222 tests and
   three doctests passed for nutype, whose macro generates one additional test.
 - The shared Python matrix: 13 tests passed per trial, covering both entry
-  points, exact messages, accepted minimum/default/maximum transfers, and
-  extension origin.
+  points, exact messages, accepted minimum/default/maximum values (maximum
+  through consume), and extension origin.
 - The existing Python boundary suites: 209 tests passed per trial.
+- The 32-bit cross-check on `i686-unknown-linux-musl`: 220 library tests passed
+  for the control, deranged, and Bounded Integer, and 221 for nutype, including
+  `buffer_size_tests::matches_bounds` over the full `i64` domain.
 - The Wireframe-style clamp probe: clamping produced identical values for
   0, 63, 64, 65, maximum − 1, maximum, maximum + 1, and `usize::MAX` across the
   handwritten clamp, deranged, Bounded Integer, and nutype sanitizer. Checked
   addition of one at the maximum saturated to the maximum for the legacy clamp
   and nutype, but returned `None` for deranged and Bounded Integer.
 
-The executable tests establish the actual constructors and the Python-to-stream
-boundary on 64-bit Linux CPython 3.12.13. They do not prove the vendor
-implementations, execute the 32-bit conversion-overflow arm on a 32-bit host,
-or exercise the Windows native pump handle path. The existing Kani, Verus, and
-Miri evidence covers the stream state machines and native ownership, not the
-candidate crates. The 32-bit arm is stated by the shared constructor and the
-existing `cfg(target_pointer_width = "32")` test, not asserted by a new
-executable case.
+The executable tests establish the actual constructors on 64-bit Linux CPython
+3.12.13 and on the 32-bit Rust target. They do not prove the vendor
+implementations or exercise the Windows native pump handle path. The existing
+Kani, Verus, and Miri evidence covers the stream state machines and native
+ownership, not the candidate crates. The 32-bit Python extension was not built;
+the conversion-overflow arm is executed through the Rust constructor and the
+full-domain proptest, not through the Python seam on a 32-bit interpreter.
 
 A pre-existing, representation-independent defect was observed: the control
 pump hangs on a one-byte buffer in a pipe-to-pipe transfer on Linux, while
