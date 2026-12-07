@@ -12,6 +12,7 @@ stopped through the identity-safe handle.
 from __future__ import annotations
 
 import contextlib
+import errno
 import signal
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - fixed argv starts a controlled sleeper.
 import sys
@@ -175,6 +176,22 @@ def test_the_watchdog_refuses_to_start_without_pidfds(
         ExternalWatchdog(1.0, context="no handle"),
     ):
         pass
+
+
+def test_record_fails_when_a_pidfd_cannot_be_opened(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An acquisition failure is loud, so no blocked body outlives the guard."""
+
+    def refusing_open(_pid: int) -> int:
+        raise OSError(errno.EMFILE, "too many open files")
+
+    monkeypatch.setattr(lifetime_cleanup.os, "pidfd_open", refusing_open)
+    with (
+        ExternalWatchdog(1.0, context="refused handle") as guard,
+        pytest.raises(ExternalCleanupUnavailableError, match="cannot open"),
+    ):
+        guard.record(4321)
 
 
 def test_record_rejects_non_positive_pids() -> None:

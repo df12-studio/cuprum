@@ -126,7 +126,12 @@ class ExternalWatchdog:
         ------
         ValueError
             If *pid* is zero or negative.
-        """
+        ExternalCleanupUnavailableError
+            If the platform cannot supply an identity-safe handle for a
+            process that has not been reported gone. The observer failure
+            propagates to the ownership context, which settles the started
+            child without signalling a recycled PID.
+        """  # ruff: ignore[docstring-extraneous-exception] - _open_pidfd raises the instance this helper propagates
         if pid is None:
             return
         if pid <= 0:
@@ -250,20 +255,31 @@ def pidfds_available() -> bool:
 
 
 def _open_pidfd(pid: int) -> int | None:
-    """Return an identity-safe handle for *pid*, where the platform has one.
+    """Return an identity-safe handle for *pid*, or ``None`` if it has gone.
 
     Returns
     -------
     int | None
-        The descriptor, or ``None`` when pidfds are unavailable or the process
-        has already gone.
+        The descriptor, or ``None`` when the process has already gone and no
+        cleanup can be needed.
+
+    Raises
+    ------
+    ExternalCleanupUnavailableError
+        If the platform or the process refuses a handle for a process that has
+        not been reported gone. Continuing without one would leave a blocked
+        body with no independent cleanup.
     """
     if not pidfds_available():
-        return None
+        message = "identity-safe pidfds are unavailable"
+        raise ExternalCleanupUnavailableError(message)
     try:
         return int(os.pidfd_open(pid))
-    except OSError:
+    except ProcessLookupError:
         return None
+    except OSError as exc:
+        message = f"cannot open an identity-safe pidfd: {exc}"
+        raise ExternalCleanupUnavailableError(message) from exc
 
 
 def _wait_for_process_death(pid: int, *, seconds: float) -> bool:
