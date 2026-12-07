@@ -8341,7 +8341,7 @@ complete parse of the `Makefile`. It never names a version.
 shapes in `tests/helpers/ci_makeutil.py`: the helper asserts the action's name
 and a full 40-character commit SHA, never a particular SHA, so a Dependabot
 bump of the workflows needs no edit there. The shared predicate is
-`uses_shared_action(uses, name)` in `tests/helpers/ci_runners.py`; the action
+`uses_shared_action(uses, name)` in `tests/helpers/shared_actions.py`; the action
 constants (`SETUP_RUST`, `GENERATE_COVERAGE`, `INSTALL_ACTION`) are bare action
 names, and `cuprum/unittests/test_uses_shared_action.py` holds its accept and
 reject cases and property tests. It also refuses any other route that fetches

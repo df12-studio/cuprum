@@ -12,7 +12,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from tests.helpers.ci_runners import SHARED_ACTIONS_PREFIX, uses_shared_action
+from tests.helpers.shared_actions import SHARED_ACTIONS_PREFIX, uses_shared_action
 
 _SHA = "0123456789abcdef0123456789abcdef01234567"
 _ACTION = "generate-coverage"

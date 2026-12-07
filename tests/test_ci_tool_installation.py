@@ -17,10 +17,10 @@ from tests.helpers.ci_placement import declares_steps
 from tests.helpers.ci_runners import (
     GENERATE_COVERAGE,
     steps,
-    uses_shared_action,
     workflow_document,
     workflow_sources,
 )
+from tests.helpers.shared_actions import uses_shared_action
 
 if typ.TYPE_CHECKING:
     from tests.helpers.workflow_types import Step

@@ -29,9 +29,9 @@ from tests.helpers.ci_runners import (
     GENERATE_COVERAGE,
     step_inputs,
     steps,
-    uses_shared_action,
 )
 from tests.helpers.ci_workflows import workflow_document
+from tests.helpers.shared_actions import uses_shared_action
 
 if typ.TYPE_CHECKING:
     from tests.helpers.workflow_types import Step

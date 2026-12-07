@@ -8,9 +8,9 @@ import subprocess  # ruff: ignore[suspicious-subprocess-import] - expands fixed 
 import sys
 import tomllib
 
-from tests.helpers.ci_runners import uses_shared_action
 from tests.helpers.docs import repo_root
 from tests.helpers.makefile_pins import DEV_FAST_TOOLCHAIN, RUSTFMT_TOOLCHAIN
+from tests.helpers.shared_actions import uses_shared_action
 from tests.helpers.workflow import Workflow, step_named, steps
 
 _SETUP_RUST = "setup-rust"

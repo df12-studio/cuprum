@@ -30,9 +30,9 @@ from tests.helpers.ci_runners import (
     job_env,
     step_inputs,
     steps,
-    uses_shared_action,
     workflow_env,
 )
+from tests.helpers.shared_actions import uses_shared_action
 
 if typ.TYPE_CHECKING:
     from tests.helpers.workflow_types import Step

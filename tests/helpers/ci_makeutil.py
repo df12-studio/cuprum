@@ -23,7 +23,7 @@ import re
 import typing as typ
 
 from tests.helpers.ci_leg_gate import normalized
-from tests.helpers.ci_runners import uses_shared_action
+from tests.helpers.shared_actions import uses_shared_action
 
 if typ.TYPE_CHECKING:
     from tests.helpers.workflow_types import Step
