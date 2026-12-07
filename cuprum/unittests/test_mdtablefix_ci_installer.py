@@ -7,7 +7,7 @@ import pytest
 from tests.helpers.ci_leg_gate import normalized
 from tests.helpers.ci_runners import job, steps, workflow_env
 
-_SHARED_ACTION_REVISION = "0606ca899ce2995a0c4bc78e660e80832e6e8855"
+_SHARED_ACTION_REVISION = "a9e83dc3b9692e13912aeef001968007f99d232f"
 _INSTALL_MDTABLEFIX = (
     "leynos/shared-actions/.github/actions/install-mdtablefix@"
     f"{_SHARED_ACTION_REVISION}"

@@ -68,7 +68,12 @@ _DISCOVERY_COMMAND: typ.Final[tuple[str, ...]] = (
 #: produce it.
 _CONTROL_VERSION: typ.Final[str] = "9.9.9"
 
-_REQUIREMENT = re.compile(r"^\s*-\s*required:\s*(\S+)\s*$", re.MULTILINE)
+#: The requirement line, with the optional ``(from <path>)`` provenance a
+#: newer nextest appends after the version.
+_REQUIREMENT = re.compile(
+    r"^\s*-\s*required:\s*(\S+)(?:\s+\(from\s+[^)]*\))?\s*$",
+    re.MULTILINE,
+)
 
 #: Make's own variables, dropped from the child environment so the nested
 #: `make --dry-run` below is a plain invocation rather than one inheriting
