@@ -1,43 +1,34 @@
 """Publication and rollback for staged benchmark artefact outputs.
 
-Payloads and backups are prepared beside each destination, so replacements
-stay atomic on the destination's filesystem; a failure restores the backups.
-If rollback cannot establish ownership, staging retains a manifest and
-records unresolved outputs for the operator.
+Destination-local payloads and backups are prepared by the preparation
+module; this module replaces each destination atomically and restores the
+backups when a replacement fails. If rollback cannot establish ownership,
+staging retains a manifest and records unresolved outputs for the operator.
 """
 
 from __future__ import annotations
 
-import os
 import pathlib as pth
-import secrets
-import shutil
-import stat
 import typing as typ
 from contextlib import suppress
 
 from benchmarks._archive_cleanup import (
     discard_backups,
-    missing_directories,
     remove_created_directories,
     remove_prepared_temps,
 )
 from benchmarks._archive_manifests import (
     existing_backups,
     update_backup_manifest,
-    write_backup_manifest,
     write_unresolved_manifest,
 )
+from benchmarks._archive_preparation import _prepare_outputs
 from benchmarks._archive_state import (
-    _existing_mode,
     _file_signature,
     _PublishProgress,
     _RecoveryContext,
     _RollbackState,
 )
-
-_COPY_CHUNK_BYTES = 64 * 1024
-_TEMP_ATTEMPTS = 8
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -72,83 +63,6 @@ class RollbackIncompleteError(RuntimeError):
             f"rollback incomplete; recovery manifest retained in "
             f"{staging_dir} (see {manifest}){detail}"
         )
-
-
-def _require_file_destination(destination: pth.Path) -> None:
-    """Reject an existing destination that is not a regular file."""
-    try:
-        mode = destination.stat().st_mode
-    except FileNotFoundError:
-        return
-    if not stat.S_ISREG(mode):
-        msg = f"extraction destination is not a regular file: {destination}"
-        raise ValueError(msg)
-
-
-def _copy_destination(destination: pth.Path, backup: pth.Path) -> None:
-    """Copy *destination* to *backup* with bounded memory and metadata."""
-    try:
-        with destination.open("rb") as source, backup.open("wb") as sink:
-            shutil.copyfileobj(source, sink, length=_COPY_CHUNK_BYTES)
-        shutil.copystat(destination, backup)
-    except OSError as exc:
-        msg = f"cannot preserve existing destination {destination}: copy failed"
-        raise ValueError(msg) from exc
-
-
-def _link_destination(destination: pth.Path, backup: pth.Path) -> None:
-    """Hard-link *destination* to *backup*, or copy where unsupported."""
-    try:
-        os.link(destination, backup)
-    except OSError:
-        _copy_destination(destination, backup)
-
-
-def _sibling_path(destination: pth.Path, suffix: str) -> pth.Path:
-    """Return an unused temporary path beside *destination*."""
-    for _ in range(_TEMP_ATTEMPTS):
-        candidate = destination.parent / (f".cuprum-{secrets.token_hex(8)}{suffix}")
-        if not candidate.exists():
-            return candidate
-    msg = f"cannot create a temporary path beside {destination}"
-    raise ValueError(msg)
-
-
-def _prepare_payload(
-    destination: pth.Path,
-    staged: pth.Path,
-    *,
-    output_root: pth.Path,
-    progress: _PublishProgress,
-) -> None:
-    """Copy *staged* to a temporary file on the destination filesystem."""
-    progress.created.update(
-        missing_directories(destination.parent, output_root=output_root)
-    )
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    # TODO(#787): reject a destination whose parent now resolves outside root.
-    progress.expected[destination] = _file_signature(destination)
-    temporary = _sibling_path(destination, ".payload")
-    existing_mode = _existing_mode(destination)
-    try:
-        descriptor = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        progress.prepared[destination] = temporary
-        with os.fdopen(descriptor, "wb") as sink, staged.open("rb") as source:
-            shutil.copyfileobj(source, sink, length=_COPY_CHUNK_BYTES)
-        if existing_mode is not None:
-            temporary.chmod(existing_mode)
-    except OSError as exc:
-        msg = f"cannot prepare the payload for {destination}"
-        raise ValueError(msg) from exc
-
-
-def _prepare_backup(destination: pth.Path, *, progress: _PublishProgress) -> None:
-    """Create a destination-local backup of *destination* when it exists."""
-    if not destination.exists():
-        return
-    backup = _sibling_path(destination, ".backup")
-    progress.backups[destination] = backup
-    _link_destination(destination, backup)
 
 
 def _collect_unlink_failure(destination: pth.Path, state: _RollbackState) -> None:
@@ -192,6 +106,33 @@ def _undo_owned_output(
         _restore_backup(destination, backup, state)
 
 
+type _OwnershipOutcome = typ.Literal["owned", "unchanged", "foreign", "absent"]
+
+
+def _classify_ownership(
+    current: _FileSignature | None,
+    published: _FileSignature | None,
+    previous: _FileSignature | None,
+    *,
+    has_backup: bool,
+) -> _OwnershipOutcome:
+    """Classify whether rollback still owns the destination at *current*.
+
+    Returns
+    -------
+    _OwnershipOutcome
+        ``"owned"`` when the published file is still in place,
+        ``"unchanged"`` when the replacement never took effect,
+        ``"foreign"`` when another writer owns a path with a backup, and
+        ``"absent"`` when another writer owns a path with no backup.
+    """
+    if current == published:
+        return "owned"
+    if current == previous:
+        return "unchanged"
+    return "foreign" if has_backup else "absent"
+
+
 def _rollback_outputs(
     published: cabc.Mapping[pth.Path, _FileSignature | None],
     previous: cabc.Mapping[pth.Path, _FileSignature | None],
@@ -206,16 +147,23 @@ def _rollback_outputs(
             state.failures.append(exc)
             state.unknown.add(destination)
         else:
-            if current_signature == signature:
-                _undo_owned_output(destination, backups, state)
-            elif current_signature == previous.get(destination):
-                # The replacement never took effect, so there is nothing to undo.
-                pass
-            elif destination in backups:
-                # Another writer owns the path; keep the backup and report it.
-                msg = f"cannot establish ownership of {destination}; backup retained"
-                state.failures.append(OSError(msg))
-                state.failed.add(destination)
+            match _classify_ownership(
+                current_signature,
+                signature,
+                previous.get(destination),
+                has_backup=destination in backups,
+            ):
+                case "owned":
+                    _undo_owned_output(destination, backups, state)
+                case "foreign":
+                    # Another writer owns the path; keep the backup and report it.
+                    msg = (
+                        f"cannot establish ownership of {destination}; backup retained"
+                    )
+                    state.failures.append(OSError(msg))
+                    state.failed.add(destination)
+                case "unchanged" | "absent":
+                    pass
         if destination not in state.failed:
             state.resolved.add(destination)
 
@@ -274,30 +222,6 @@ def _recover_publication(
     remove_prepared_temps(progress.prepared)
     discard_backups(progress.backups)
     remove_created_directories(progress.created)
-
-
-def _prepare_outputs(
-    outputs: cabc.Mapping[pth.Path, pth.Path],
-    *,
-    staging_dir: pth.Path,
-    output_root: pth.Path,
-    progress: _PublishProgress,
-) -> None:
-    """Prepare destination-local payloads and backups before publishing."""
-    for destination, staged in outputs.items():
-        _require_file_destination(destination)
-        _prepare_payload(
-            destination,
-            staged,
-            output_root=output_root,
-            progress=progress,
-        )
-        _prepare_backup(destination, progress=progress)
-    write_backup_manifest(
-        progress.backups,
-        staging_dir=staging_dir,
-        output_root=output_root,
-    )
 
 
 def _replace_prepared_output(

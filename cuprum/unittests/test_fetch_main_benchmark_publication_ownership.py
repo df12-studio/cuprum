@@ -154,7 +154,7 @@ def test_missing_backup_aborts_publication(
         del destination, progress
 
     monkeypatch.setattr(
-        "benchmarks._archive_publication._prepare_backup",
+        "benchmarks._archive_preparation._prepare_backup",
         skip_backup,
     )
 

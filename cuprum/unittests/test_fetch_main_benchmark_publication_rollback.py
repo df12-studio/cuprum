@@ -10,7 +10,7 @@ import typing as typ
 
 import pytest
 
-from benchmarks._archive_publication import RollbackIncompleteError
+from benchmarks._archive_publication import RollbackIncompleteError, _classify_ownership
 from benchmarks._archive_publication import _file_signature as _real_file_signature
 from benchmarks._archive_publication import _replace_path as _real_replace_path
 from benchmarks._artefact_archive import extract_artefact_archive
@@ -27,6 +27,57 @@ from cuprum.unittests._artefact_archive_support import (
 
 if typ.TYPE_CHECKING:
     import pathlib as pth
+
+
+@pytest.mark.parametrize(
+    ("current", "published", "previous", "has_backup", "expected"),
+    [
+        pytest.param((1, 1, 1), (1, 1, 1), None, False, "owned", id="owned"),
+        pytest.param(
+            (2, 2, 2),
+            (1, 1, 1),
+            (2, 2, 2),
+            False,
+            "unchanged",
+            id="replacement-never-landed",
+        ),
+        pytest.param(
+            (3, 3, 3),
+            (1, 1, 1),
+            (2, 2, 2),
+            True,
+            "foreign",
+            id="foreign-with-backup",
+        ),
+        pytest.param(
+            (3, 3, 3),
+            (1, 1, 1),
+            (2, 2, 2),
+            False,
+            "absent",
+            id="foreign-without-backup",
+        ),
+    ],
+)
+def test_ownership_classification(
+    current: tuple[int, int, int] | None,
+    published: tuple[int, int, int] | None,
+    previous: tuple[int, int, int] | None,
+    has_backup: bool,
+    expected: str,
+) -> None:
+    """Every rollback ownership outcome is classified distinctly."""
+    outcome = _classify_ownership(
+        current,
+        published,
+        previous,
+        has_backup=has_backup,
+    )
+
+    assert outcome == expected, (
+        f"current={current!r}, published={published!r}, previous={previous!r}, "
+        f"has_backup={has_backup} should classify as {expected!r}, got {outcome!r}"
+    )
 
 
 def test_rollback_failure_retains_recovery_backups(

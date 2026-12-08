@@ -35,7 +35,8 @@ _Figure 1: Simplified repository tree for contributor orientation._
 | `benchmarks/_archive_limits.py`      | Expanded-size and member-count ceilings shared by the streaming reader and the extraction preflight.                                             |
 | `benchmarks/_archive_manifests.py`   | Backup and unresolved-removal manifests for publication recovery.                                                                                |
 | `benchmarks/_archive_members.py`     | Local-header and bounded member-range validation; extended header invariants are tracked in [#788](https://github.com/leynos/cuprum/issues/788). |
-| `benchmarks/_archive_publication.py` | Staged-output publication, destination-local backups, rollback, and retained recovery state.                                                     |
+| `benchmarks/_archive_preparation.py` | Destination-local payload and backup preparation, exclusive temporary creation, and bounded copies.                                              |
+| `benchmarks/_archive_publication.py` | Atomic destination replacement, ownership-checked rollback, and retained recovery state.                                                         |
 | `benchmarks/_archive_state.py`       | Publication progress, rollback state, and file identity signatures.                                                                              |
 | `benchmarks/_archive_stream.py`      | Bounded STORED/DEFLATE member decompression, declared-size and CRC validation, and zlib-error translation.                                       |
 | `benchmarks/_artefact_archive.py`    | Archive preflight, bounded member staging, and extraction orchestration.                                                                         |

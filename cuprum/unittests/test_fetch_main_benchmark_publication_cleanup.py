@@ -7,11 +7,13 @@ replacement of a recovery manifest.
 
 from __future__ import annotations
 
+import os
 import pathlib as pth
 
 import pytest
 
 from benchmarks._archive_manifests import update_backup_manifest
+from benchmarks._archive_preparation import _open_exclusive
 from benchmarks._artefact_archive import extract_artefact_archive
 from cuprum.unittests._artefact_archive_support import (
     archive_limits as _limits,
@@ -53,7 +55,7 @@ def test_backup_manifest_write_failure_publishes_nothing(
         raise OSError(msg)
 
     monkeypatch.setattr(
-        "benchmarks._archive_publication.write_backup_manifest",
+        "benchmarks._archive_preparation.write_backup_manifest",
         fail_manifest,
     )
 
@@ -90,7 +92,7 @@ def test_payload_copy_failure_cleans_up_prepared_state(
         raise OSError(msg)
 
     monkeypatch.setattr(
-        "benchmarks._archive_publication.shutil.copyfileobj",
+        "benchmarks._archive_preparation.shutil.copyfileobj",
         fail_copy,
     )
 
@@ -142,7 +144,7 @@ def test_read_only_backup_copy_is_cleared_before_removal(
 
     monkeypatch.setattr(pth.Path, "unlink", windows_unlink)
     monkeypatch.setattr(pth.Path, "chmod", record_chmod)
-    monkeypatch.setattr("benchmarks._archive_publication.os.link", fail_link)
+    monkeypatch.setattr("benchmarks._archive_preparation.os.link", fail_link)
 
     extract_artefact_archive(
         archive_bytes=_zip_bytes({"a.json": b'{"new": true}'}),
@@ -187,3 +189,100 @@ def test_manifest_write_is_atomic_and_removes_its_temporary(
     assert list((staging_dir / "backup").iterdir()) == [manifest], (
         "the manifest's sibling temporary must be removed"
     )
+
+
+def test_manifest_write_syncs_the_parent_directory(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """A manifest rename is followed by a directory sync."""
+    staging_dir = tmp_path / "staging"
+    (staging_dir / "backup").mkdir(parents=True)
+    synced: list[pth.Path] = []
+
+    def record_sync(directory: pth.Path) -> None:
+        """Record the directory that would be synced."""
+        synced.append(directory)
+
+    monkeypatch.setattr(
+        "benchmarks._archive_manifests._sync_directory",
+        record_sync,
+    )
+
+    update_backup_manifest({}, staging_dir=staging_dir, output_root=tmp_path)
+
+    assert synced == [staging_dir / "backup"], (
+        "the manifest's parent directory must be synced after the rename"
+    )
+
+
+def test_open_exclusive_closes_the_descriptor_when_the_sink_fails(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """A failed binary sink closes its descriptor and removes its file."""
+    path = tmp_path / "payload"
+    closed: list[int] = []
+    real_close = os.close
+
+    def record_close(descriptor: int) -> None:
+        """Record the descriptor before closing it."""
+        closed.append(descriptor)
+        real_close(descriptor)
+
+    def fail_fdopen(*_args: object, **_kwargs: object) -> None:
+        """Fail after the file has been created."""
+        msg = "fdopen failed"
+        raise OSError(msg)
+
+    monkeypatch.setattr("benchmarks._archive_preparation.os.fdopen", fail_fdopen)
+    monkeypatch.setattr("benchmarks._archive_preparation.os.close", record_close)
+
+    with pytest.raises(OSError, match="fdopen failed"):
+        _open_exclusive(path)
+
+    assert closed, "the descriptor must be closed when the sink cannot open"
+    assert not path.exists(), "the partially created file must be removed"
+
+
+def test_backup_copy_is_created_exclusively_with_owner_only_permissions(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """The copied-backup fallback creates its file exclusively as 0o600."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    (output_dir / "a.json").write_text("keep", encoding="utf-8")
+    calls: list[tuple[str, int, int]] = []
+    real_open = os.open
+
+    def record_open(
+        path: str | os.PathLike[str],
+        flags: int,
+        mode: int = 0o777,
+        *,
+        dir_fd: int | None = None,
+    ) -> int:
+        """Record each creation and delegate to the real open."""
+        calls.append((str(path), flags, mode))
+        return real_open(path, flags, mode, dir_fd=dir_fd)
+
+    def fail_link(*_args: object, **_kwargs: object) -> None:
+        """Force the copied-backup fallback."""
+        msg = "hard links unsupported"
+        raise OSError(msg)
+
+    monkeypatch.setattr("benchmarks._archive_preparation.os.open", record_open)
+    monkeypatch.setattr("benchmarks._archive_preparation.os.link", fail_link)
+
+    extract_artefact_archive(
+        archive_bytes=_zip_bytes({"a.json": b'{"new": true}'}),
+        output_dir=output_dir,
+        limits=_limits(),
+    )
+
+    backup_calls = [call for call in calls if call[0].endswith(".backup")]
+    assert len(backup_calls) == 1, "the copied backup should be created exactly once"
+    _, flags, mode = backup_calls[0]
+    assert flags & os.O_EXCL, "the backup must not truncate an existing path"
+    assert mode == 0o600, "the backup must be owner-only while it is copied"

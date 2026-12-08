@@ -13,10 +13,20 @@ import os
 import pathlib as pth
 import tempfile
 import typing as typ
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+
+def _sync_directory(directory: pth.Path) -> None:
+    """Sync *directory* so a completed rename survives a power loss."""
+    if os.name == "nt":
+        return
+    with ExitStack() as stack:
+        descriptor = os.open(directory, os.O_RDONLY)
+        stack.callback(os.close, descriptor)
+        os.fsync(descriptor)
 
 
 def _write_json(path: pth.Path, payload: cabc.Mapping[str, object]) -> None:
@@ -35,6 +45,7 @@ def _write_json(path: pth.Path, payload: cabc.Mapping[str, object]) -> None:
             temporary.flush()
             os.fsync(temporary.fileno())
         temporary_path.replace(path)
+        _sync_directory(path.parent)
     finally:
         if temporary_path is not None:
             with suppress(OSError):
@@ -79,7 +90,7 @@ def write_backup_manifest(
     ------
     OSError
         If the backup directory or manifest cannot be written.
-    """  # ruff: ignore[docstring-extraneous-exception] - write_text raises OSError.
+    """  # ruff: ignore[docstring-extraneous-exception] - the manifest write raises OSError.
     backup_dir = staging_dir / "backup"
     backup_dir.mkdir()
     manifest = {
@@ -142,7 +153,7 @@ def write_unresolved_manifest(
     ------
     OSError
         If the manifest cannot be written.
-    """  # ruff: ignore[docstring-extraneous-exception] - write_text raises OSError.
+    """  # ruff: ignore[docstring-extraneous-exception] - the manifest write raises OSError.
     manifest = {
         "removals": sorted(str(destination) for destination in removals),
         "unknown": sorted(str(destination) for destination in unknown),

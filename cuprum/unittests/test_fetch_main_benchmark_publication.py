@@ -113,7 +113,7 @@ def test_existing_destination_is_preserved_without_copying(
         linked.append((str(source), str(target)))
         real_link(source, target, follow_symlinks=follow_symlinks)
 
-    monkeypatch.setattr("benchmarks._archive_publication.os.link", record_link)
+    monkeypatch.setattr("benchmarks._archive_preparation.os.link", record_link)
 
     extract_artefact_archive(
         archive_bytes=archive_bytes,
@@ -240,9 +240,9 @@ def test_publication_falls_back_to_copy_without_hard_links(
         copies.append(length)
         real_copy(source, sink, length)
 
-    monkeypatch.setattr("benchmarks._archive_publication.os.link", fail_link)
+    monkeypatch.setattr("benchmarks._archive_preparation.os.link", fail_link)
     monkeypatch.setattr(
-        "benchmarks._archive_publication.shutil.copyfileobj",
+        "benchmarks._archive_preparation.shutil.copyfileobj",
         record_copy,
     )
 

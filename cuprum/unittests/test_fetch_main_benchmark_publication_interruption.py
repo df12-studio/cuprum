@@ -105,7 +105,7 @@ def test_copy_fallback_restores_original_file_metadata(
             raise OSError(msg)
         _real_replace_path(source, destination)
 
-    monkeypatch.setattr("benchmarks._archive_publication.os.link", fail_link)
+    monkeypatch.setattr("benchmarks._archive_preparation.os.link", fail_link)
     monkeypatch.setattr(
         "benchmarks._archive_publication._replace_path",
         flaky_replace,
