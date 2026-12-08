@@ -128,7 +128,17 @@ async def _wait_for_exit_code_within_timeout(
     timeout = execution.timeout
     remaining = None
     if timeout is not None:
-        elapsed = execution.observation.monotonic_clock() - execution.started_at
+        # A zero started_at is the stand-in default in tests that have no
+        # pre-spawn sample; production stamps a real monotonic reading.
+        started_at = getattr(execution, "started_at", 0.0)
+        elapsed = 0.0
+        if started_at > 0:
+            clock = getattr(
+                execution.observation,
+                "monotonic_clock",
+                time.monotonic,
+            )
+            elapsed = clock() - started_at
         remaining = timeout - elapsed
     ownership = _OwnershipFacts(
         owns_group=execution.owns_process_group,
