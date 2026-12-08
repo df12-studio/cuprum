@@ -278,16 +278,16 @@ and values above the 1 GiB cap.
 
 _Table 5: Policy fit by workload._
 
-| Requirement                                      | Deranged | Bounded Integer | Nutype         | Handwritten    |
-| ------------------------------------------------ | -------- | --------------- | -------------- | -------------- |
-| Explicit clamping (frame length)                 | yes      | yes             | sanitizer only | yes            |
-| Rejection (BufferSize)                           | yes      | yes             | yes            | yes            |
-| Rejection reason (BufferSize)                    | no       | no              | yes            | caller-defined |
-| Signed input and checked conversion (BufferSize) | no       | no              | no             | yes            |
-| Checked arithmetic (frame length)                | yes      | yes             | no             | adapter code   |
-| Const construction (frame length)                | yes      | yes             | opt-in         | yes            |
-| Runtime dependencies (defaults off)              | none     | none            | none           | none           |
-| Build-time dependency surface                    | none     | none            | proc macro     | none           |
+| Requirement                                      | Deranged | Bounded Integer | Nutype                     | Handwritten    |
+| ------------------------------------------------ | -------- | --------------- | -------------------------- | -------------- |
+| Explicit clamping (frame length)                 | yes      | yes             | adapter clamp or sanitizer | yes            |
+| Rejection (BufferSize)                           | yes      | yes             | yes                        | yes            |
+| Rejection reason (BufferSize)                    | no       | no              | yes                        | caller-defined |
+| Signed input and checked conversion (BufferSize) | no       | no              | no                         | yes            |
+| Checked arithmetic (frame length)                | yes      | yes             | no                         | adapter code   |
+| Const construction (frame length)                | yes      | yes             | opt-in                     | yes            |
+| Runtime dependencies (defaults off)              | none     | none            | none                       | none           |
+| Build-time dependency surface                    | none     | none            | proc macro                 | none           |
 
 The `Handwritten` column records the existing implementation for each workload:
 the `BufferSize` wrapper for the signed-input row, and the frame-length clamp

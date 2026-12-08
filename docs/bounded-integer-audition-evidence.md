@@ -1443,23 +1443,26 @@ checksum = "daf8dba3b7eb870caf1ddeed7bc9d2a049f3cfdfae7cb521b087cc33ae4c49da"
 git clone https://github.com/leynos/wireframe.git wireframe
 git -C wireframe checkout d843b1ae7c1be6734956a552d19c5e318c8f8388
 
-# 2. Create the adapter crate from the manifest and sources above.
+# 2. Create the adapter crate from the manifest, sources, and recorded
+#    Cargo.lock above. Do not regenerate the lockfile: the locked runs use
+#    exactly the recorded graph.
 mkdir -p frame-limit-adapters/src frame-limit-adapters/tests
 
 # 3. Create the integration harness from its manifest and test target.
 mkdir -p wireframe-audition/tests
 
-# 4. Resolve and run the adapter tests on stable.
-(cd frame-limit-adapters && cargo +stable generate-lockfile && \
-  cargo +stable test --locked && cargo +stable test --locked --release && \
-  cargo +stable clippy --locked --all-targets -- -D warnings)
+# 4. Run the adapter tests on the recorded stable compiler.
+(cd frame-limit-adapters && cargo +1.100.1 test --locked && \
+  cargo +1.100.1 test --locked --release && \
+  cargo +1.100.1 clippy --locked --all-targets -- -D warnings)
 
 # 5. Run the adapter tests on Cuprum's 1.88.0 toolchain.
 (cd frame-limit-adapters && cargo +1.88.0 test --locked)
 
-# 6. Run the Wireframe integration harness.
-(cd wireframe-audition && cargo +stable generate-lockfile && \
-  RUSTFLAGS='-D warnings' cargo +stable test --locked \
+# 6. Generate the harness lockfile once with the pinned compiler, then run
+#    the integration test against it.
+(cd wireframe-audition && cargo +1.100.1 generate-lockfile && \
+  RUSTFLAGS='-D warnings' cargo +1.100.1 test --locked \
   --test frame_length_audition)
 
 # 7. Run the Wireframe codec regressions in the pinned checkout.
@@ -1472,10 +1475,12 @@ mkdir -p wireframe-audition/tests
   cargo +1.88.0 test --locked -p cuprum-rust --lib stream_error_tests)
 ```
 
-The adapter crate was also resolved with `cargo generate-lockfile --offline`
-before the locked runs. The integration harness was resolved against the
-Wireframe path dependency; its lockfile is local scratch state, not a
-maintained manifest.
+The adapter lockfile above is used unchanged; the locked commands do not
+regenerate it. The integration harness has no supplied lockfile, so generate it
+once with `cargo +1.100.1 generate-lockfile` against the pinned Wireframe
+checkout and keep it for the locked runs. Its direct versions were
+`bytes 1.12.2`, `tokio-util 0.7.20`, and `rstest 0.26.1`; the rest of its graph
+is the pinned Wireframe dependency set plus the adapter path package.
 
 ## Measured results
 
