@@ -31,6 +31,9 @@ open each document.
   - comparison of Deranged, Bounded Integer, and Nutype against Wireframe's
   frame-length clamp and Cuprum's rejecting `BufferSize` boundary, with the
   decision to retain the handwritten policies.
+- [Bounded-integer audition evidence](bounded-integer-audition-evidence.md)
+  - the adapter crate, boundary and arithmetic tests, Wireframe integration
+  harness, dependency setup, measured results, and reproduction commands.
 - [Documentation style guide](documentation-style-guide.md) - documentation
   spelling, structure, Markdown, roadmap, RFC, and ADR rules.
 - [Scripting standards](scripting-standards.md) - conventions for project helper

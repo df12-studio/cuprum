@@ -359,10 +359,10 @@ the pinned Wireframe source. The adapter crate's boundary and arithmetic tables
 were executed in debug and release, and the compatibility run used Cuprum's
 Rust 1.88.0 toolchain.
 
-The two harness crates are disposable and were not retained in the repository.
-The adapter constructors above, the tables in this note, and the recorded
-commands are the retained evidence; recreating the two crates is required to
-rerun the commands.
+The complete harness source, manifests, lockfile, and test implementations are
+preserved in the
+[audition evidence record](bounded-integer-audition-evidence.md). The commands
+below run against those sources.
 
 The adapter commands ran from the standalone adapter crate. The integration
 command ran from the integration harness. The Wireframe codec commands ran from
