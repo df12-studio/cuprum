@@ -242,6 +242,7 @@ class ChildRunner:
     def __init__(self) -> None:
         """Create an empty runner."""
         self._children: list[LockChild] = []
+        self._stack = contextlib.ExitStack()
 
     def __enter__(self) -> ChildRunner:
         """Return this runner for use in a ``with`` statement."""
@@ -256,6 +257,7 @@ class ChildRunner:
         """Reap every child, including after a failed assertion."""
         del exc_type, exc_value, traceback
         self.stop_all()
+        self._stack.close()
 
     def start(
         self,
@@ -292,15 +294,17 @@ class ChildRunner:
             role,
             *(str(arg) for arg in args),
         ]
-        process = subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv, no shell.
-            command,
-            cwd=_REPO_ROOT,
-            env=child_env,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            bufsize=1,
+        process = self._stack.enter_context(
+            subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv, no shell.
+                command,
+                cwd=_REPO_ROOT,
+                env=child_env,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                bufsize=1,
+            )
         )
         lines: queue.Queue[str] = queue.Queue()
         reader = threading.Thread(
