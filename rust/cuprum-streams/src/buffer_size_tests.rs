@@ -56,6 +56,40 @@ fn rejects_values_above_the_cap() {
     assert!(checked_buffer_size(i64::MAX).is_err());
 }
 
+/// The exact rejection message at the target-specific `usize` boundary.
+///
+/// `u32::MAX` fits every supported `usize` and is rejected by the cap. Values
+/// above `u32::MAX` fit a 64-bit `usize` and also hit the cap, but overflow a
+/// 32-bit `usize` and must report the conversion message first. These values
+/// separate the two "too large" outcomes that a range validator alone would
+/// collapse.
+#[cfg(any(target_pointer_width = "32", target_pointer_width = "64"))]
+#[test]
+fn rejects_the_usize_boundary_with_exact_messages() {
+    const CAP_MESSAGE: &str = "buffer_size exceeds the maximum permitted size";
+    let (overflow_message, overflow_inputs) = if cfg!(target_pointer_width = "32") {
+        (
+            "buffer_size is too large",
+            [i64::from(u32::MAX) + 1, i64::MAX],
+        )
+    } else {
+        (CAP_MESSAGE, [i64::from(u32::MAX) + 1, i64::MAX])
+    };
+
+    assert_eq!(
+        checked_buffer_size(i64::from(u32::MAX)),
+        Err(CAP_MESSAGE),
+        "u32::MAX fits usize and must be rejected by the cap",
+    );
+    for input in overflow_inputs {
+        assert_eq!(
+            checked_buffer_size(input),
+            Err(overflow_message),
+            "input {input} must report {overflow_message:?} at this target width",
+        );
+    }
+}
+
 proptest! {
     #![proptest_config(crate::miri_proptest_config())]
 

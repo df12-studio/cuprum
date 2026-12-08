@@ -9172,7 +9172,11 @@ mapping is exercised in
 `cuprum/unittests/test_rust_streams_boundary_property.py`, and the accepted
 arguments in `cuprum/unittests/test_rust_streams_roundtrip_property.py`. Keep
 the `_streams_rs.py` wrapper docstrings, `docs/cuprum-design.md`, and the
-users' guide aligned with this contract when the cap changes.
+users' guide aligned with this contract when the cap changes. The
+[7 December 2026 audition](buffer-size-representation-audition.md) compared
+deranged, Bounded Integer, and nutype at this boundary and retained the
+handwritten wrapper; the note records the adapter evidence and the separate
+Wireframe clamping comparison.
 
 ## Development dependency pins
 
