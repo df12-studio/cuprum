@@ -33,6 +33,8 @@ from cuprum.unittests._artefact_archive_support import (
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from benchmarks._archive_state import _FileSignature
+
 _REAL_UNLINK = pth.Path.unlink
 _REAL_STAT = pth.Path.stat
 
@@ -113,14 +115,14 @@ def _fail_publication(
 def _fail_a_inspection(
     state: dict[str, bool],
     target: pth.Path,
-) -> cabc.Callable[..., tuple[int, int, int] | None]:
+) -> cabc.Callable[..., _FileSignature | None]:
     """Return a signature lookup that fails for *target* during rollback."""
 
     def signature(
         path: pth.Path,
         *,
         follow_symlinks: bool = True,
-    ) -> tuple[int, int, int] | None:
+    ) -> _FileSignature | None:
         """Fail for the target during rollback."""
         if path == target and state.get("rollback"):
             msg = "signature unavailable"

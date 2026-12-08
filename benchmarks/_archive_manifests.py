@@ -44,6 +44,12 @@ def _write_json(path: pth.Path, payload: cabc.Mapping[str, object]) -> None:
                 temporary_path.unlink(missing_ok=True)
 
 
+def _sync_manifest_chain(staging_dir: pth.Path) -> None:
+    """Sync the directories that make a manifest reachable."""
+    _sync_directory(staging_dir)
+    _sync_directory(staging_dir.parent)
+
+
 def existing_backups(
     backups: cabc.Mapping[pth.Path, pth.Path],
 ) -> dict[pth.Path, pth.Path]:
@@ -90,6 +96,7 @@ def write_backup_manifest(
         for destination, backup in backups.items()
     }
     _write_json(backup_dir / "manifest.json", manifest)
+    _sync_manifest_chain(staging_dir)
 
 
 def update_backup_manifest(
@@ -119,6 +126,7 @@ def update_backup_manifest(
         for destination, backup in backups.items()
     }
     _write_json(staging_dir / "backup" / "manifest.json", manifest)
+    _sync_manifest_chain(staging_dir)
 
 
 def write_unresolved_manifest(
@@ -152,3 +160,4 @@ def write_unresolved_manifest(
         "pending": sorted(str(destination) for destination in pending),
     }
     _write_json(staging_dir / "backup" / "unresolved.json", manifest)
+    _sync_manifest_chain(staging_dir)

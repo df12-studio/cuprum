@@ -373,8 +373,11 @@ def extract_artefact_archive(
     zipfile.BadZipFile
         If *archive_bytes* is not a valid ZIP archive. Nothing is published.
     RollbackIncompleteError
-        If publication rollback cannot restore an existing destination. The
-        staging directory retains recoverable backups.
+        If rollback cannot restore an original destination, remove a newly
+        published file, establish ownership because another writer intervened,
+        or finish after an interruption or a failed directory sync. The
+        staging directory and its recovery manifests are retained, with the
+        backups that remain.
     """  # ruff: ignore[docstring-extraneous-exception] - helpers raise these for the public contract.
     _require_directory_entry_count(archive_bytes, max_members=limits.max_members)
     output_dir.mkdir(parents=True, exist_ok=True)

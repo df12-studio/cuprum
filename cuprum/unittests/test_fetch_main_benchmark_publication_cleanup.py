@@ -13,7 +13,12 @@ import pathlib as pth
 import pytest
 
 from benchmarks._archive_manifests import update_backup_manifest
-from benchmarks._archive_preparation import _open_exclusive
+from benchmarks._archive_preparation import (
+    _create_directories,
+    _open_exclusive,
+    _sibling_path,
+)
+from benchmarks._archive_state import _PublishProgress
 from benchmarks._artefact_archive import extract_artefact_archive
 from cuprum.unittests._artefact_archive_support import (
     archive_limits as _limits,
@@ -218,16 +223,19 @@ def test_manifest_write_syncs_the_parent_directory(
 
     update_backup_manifest({}, staging_dir=staging_dir, output_root=tmp_path)
 
-    assert events == ["replace", f"sync:{staging_dir / 'backup'}"], (
-        "the manifest must be replaced before its directory is synced"
-    )
+    assert events == [
+        "replace",
+        f"sync:{staging_dir / 'backup'}",
+        f"sync:{staging_dir}",
+        f"sync:{tmp_path}",
+    ], "the manifest must be replaced, then its reachability chain synced"
 
 
-def test_publication_syncs_each_replaced_destination_directory(
+def test_publication_syncs_parents_of_created_directories(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: pth.Path,
 ) -> None:
-    """Every directory that received a replacement is synced."""
+    """A nested-only archive syncs every directory in its new chain."""
     output_dir = tmp_path / "output"
     output_dir.mkdir()
     synced: list[pth.Path] = []
@@ -237,20 +245,21 @@ def test_publication_syncs_each_replaced_destination_directory(
         synced.append(directory.resolve())
 
     monkeypatch.setattr(
-        "benchmarks._archive_publication._sync_directory",
+        "benchmarks._archive_cleanup._sync_directory",
         record_sync,
     )
 
     extract_artefact_archive(
-        archive_bytes=_zip_bytes({"nested/a.json": b"{}", "b.json": b"{}"}),
+        archive_bytes=_zip_bytes({"one/two/a.json": b"{}"}),
         output_dir=output_dir,
         limits=_limits(),
     )
 
     assert set(synced) == {
         output_dir.resolve(),
-        (output_dir / "nested").resolve(),
-    }, "the root and nested destination directories must both be synced"
+        (output_dir / "one").resolve(),
+        (output_dir / "one" / "two").resolve(),
+    }, "the new directory chain and its root must all be synced"
 
 
 def test_open_exclusive_closes_the_descriptor_when_the_sink_fails(
@@ -323,3 +332,71 @@ def test_backup_copy_is_created_exclusively_with_owner_only_permissions(
     _, flags, mode = backup_calls[0]
     assert flags & os.O_EXCL, "the backup must not truncate an existing path"
     assert mode == 0o600, "the backup must be owner-only while it is copied"
+
+
+def test_occupied_backup_candidate_is_not_claimed(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """A path that became occupied is never registered for cleanup."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    (output_dir / "a.json").write_text("keep", encoding="utf-8")
+    occupied = output_dir / ".cuprum-occupied.backup"
+    occupied.write_text("foreign", encoding="utf-8")
+    real_sibling = _sibling_path
+
+    def sibling_for_test(destination: pth.Path, suffix: str) -> pth.Path:
+        """Return the occupied path for the backup candidate only."""
+        if suffix == ".backup":
+            return occupied
+        return real_sibling(destination, suffix)
+
+    def fail_link(*_args: object, **_kwargs: object) -> None:
+        """Force the exclusive-copy fallback."""
+        msg = "hard links unsupported"
+        raise OSError(msg)
+
+    monkeypatch.setattr(
+        "benchmarks._archive_preparation._sibling_path",
+        sibling_for_test,
+    )
+    monkeypatch.setattr("benchmarks._archive_preparation.os.link", fail_link)
+
+    with pytest.raises(ValueError, match="cannot preserve existing destination"):
+        extract_artefact_archive(
+            archive_bytes=_zip_bytes({"a.json": b'{"new": true}'}),
+            output_dir=output_dir,
+            limits=_limits(),
+        )
+
+    assert occupied.read_text(encoding="utf-8") == "foreign", (
+        "a foreign file that occupied the candidate must survive cleanup"
+    )
+    assert not list(output_dir.glob(".artefact-*")), (
+        "the staging directory must be removed"
+    )
+
+
+def test_foreign_created_directory_is_not_claimed(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """A directory another writer created first is not recorded for removal."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    nested = output_dir / "nested"
+    nested.mkdir()
+    progress = _PublishProgress()
+
+    monkeypatch.setattr(
+        "benchmarks._archive_preparation.missing_directories",
+        lambda directory, *, output_root: {nested},
+    )
+
+    _create_directories(nested, output_root=output_dir, progress=progress)
+
+    assert progress.created == set(), (
+        "an existing directory must not be claimed by this run"
+    )
+    assert nested.is_dir(), "the foreign directory must be preserved"

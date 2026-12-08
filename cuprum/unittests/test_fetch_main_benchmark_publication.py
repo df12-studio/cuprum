@@ -31,6 +31,8 @@ from cuprum.unittests._artefact_archive_support import (
 if typ.TYPE_CHECKING:
     import pathlib as pth
 
+    from benchmarks._archive_state import _FileSignature
+
 
 def test_publication_failure_preserves_existing_file(tmp_path: pth.Path) -> None:
     """A directory destination is rejected before any file is published."""
@@ -167,7 +169,7 @@ def test_signature_failure_before_publish_preserves_existing(
         path: pth.Path,
         *,
         follow_symlinks: bool = True,
-    ) -> tuple[int, int, int] | None:
+    ) -> _FileSignature | None:
         """Fail when inspecting the staged payload."""
         if ".cuprum-" in path.name:
             msg = "signature unavailable"

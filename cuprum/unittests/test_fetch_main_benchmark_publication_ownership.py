@@ -9,6 +9,8 @@ rollback.
 from __future__ import annotations
 
 import json
+import os
+import stat
 import typing as typ
 
 import pytest
@@ -47,17 +49,19 @@ def _single_staging_dir(output_dir: pth.Path) -> pth.Path:
     return staging_dirs[0]
 
 
-def test_destination_changed_after_preparation_is_rejected(
+def _assert_preparation_mutation_rejected(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: pth.Path,
-) -> None:
-    """A destination changed after preparation aborts before replacement."""
+    *,
+    mutate: cabc.Callable[[pth.Path], None],
+) -> tuple[pth.Path, pth.Path]:
+    """Prepare outputs, apply *mutate*, and require replacement to abort."""
     output_dir = tmp_path / "output"
     output_dir.mkdir()
     existing = output_dir / "a.json"
     existing.write_text("keep", encoding="utf-8")
 
-    def prepare_then_modify(
+    def prepare_then_mutate(
         outputs: cabc.Mapping[pth.Path, pth.Path],
         *,
         staging_dir: pth.Path,
@@ -71,11 +75,11 @@ def test_destination_changed_after_preparation_is_rejected(
             output_root=output_root,
             progress=progress,
         )
-        existing.write_text("foreign", encoding="utf-8")
+        mutate(existing)
 
     monkeypatch.setattr(
         "benchmarks._archive_publication._prepare_outputs",
-        prepare_then_modify,
+        prepare_then_mutate,
     )
 
     with pytest.raises(ValueError, match="changed after preparation"):
@@ -85,11 +89,87 @@ def test_destination_changed_after_preparation_is_rejected(
             limits=_limits(),
         )
 
+    assert published_names(output_dir) == ["a.json"], (
+        "prepared temporaries and backups must be removed"
+    )
+    return output_dir, existing
+
+
+def test_destination_changed_after_preparation_is_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """A destination changed after preparation aborts before replacement."""
+
+    def write_foreign(path: pth.Path) -> None:
+        """Replace the destination with foreign content."""
+        path.write_text("foreign", encoding="utf-8")
+
+    _, existing = _assert_preparation_mutation_rejected(
+        monkeypatch,
+        tmp_path,
+        mutate=write_foreign,
+    )
+
     assert existing.read_text(encoding="utf-8") == "foreign", (
         "the foreign replacement must be preserved"
     )
+
+
+def test_destination_mode_change_after_preparation_is_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """A mode change after preparation aborts before replacement."""
+    _, existing = _assert_preparation_mutation_rejected(
+        monkeypatch,
+        tmp_path,
+        mutate=lambda path: path.chmod(0o600),
+    )
+
+    assert existing.read_text(encoding="utf-8") == "keep", (
+        "the content must be preserved when only the mode changed"
+    )
+    assert stat.S_IMODE(existing.stat().st_mode) == 0o600, (
+        "the foreign mode restriction must be preserved"
+    )
+
+
+def test_swapped_destination_during_backup_is_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """A backup of a version swapped in during preparation is rejected."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    existing = output_dir / "a.json"
+    existing.write_text("keep", encoding="utf-8")
+    real_link = os.link
+
+    def swap_then_link(
+        source: os.PathLike[str] | str,
+        target: os.PathLike[str] | str,
+        *,
+        follow_symlinks: bool = True,
+    ) -> None:
+        """Replace the destination, then link the replacement as the backup."""
+        existing.write_text("foreign", encoding="utf-8")
+        real_link(source, target, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr("benchmarks._archive_preparation.os.link", swap_then_link)
+
+    with pytest.raises(ValueError, match="while it was being backed up"):
+        extract_artefact_archive(
+            archive_bytes=_zip_bytes({"a.json": b'{"new": true}'}),
+            output_dir=output_dir,
+            limits=_limits(),
+        )
+
+    assert existing.read_text(encoding="utf-8") == "foreign", (
+        "the swapped-in destination must be preserved"
+    )
     assert published_names(output_dir) == ["a.json"], (
-        "prepared temporaries and backups must be removed"
+        "the rejected backup must be removed with the staging directory"
     )
 
 

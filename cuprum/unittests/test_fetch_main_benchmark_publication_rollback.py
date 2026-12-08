@@ -14,6 +14,7 @@ import pytest
 from benchmarks._archive_publication import RollbackIncompleteError, _classify_ownership
 from benchmarks._archive_publication import _file_signature as _real_file_signature
 from benchmarks._archive_publication import _replace_path as _real_replace_path
+from benchmarks._archive_state import _FileSignature
 from benchmarks._artefact_archive import extract_artefact_archive
 from cuprum.unittests._artefact_archive_support import (
     _retained_backup,
@@ -34,9 +35,9 @@ if typ.TYPE_CHECKING:
 class _OwnershipCase:
     """Describe one rollback ownership classification case."""
 
-    current: tuple[int, int, int] | None
-    published: tuple[int, int, int] | None
-    previous: tuple[int, int, int] | None
+    current: _FileSignature | None
+    published: _FileSignature | None
+    previous: _FileSignature | None
     has_backup: bool = dc.field(kw_only=True)
     expected: str = dc.field(kw_only=True)
 
@@ -46,8 +47,8 @@ class _OwnershipCase:
     [
         pytest.param(
             _OwnershipCase(
-                (1, 1, 1),
-                (1, 1, 1),
+                _FileSignature(1, 1, 1, 0o644),
+                _FileSignature(1, 1, 1, 0o644),
                 None,
                 has_backup=False,
                 expected="owned",
@@ -56,9 +57,9 @@ class _OwnershipCase:
         ),
         pytest.param(
             _OwnershipCase(
-                (2, 2, 2),
-                (1, 1, 1),
-                (2, 2, 2),
+                _FileSignature(2, 2, 2, 0o644),
+                _FileSignature(1, 1, 1, 0o644),
+                _FileSignature(2, 2, 2, 0o644),
                 has_backup=False,
                 expected="unchanged",
             ),
@@ -66,9 +67,9 @@ class _OwnershipCase:
         ),
         pytest.param(
             _OwnershipCase(
-                (3, 3, 3),
-                (1, 1, 1),
-                (2, 2, 2),
+                _FileSignature(3, 3, 3, 0o640),
+                _FileSignature(1, 1, 1, 0o644),
+                _FileSignature(2, 2, 2, 0o644),
                 has_backup=True,
                 expected="foreign",
             ),
@@ -76,9 +77,9 @@ class _OwnershipCase:
         ),
         pytest.param(
             _OwnershipCase(
-                (3, 3, 3),
-                (1, 1, 1),
-                (2, 2, 2),
+                _FileSignature(3, 3, 3, 0o640),
+                _FileSignature(1, 1, 1, 0o644),
+                _FileSignature(2, 2, 2, 0o644),
                 has_backup=False,
                 expected="absent",
             ),
@@ -246,7 +247,7 @@ def test_rollback_signature_failure_retains_backups(
         path: pth.Path,
         *,
         follow_symlinks: bool = True,
-    ) -> tuple[int, int, int] | None:
+    ) -> _FileSignature | None:
         """Fail when inspecting the published destination during rollback."""
         if path == existing and state["rollback"]:
             msg = "signature unavailable"

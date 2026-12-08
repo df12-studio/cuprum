@@ -29,6 +29,17 @@ def _sync_directory(directory: pth.Path) -> None:
         os.fsync(descriptor)
 
 
+def _sync_directories(directories: cabc.Iterable[pth.Path]) -> None:
+    """Sync each existing directory, deepest first."""
+    for directory in sorted(
+        set(directories),
+        key=lambda path: len(path.parts),
+        reverse=True,
+    ):
+        if directory.is_dir():
+            _sync_directory(directory)
+
+
 def remove_prepared_temps(prepared: cabc.Mapping[pth.Path, pth.Path]) -> None:
     """Remove payload temporaries that were not published.
 

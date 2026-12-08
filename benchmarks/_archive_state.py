@@ -14,7 +14,14 @@ import typing as typ
 if typ.TYPE_CHECKING:
     import pathlib as pth
 
-type _FileSignature = tuple[int, int, int]
+
+class _FileSignature(typ.NamedTuple):
+    """Identify a file by inode, size, modification time, and mode."""
+
+    inode: int
+    size: int
+    mtime_ns: int
+    mode: int
 
 
 @dc.dataclass(slots=True)
@@ -44,6 +51,7 @@ class _RollbackState:
     unknown: set[pth.Path] = dc.field(default_factory=set)
     failed: set[pth.Path] = dc.field(default_factory=set)
     resolved: set[pth.Path] = dc.field(default_factory=set)
+    changed: set[pth.Path] = dc.field(default_factory=set)
 
 
 @dc.dataclass(slots=True)
@@ -65,12 +73,9 @@ def _file_signature(
         file_stat = path.stat() if follow_symlinks else path.lstat()
     except FileNotFoundError:
         return None
-    return (file_stat.st_ino, file_stat.st_size, file_stat.st_mtime_ns)
-
-
-def _existing_mode(path: pth.Path) -> int | None:
-    """Return the existing destination's permission bits, if it exists."""
-    try:
-        return stat.S_IMODE(path.stat().st_mode)
-    except FileNotFoundError:
-        return None
+    return _FileSignature(
+        file_stat.st_ino,
+        file_stat.st_size,
+        file_stat.st_mtime_ns,
+        stat.S_IMODE(file_stat.st_mode),
+    )

@@ -13,6 +13,7 @@ import typing as typ
 from contextlib import suppress
 
 from benchmarks._archive_cleanup import (
+    _sync_directories,
     _sync_directory,
     discard_backups,
     remove_created_directories,
@@ -156,6 +157,7 @@ def _rollback_outputs(
             ):
                 case "owned":
                     _undo_owned_output(destination, backups, state)
+                    state.changed.add(destination)
                 case "foreign":
                     # Another writer owns the path; keep the backup and report it.
                     msg = (
@@ -199,6 +201,33 @@ def _raise_incomplete(
     ) from context.cause
 
 
+def _sync_rollback_directories(
+    progress: _PublishProgress,
+    state: _RollbackState,
+) -> None:
+    """Sync every directory changed by rollback, recording sync failures."""
+    directories = {destination.parent for destination in state.changed}
+    directories.update(directory.parent for directory in progress.created)
+    for directory in sorted(
+        directories,
+        key=lambda path: len(path.parts),
+        reverse=True,
+    ):
+        if not directory.is_dir():
+            continue
+        try:
+            _sync_directory(directory)
+        except OSError as exc:
+            state.failures.append(exc)
+            affected = {
+                destination
+                for destination in state.changed
+                if destination.parent == directory
+            }
+            state.failed.update(affected)
+            state.resolved.difference_update(affected)
+
+
 def _recover_publication(
     progress: _PublishProgress,
     *,
@@ -218,6 +247,9 @@ def _recover_publication(
         )
     except BaseException:  # ruff: ignore[blind-except] - interruptions must retain staging.
         _raise_incomplete(progress, state, context)
+    if state.failures:
+        _raise_incomplete(progress, state, context)
+    _sync_rollback_directories(progress, state)
     if state.failures:
         _raise_incomplete(progress, state, context)
     remove_prepared_temps(progress.prepared)
@@ -251,9 +283,10 @@ def _replace_prepared_outputs(progress: _PublishProgress) -> None:
 
 
 def _sync_replaced_directories(progress: _PublishProgress) -> None:
-    """Sync each directory that received a replacement."""
-    for directory in {destination.parent for destination in progress.published}:
-        _sync_directory(directory)
+    """Sync destination directories and the parents of created directories."""
+    directories = {destination.parent for destination in progress.published}
+    directories.update(directory.parent for directory in progress.created)
+    _sync_directories(directories)
 
 
 def publish_staged_outputs(

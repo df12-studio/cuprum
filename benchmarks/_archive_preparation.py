@@ -2,8 +2,9 @@
 
 Payloads and backups are prepared beside each destination so a later atomic
 rename stays on the destination's filesystem. Preparation records every
-temporary and created directory before a failure can strand it, which lets
-the publication transaction clean up without guessing.
+temporary and created directory before a failure can strand it, validates that
+a backup captured the version observed during preparation, and flushes the
+prepared data before publication.
 """
 
 from __future__ import annotations
@@ -15,11 +16,11 @@ import stat
 import typing as typ
 from contextlib import suppress
 
-from benchmarks._archive_cleanup import missing_directories
+from benchmarks._archive_cleanup import _sync_directory, missing_directories
 from benchmarks._archive_manifests import write_backup_manifest
 from benchmarks._archive_state import (
-    _existing_mode,
     _file_signature,
+    _FileSignature,
     _PublishProgress,
 )
 
@@ -42,6 +43,14 @@ def _require_file_destination(destination: pth.Path) -> None:
         raise ValueError(msg)
 
 
+def _discard_failed_temporary(path: pth.Path, descriptor: int) -> None:
+    """Close *descriptor* and remove a partial file after a failed open."""
+    with suppress(OSError):
+        os.close(descriptor)
+    with suppress(OSError):
+        path.unlink(missing_ok=True)
+
+
 def _open_exclusive(path: pth.Path) -> typ.IO[bytes]:
     """Create *path* exclusively with owner-only permissions.
 
@@ -57,30 +66,93 @@ def _open_exclusive(path: pth.Path) -> typ.IO[bytes]:
     try:
         return os.fdopen(descriptor, "wb")
     except BaseException:
-        with suppress(OSError):
-            os.close(descriptor)
-        with suppress(OSError):
-            path.unlink(missing_ok=True)
+        _discard_failed_temporary(path, descriptor)
         raise
 
 
-def _copy_destination(destination: pth.Path, backup: pth.Path) -> None:
+def _require_backup_matches(
+    destination: pth.Path,
+    backup: pth.Path,
+    expected: _FileSignature | None,
+) -> None:
+    """Reject a backup that captured a different version of the destination.
+
+    Raises
+    ------
+    ValueError
+        If the backup's content identity does not match the destination
+        observed during preparation.
+    """
+    if expected is None:
+        return
+    file_stat = backup.stat()
+    actual = _FileSignature(
+        file_stat.st_ino,
+        file_stat.st_size,
+        file_stat.st_mtime_ns,
+        stat.S_IMODE(file_stat.st_mode),
+    )
+    matches = (
+        actual.size == expected.size
+        and actual.mtime_ns == expected.mtime_ns
+        and actual.mode == expected.mode
+    )
+    # A copied backup has its own inode; only a hard link must share it.
+    if file_stat.st_nlink > 1:
+        matches = matches and actual.inode == expected.inode
+    if not matches:
+        msg = f"destination changed while it was being backed up: {destination}"
+        raise ValueError(msg)
+
+
+def _copy_to_backup(
+    destination: pth.Path,
+    backup: pth.Path,
+    *,
+    on_created: cabc.Callable[[], None],
+) -> None:
+    """Copy and fsync one backup after claiming its exclusive name."""
+    sink = _open_exclusive(backup)
+    try:
+        on_created()
+        with sink, destination.open("rb") as source:
+            shutil.copyfileobj(source, sink, length=_COPY_CHUNK_BYTES)
+            sink.flush()
+            os.fsync(sink.fileno())
+        shutil.copystat(destination, backup)
+    except BaseException:
+        with suppress(OSError):
+            backup.unlink(missing_ok=True)
+        raise
+
+
+def _copy_destination(
+    destination: pth.Path,
+    backup: pth.Path,
+    *,
+    on_created: cabc.Callable[[], None],
+) -> None:
     """Copy *destination* to *backup* with bounded memory and metadata."""
     try:
-        with _open_exclusive(backup) as sink, destination.open("rb") as source:
-            shutil.copyfileobj(source, sink, length=_COPY_CHUNK_BYTES)
-        shutil.copystat(destination, backup)
+        _copy_to_backup(destination, backup, on_created=on_created)
     except OSError as exc:
         msg = f"cannot preserve existing destination {destination}: copy failed"
         raise ValueError(msg) from exc
 
 
-def _link_destination(destination: pth.Path, backup: pth.Path) -> None:
+def _link_destination(
+    destination: pth.Path,
+    backup: pth.Path,
+    *,
+    on_created: cabc.Callable[[], None],
+) -> None:
     """Hard-link *destination* to *backup*, or copy where unsupported."""
     try:
         os.link(destination, backup)
     except OSError:
-        _copy_destination(destination, backup)
+        _copy_destination(destination, backup, on_created=on_created)
+    else:
+        on_created()
 
 
 def _sibling_path(destination: pth.Path, suffix: str) -> pth.Path:
@@ -93,6 +165,29 @@ def _sibling_path(destination: pth.Path, suffix: str) -> pth.Path:
     raise ValueError(msg)
 
 
+def _create_directory(path: pth.Path, *, progress: _PublishProgress) -> None:
+    """Create one directory, claiming it only when this run created it."""
+    try:
+        path.mkdir()
+    except FileExistsError:
+        if not path.is_dir():
+            raise
+    else:
+        progress.created.add(path)
+
+
+def _create_directories(
+    directory: pth.Path,
+    *,
+    output_root: pth.Path,
+    progress: _PublishProgress,
+) -> None:
+    """Create missing ancestors individually, recording only this run's own."""
+    missing = missing_directories(directory, output_root=output_root)
+    for path in sorted(missing, key=lambda candidate: len(candidate.parts)):
+        _create_directory(path, progress=progress)
+
+
 def _prepare_payload(
     destination: pth.Path,
     staged: pth.Path,
@@ -101,19 +196,21 @@ def _prepare_payload(
     progress: _PublishProgress,
 ) -> None:
     """Copy *staged* to a temporary file on the destination filesystem."""
-    progress.created.update(
-        missing_directories(destination.parent, output_root=output_root)
+    _create_directories(
+        destination.parent,
+        output_root=output_root,
+        progress=progress,
     )
-    destination.parent.mkdir(parents=True, exist_ok=True)
     # TODO(#787): reject a destination whose parent now resolves outside root.
-    progress.expected[destination] = _file_signature(destination)
+    expected = _file_signature(destination)
+    progress.expected[destination] = expected
     temporary = _sibling_path(destination, ".payload")
     try:
         # A new destination keeps the staged payload's umask-derived mode; an
-        # existing destination keeps the permissions it already had.
-        mode = _existing_mode(destination)
-        if mode is None:
-            mode = stat.S_IMODE(staged.stat().st_mode)
+        # existing destination keeps the permissions observed in *expected*.
+        mode = (
+            stat.S_IMODE(staged.stat().st_mode) if expected is None else expected.mode
+        )
         # Record the temporary only once it exists; `_open_exclusive` removes
         # its own partial file if the binary sink cannot be opened.
         sink = _open_exclusive(temporary)
@@ -129,12 +226,22 @@ def _prepare_payload(
 
 
 def _prepare_backup(destination: pth.Path, *, progress: _PublishProgress) -> None:
-    """Create a destination-local backup of *destination* when it exists."""
+    """Create and validate a destination-local backup when one is needed."""
     if not destination.exists():
         return
+    expected = progress.expected.get(destination)
     backup = _sibling_path(destination, ".backup")
-    progress.backups[destination] = backup
-    _link_destination(destination, backup)
+
+    def record() -> None:
+        """Claim the backup path only after this run has created it."""
+        progress.backups[destination] = backup
+
+    try:
+        _link_destination(destination, backup, on_created=record)
+    except BaseException:
+        progress.backups.pop(destination, None)
+        raise
+    _require_backup_matches(destination, backup, expected)
 
 
 def _prepare_outputs(
@@ -154,6 +261,8 @@ def _prepare_outputs(
             progress=progress,
         )
         _prepare_backup(destination, progress=progress)
+    for directory in {backup.parent for backup in progress.backups.values()}:
+        _sync_directory(directory)
     write_backup_manifest(
         progress.backups,
         staging_dir=staging_dir,
