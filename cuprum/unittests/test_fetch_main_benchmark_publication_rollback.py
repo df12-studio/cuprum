@@ -63,6 +63,7 @@ def test_ownership_classification(
     current: tuple[int, int, int] | None,
     published: tuple[int, int, int] | None,
     previous: tuple[int, int, int] | None,
+    *,
     has_backup: bool,
     expected: str,
 ) -> None:
