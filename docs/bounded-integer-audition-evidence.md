@@ -1194,6 +1194,82 @@ fn client_payloads_below_the_configured_floor_still_work() {
         "the short payload must survive the round trip"
     );
 }
+/// Candidate-produced limits drive the public codec paths.
+///
+/// The parity test proves each adapter produces the expected effective
+/// maximum. This test feeds that value into the client configuration, the
+/// server constructor, the application builder, and a real encoder and
+/// decoder, so the codec policy is exercised for candidate-produced limits
+/// rather than only for the raw requested value.
+#[test]
+fn candidate_limits_drive_the_public_codec_paths() {
+    for (input, expected) in CLAMP_CASES {
+        let candidates = [
+            (
+                "handwritten",
+                HandwrittenFrameLimit::clamped(input)
+                    .expect("the baseline clamp is total")
+                    .value(),
+            ),
+            (
+                "deranged",
+                DerangedFrameLimit::clamped(input)
+                    .expect("deranged saturating construction is total")
+                    .value(),
+            ),
+            (
+                "bounded-integer",
+                BoundedFrameLimit::clamped(input)
+                    .expect("bounded-integer saturating construction is total")
+                    .value(),
+            ),
+            (
+                "nutype",
+                NutypeFrameLimit::clamped(input)
+                    .expect("the clamped value must satisfy validation")
+                    .value(),
+            ),
+        ];
+
+        for (name, effective) in candidates {
+            let server = LengthDelimitedFrameCodec::new(effective);
+            assert_eq!(
+                server.max_frame_length(),
+                expected,
+                "{name} server codec for input {input}"
+            );
+
+            let client = ClientCodecConfig::default().max_frame_length(effective);
+            assert_eq!(
+                client.max_frame_length_value(),
+                expected,
+                "{name} client configuration for input {input}"
+            );
+            assert_eq!(
+                builder_codec_max(effective),
+                expected,
+                "{name} application builder for input {input}"
+            );
+
+            let mut encoder = server.encoder();
+            let mut encoded = BytesMut::new();
+            encoder
+                .encode(Bytes::from_static(b"x"), &mut encoded)
+                .expect("a one-byte payload must encode through the candidate limit");
+            let mut decoder = server.decoder();
+            let decoded = decoder
+                .decode(&mut encoded)
+                .expect("a one-byte frame must decode through the candidate limit")
+                .expect("the one-byte frame must be present");
+            assert_eq!(
+                decoded.as_ref(),
+                b"x",
+                "{name} one-byte payload for input {input}"
+            );
+        }
+    }
+}
+
 ```
 
 ## Dependency resolution
@@ -2598,7 +2674,7 @@ not regenerate them.
 - Adapter crate, release: 30 passed.
 - Adapter crate on Rust 1.88.0: 30 passed.
 - Adapter Clippy: clean with `-D warnings`.
-- Wireframe integration harness: 11 passed with
+- Wireframe integration harness: 12 passed with
   `RUSTFLAGS='-D warnings'` on stable 1.100.1.
 - Wireframe library: 11 `frame_codec` tests and 67 `codec::tests` passed under
   `nightly-2026-12-02`.
