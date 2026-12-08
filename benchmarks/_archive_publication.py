@@ -13,6 +13,7 @@ import typing as typ
 from contextlib import suppress
 
 from benchmarks._archive_cleanup import (
+    _sync_directory,
     discard_backups,
     remove_created_directories,
     remove_prepared_temps,
@@ -249,6 +250,12 @@ def _replace_prepared_outputs(progress: _PublishProgress) -> None:
         _replace_prepared_output(destination, progress=progress)
 
 
+def _sync_replaced_directories(progress: _PublishProgress) -> None:
+    """Sync each directory that received a replacement."""
+    for directory in {destination.parent for destination in progress.published}:
+        _sync_directory(directory)
+
+
 def publish_staged_outputs(
     outputs: cabc.Mapping[pth.Path, pth.Path],
     *,
@@ -283,6 +290,7 @@ def publish_staged_outputs(
             progress=progress,
         )
         _replace_prepared_outputs(progress)
+        _sync_replaced_directories(progress)
     except BaseException as exc:
         _recover_publication(
             progress,

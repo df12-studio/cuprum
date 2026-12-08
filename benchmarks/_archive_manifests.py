@@ -13,20 +13,12 @@ import os
 import pathlib as pth
 import tempfile
 import typing as typ
-from contextlib import ExitStack, suppress
+from contextlib import suppress
+
+from benchmarks._archive_cleanup import _sync_directory
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-
-
-def _sync_directory(directory: pth.Path) -> None:
-    """Sync *directory* so a completed rename survives a power loss."""
-    if os.name == "nt":
-        return
-    with ExitStack() as stack:
-        descriptor = os.open(directory, os.O_RDONLY)
-        stack.callback(os.close, descriptor)
-        os.fsync(descriptor)
 
 
 def _write_json(path: pth.Path, payload: cabc.Mapping[str, object]) -> None:

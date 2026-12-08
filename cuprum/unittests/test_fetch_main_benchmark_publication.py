@@ -148,6 +148,9 @@ def test_extract_replaces_an_existing_destination_on_success(
     assert existing.read_text(encoding="utf-8") == '{"new": true}', (
         "the staged file should replace the existing destination"
     )
+    assert published_names(output_dir) == ["main-plan.json"], (
+        "a successful publication must leave no temporary or backup behind"
+    )
 
 
 def test_signature_failure_before_publish_preserves_existing(
@@ -214,6 +217,27 @@ def test_refresh_preserves_existing_permissions(tmp_path: pth.Path) -> None:
     )
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Windows does not preserve POSIX permission bits",
+)
+def test_new_destination_keeps_the_staged_payload_mode(tmp_path: pth.Path) -> None:
+    """A new destination keeps the staged payload's umask-derived mode."""
+    probe = tmp_path / "probe"
+    probe.write_bytes(b"")
+    expected_mode = stat.S_IMODE(probe.stat().st_mode)
+
+    published = extract_artefact_archive(
+        archive_bytes=_zip_bytes({"a.json": b'{"new": true}'}),
+        output_dir=tmp_path / "output",
+        limits=_limits(),
+    )
+
+    assert stat.S_IMODE(published[0].stat().st_mode) == expected_mode, (
+        "a new destination should not narrow the staged payload's permissions"
+    )
+
+
 def test_publication_falls_back_to_copy_without_hard_links(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: pth.Path,
@@ -256,7 +280,10 @@ def test_publication_falls_back_to_copy_without_hard_links(
         "payload and backup copies should each use a bounded 64 KiB chunk"
     )
     assert existing.read_text(encoding="utf-8") == '{"new": true}', (
-        "the copied backup should be removed after successful publication"
+        "the destination should hold the new content"
+    )
+    assert published_names(output_dir) == ["a.json"], (
+        "the copied backup must be removed after successful publication"
     )
 
 

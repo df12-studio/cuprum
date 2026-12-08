@@ -1,20 +1,32 @@
-"""Cleanup helpers for staged benchmark artefact publication.
+"""Cleanup and durability helpers for benchmark artefact publication.
 
 These helpers remove payload temporaries, destination-local backups, and the
-directories that publication created when a run fails or completes.
+directories that publication created when a run fails or completes. The
+directory sync keeps a completed atomic rename durable.
 """
 
 from __future__ import annotations
 
 import logging
+import os
 import typing as typ
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import pathlib as pth
 
 _logger = logging.getLogger(__name__)
+
+
+def _sync_directory(directory: pth.Path) -> None:
+    """Sync *directory* so a completed rename survives a power loss."""
+    if os.name == "nt":
+        return
+    with ExitStack() as stack:
+        descriptor = os.open(directory, os.O_RDONLY)
+        stack.callback(os.close, descriptor)
+        os.fsync(descriptor)
 
 
 def remove_prepared_temps(prepared: cabc.Mapping[pth.Path, pth.Path]) -> None:

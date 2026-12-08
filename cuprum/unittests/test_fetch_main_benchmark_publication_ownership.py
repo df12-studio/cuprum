@@ -100,6 +100,12 @@ def test_symlink_replacement_retains_backup(
     """A foreign symlink at the destination is not overwritten by rollback."""
     output_dir = tmp_path / "output"
     output_dir.mkdir()
+    probe = output_dir / ".symlink-probe"
+    try:
+        probe.symlink_to(output_dir / "missing")
+    except OSError:
+        pytest.skip("symlink creation is unavailable on this host")
+    probe.unlink()
     existing = output_dir / "a.json"
     existing.write_text("keep", encoding="utf-8")
     archive_bytes = _zip_bytes({

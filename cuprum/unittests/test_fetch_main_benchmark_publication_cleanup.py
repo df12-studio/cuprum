@@ -34,7 +34,7 @@ def _assert_staging_and_temporaries_removed(output_dir: pth.Path) -> None:
     assert not list(output_dir.glob(".artefact-*")), (
         "the staging directory must be removed"
     )
-    assert not list(output_dir.glob(".cuprum-*")), (
+    assert not list(output_dir.rglob(".cuprum-*")), (
         "prepared payloads and backups must be removed"
     )
 
@@ -198,12 +198,19 @@ def test_manifest_write_syncs_the_parent_directory(
     """A manifest rename is followed by a directory sync."""
     staging_dir = tmp_path / "staging"
     (staging_dir / "backup").mkdir(parents=True)
-    synced: list[pth.Path] = []
+    events: list[str] = []
+    real_replace = pth.Path.replace
+
+    def record_replace(self: pth.Path, target: pth.Path) -> None:
+        """Record the replacement before performing it."""
+        events.append("replace")
+        real_replace(self, target)
 
     def record_sync(directory: pth.Path) -> None:
         """Record the directory that would be synced."""
-        synced.append(directory)
+        events.append(f"sync:{directory}")
 
+    monkeypatch.setattr(pth.Path, "replace", record_replace)
     monkeypatch.setattr(
         "benchmarks._archive_manifests._sync_directory",
         record_sync,
@@ -211,9 +218,39 @@ def test_manifest_write_syncs_the_parent_directory(
 
     update_backup_manifest({}, staging_dir=staging_dir, output_root=tmp_path)
 
-    assert synced == [staging_dir / "backup"], (
-        "the manifest's parent directory must be synced after the rename"
+    assert events == ["replace", f"sync:{staging_dir / 'backup'}"], (
+        "the manifest must be replaced before its directory is synced"
     )
+
+
+def test_publication_syncs_each_replaced_destination_directory(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """Every directory that received a replacement is synced."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    synced: list[pth.Path] = []
+
+    def record_sync(directory: pth.Path) -> None:
+        """Record the directory that would be synced."""
+        synced.append(directory.resolve())
+
+    monkeypatch.setattr(
+        "benchmarks._archive_publication._sync_directory",
+        record_sync,
+    )
+
+    extract_artefact_archive(
+        archive_bytes=_zip_bytes({"nested/a.json": b"{}", "b.json": b"{}"}),
+        output_dir=output_dir,
+        limits=_limits(),
+    )
+
+    assert set(synced) == {
+        output_dir.resolve(),
+        (output_dir / "nested").resolve(),
+    }, "the root and nested destination directories must both be synced"
 
 
 def test_open_exclusive_closes_the_descriptor_when_the_sink_fails(

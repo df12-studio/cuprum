@@ -108,16 +108,21 @@ def _prepare_payload(
     # TODO(#787): reject a destination whose parent now resolves outside root.
     progress.expected[destination] = _file_signature(destination)
     temporary = _sibling_path(destination, ".payload")
-    existing_mode = _existing_mode(destination)
     try:
+        # A new destination keeps the staged payload's umask-derived mode; an
+        # existing destination keeps the permissions it already had.
+        mode = _existing_mode(destination)
+        if mode is None:
+            mode = stat.S_IMODE(staged.stat().st_mode)
         # Record the temporary only once it exists; `_open_exclusive` removes
         # its own partial file if the binary sink cannot be opened.
         sink = _open_exclusive(temporary)
         progress.prepared[destination] = temporary
         with sink, staged.open("rb") as source:
             shutil.copyfileobj(source, sink, length=_COPY_CHUNK_BYTES)
-        if existing_mode is not None:
-            temporary.chmod(existing_mode)
+            sink.flush()
+            os.fsync(sink.fileno())
+        temporary.chmod(mode)
     except OSError as exc:
         msg = f"cannot prepare the payload for {destination}"
         raise ValueError(msg) from exc
