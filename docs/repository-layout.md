@@ -31,10 +31,13 @@ _Figure 1: Simplified repository tree for contributor orientation._
 | `.github/`                           | GitHub Actions workflows, Dependabot configuration, and reusable workflow actions.                                                               |
 | `.rules/`                            | Python coding rules referenced by `AGENTS.md` and maintainer guidance.                                                                           |
 | `benchmarks/`                        | Benchmark drivers, profiling helpers, deterministic fixtures, and benchmark validation code.                                                     |
+| `benchmarks/_archive_cleanup.py`     | Payload, backup, and created-directory cleanup for publication.                                                                                  |
 | `benchmarks/_archive_limits.py`      | Expanded-size and member-count ceilings shared by the streaming reader and the extraction preflight.                                             |
-| `benchmarks/_archive_stream.py`      | Bounded STORED/DEFLATE member decompression, declared-size and CRC validation, and zlib-error translation.                                       |
+| `benchmarks/_archive_manifests.py`   | Backup and unresolved-removal manifests for publication recovery.                                                                                |
 | `benchmarks/_archive_members.py`     | Local-header and bounded member-range validation; extended header invariants are tracked in [#788](https://github.com/leynos/cuprum/issues/788). |
-| `benchmarks/_archive_publication.py` | Staged-member publication; transactional backups and rollback are tracked in [#785](https://github.com/leynos/cuprum/issues/785).                |
+| `benchmarks/_archive_publication.py` | Staged-output publication, destination-local backups, rollback, and retained recovery state.                                                     |
+| `benchmarks/_archive_state.py`       | Publication progress, rollback state, and file identity signatures.                                                                              |
+| `benchmarks/_archive_stream.py`      | Bounded STORED/DEFLATE member decompression, declared-size and CRC validation, and zlib-error translation.                                       |
 | `benchmarks/_artefact_archive.py`    | Archive preflight, bounded member staging, and extraction orchestration.                                                                         |
 | `cuprum/`                            | Python package source for the command catalogue, safe command builders, execution runtime, streams, and Rust backend adapter.                    |
 | `docs/`                              | User, maintainer, design, decision, roadmap, and reference documentation.                                                                        |

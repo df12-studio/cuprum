@@ -20,7 +20,10 @@ from contextlib import contextmanager
 
 from benchmarks._archive_limits import ArchiveLimits, ExpansionBudget
 from benchmarks._archive_members import member_data, require_supported_compression
-from benchmarks._archive_publication import publish_staged_outputs
+from benchmarks._archive_publication import (
+    RollbackIncompleteError,
+    publish_staged_outputs,
+)
 from benchmarks._archive_stream import stream_member_to_disk
 
 if typ.TYPE_CHECKING:
@@ -223,21 +226,25 @@ def _require_declared_expanded_size(
 
 @contextmanager
 def _staging_directory(output_root: pth.Path) -> cabc.Iterator[pth.Path]:
-    """Create a staging directory and remove it after use."""
+    """Create a staging directory, retaining it after an incomplete rollback."""
     staging_dir = pth.Path(
         tempfile.mkdtemp(dir=output_root, prefix=".artefact-"),
     )
-    failed = False
+    retained = failed = False
     try:
         yield staging_dir
+    except RollbackIncompleteError:
+        retained = True
+        raise
     except BaseException:
         failed = True
         raise
     finally:
-        if failed:
-            shutil.rmtree(staging_dir, ignore_errors=True)
-        else:
-            shutil.rmtree(staging_dir)
+        if not retained:
+            if failed:
+                shutil.rmtree(staging_dir, ignore_errors=True)
+            else:
+                shutil.rmtree(staging_dir)
 
 
 def _central_directory_start(archive_bytes: bytes) -> int:
@@ -365,6 +372,9 @@ def extract_artefact_archive(
         every member has been extracted and validated.
     zipfile.BadZipFile
         If *archive_bytes* is not a valid ZIP archive. Nothing is published.
+    RollbackIncompleteError
+        If publication rollback cannot restore an existing destination. The
+        staging directory retains recoverable backups.
     """  # ruff: ignore[docstring-extraneous-exception] - helpers raise these for the public contract.
     _require_directory_entry_count(archive_bytes, max_members=limits.max_members)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -377,5 +387,9 @@ def extract_artefact_archive(
             output_root=output_root,
             limits=limits,
         )
-        publish_staged_outputs(outputs)
+        publish_staged_outputs(
+            outputs,
+            staging_dir=staging_dir,
+            output_root=output_root,
+        )
     return tuple(outputs)

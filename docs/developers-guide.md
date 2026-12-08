@@ -4715,9 +4715,19 @@ and nothing is published until every member has been staged in a directory
 inside the output root, which is removed on failure. Module ownership for these
 paths is recorded in the [repository layout](repository-layout.md).
 
-Transactional publication (backups, rollback, recovery manifests), output
-locking, concurrent path containment, and additional ZIP header invariants are
-tracked as follow-up work in issues #785, #786, #787, and #788.
+Publication is transactional. Each staged payload is copied beside its
+destination, an existing destination is hard-linked (or copied where hard links
+are unsupported) into a backup, and every destination is replaced atomically. A
+failure restores every destination this run still owns and removes the prepared
+temporaries, backups, and directories the run created. Ownership is checked
+with an inode, size, and modification-time signature, so rollback refuses to
+overwrite a foreign writer or a symlink. When rollback cannot finish, the
+staging directory is retained with `backup/manifest.json` mapping each backup
+to its destination and `backup/unresolved.json` listing outputs left pending,
+uninspectable, or still awaiting removal; a partial restore rewrites the backup
+manifest to the backups that remain. Output locking, concurrent path
+containment, and additional ZIP header invariants remain follow-up work in
+issues #786, #787, and #788.
 
 - `benchmarks/_github_http.py` — authenticated GitHub request construction,
   bounded response reads, retries, and cross-origin redirect policy for

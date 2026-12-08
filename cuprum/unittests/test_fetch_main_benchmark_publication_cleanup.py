@@ -1,0 +1,189 @@
+"""Cleanup and manifest-atomicity tests for artefact publication.
+
+These cases pin the cleanup performed when preparation or bookkeeping fails,
+the clearing of a read-only backup copy before removal, and the atomic
+replacement of a recovery manifest.
+"""
+
+from __future__ import annotations
+
+import pathlib as pth
+
+import pytest
+
+from benchmarks._archive_manifests import update_backup_manifest
+from benchmarks._artefact_archive import extract_artefact_archive
+from cuprum.unittests._artefact_archive_support import (
+    archive_limits as _limits,
+)
+from cuprum.unittests._artefact_archive_support import (
+    published_names,
+)
+from cuprum.unittests._artefact_archive_support import (
+    zip_bytes as _zip_bytes,
+)
+
+_REAL_UNLINK = pth.Path.unlink
+_REAL_CHMOD = pth.Path.chmod
+
+
+def _assert_staging_and_temporaries_removed(output_dir: pth.Path) -> None:
+    """Assert no staging directory or destination-local temporary remains."""
+    assert not list(output_dir.glob(".artefact-*")), (
+        "the staging directory must be removed"
+    )
+    assert not list(output_dir.glob(".cuprum-*")), (
+        "prepared payloads and backups must be removed"
+    )
+
+
+def test_backup_manifest_write_failure_publishes_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """A failure while recording backups leaves every destination untouched."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    existing = output_dir / "a.json"
+    existing.write_text("keep", encoding="utf-8")
+
+    def fail_manifest(*_args: object, **_kwargs: object) -> None:
+        """Fail the backup-manifest write."""
+        msg = "manifest unavailable"
+        raise OSError(msg)
+
+    monkeypatch.setattr(
+        "benchmarks._archive_publication.write_backup_manifest",
+        fail_manifest,
+    )
+
+    with pytest.raises(OSError, match="manifest unavailable"):
+        extract_artefact_archive(
+            archive_bytes=_zip_bytes({"a.json": b'{"new": true}'}),
+            output_dir=output_dir,
+            limits=_limits(),
+        )
+
+    assert existing.read_text(encoding="utf-8") == "keep", (
+        "nothing may be published before the backup manifest is written"
+    )
+    assert published_names(output_dir) == ["a.json"], (
+        "only the original destination should remain"
+    )
+    _assert_staging_and_temporaries_removed(output_dir)
+
+
+def test_payload_copy_failure_cleans_up_prepared_state(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """A failed payload copy removes its temporary and any created directory."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    existing = output_dir / "nested" / "a.json"
+    existing.parent.mkdir()
+    existing.write_text("keep", encoding="utf-8")
+
+    def fail_copy(*_args: object, **_kwargs: object) -> None:
+        """Fail the payload copy."""
+        msg = "copy failed"
+        raise OSError(msg)
+
+    monkeypatch.setattr(
+        "benchmarks._archive_publication.shutil.copyfileobj",
+        fail_copy,
+    )
+
+    with pytest.raises(ValueError, match="cannot prepare the payload"):
+        extract_artefact_archive(
+            archive_bytes=_zip_bytes({"nested/a.json": b'{"new": true}'}),
+            output_dir=output_dir,
+            limits=_limits(),
+        )
+
+    assert existing.read_text(encoding="utf-8") == "keep", (
+        "the existing destination must be preserved"
+    )
+    _assert_staging_and_temporaries_removed(output_dir)
+
+
+def test_read_only_backup_copy_is_cleared_before_removal(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """A read-only copied backup is cleared before its removal.
+
+    Windows refuses to delete a read-only file until its attribute is cleared;
+    the cleanup path is exercised here with the same refusal on any platform.
+    """
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    existing = output_dir / "a.json"
+    existing.write_text("keep", encoding="utf-8")
+    cleared = {"backup": False}
+
+    def windows_unlink(self: pth.Path, *, missing_ok: bool = False) -> None:
+        """Refuse to remove a backup until its read-only bit is cleared."""
+        if ".backup" in self.name and not cleared["backup"]:
+            msg = "read-only"
+            raise PermissionError(msg)
+        _REAL_UNLINK(self, missing_ok=missing_ok)
+
+    def record_chmod(self: pth.Path, mode: int, **_kwargs: object) -> None:
+        """Record that the backup's read-only bit was cleared."""
+        if ".backup" in self.name:
+            cleared["backup"] = True
+        _REAL_CHMOD(self, mode)
+
+    def fail_link(*_args: object, **_kwargs: object) -> None:
+        """Force the copied-backup fallback."""
+        msg = "hard links unsupported"
+        raise OSError(msg)
+
+    monkeypatch.setattr(pth.Path, "unlink", windows_unlink)
+    monkeypatch.setattr(pth.Path, "chmod", record_chmod)
+    monkeypatch.setattr("benchmarks._archive_publication.os.link", fail_link)
+
+    extract_artefact_archive(
+        archive_bytes=_zip_bytes({"a.json": b'{"new": true}'}),
+        output_dir=output_dir,
+        limits=_limits(),
+    )
+
+    assert cleared["backup"], "the copied backup must have its mode cleared"
+    assert existing.read_text(encoding="utf-8") == '{"new": true}', (
+        "publication should succeed after clearing the backup"
+    )
+    _assert_staging_and_temporaries_removed(output_dir)
+
+
+def test_manifest_write_is_atomic_and_removes_its_temporary(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """A failed manifest replacement keeps the previous manifest intact."""
+    staging_dir = tmp_path / "staging"
+    (staging_dir / "backup").mkdir(parents=True)
+    manifest = staging_dir / "backup" / "manifest.json"
+    manifest.write_text('{"previous": true}', encoding="utf-8")
+
+    def fail_replace(_self: pth.Path, _target: pth.Path) -> None:
+        """Fail the atomic replacement of the manifest."""
+        msg = "replace failed"
+        raise OSError(msg)
+
+    monkeypatch.setattr(pth.Path, "replace", fail_replace)
+
+    with pytest.raises(OSError, match="replace failed"):
+        update_backup_manifest(
+            {},
+            staging_dir=staging_dir,
+            output_root=tmp_path,
+        )
+
+    assert manifest.read_text(encoding="utf-8") == '{"previous": true}', (
+        "a failed replacement must preserve the previous manifest"
+    )
+    assert list((staging_dir / "backup").iterdir()) == [manifest], (
+        "the manifest's sibling temporary must be removed"
+    )
