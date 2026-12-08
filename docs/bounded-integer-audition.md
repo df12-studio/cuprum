@@ -2,10 +2,10 @@
 
 ## Status
 
-Audition complete for the frame-length workload. The outcome retains the
-handwritten clamp, and no general numeric default is selected while the
-companion `BufferSize` audition in
-[Cuprum #777](https://github.com/leynos/cuprum/issues/777) is pending.
+Audition complete for the frame-length workload. The companion `BufferSize`
+audition in [Cuprum #777](https://github.com/leynos/cuprum/issues/777) has
+landed and retains the handwritten wrapper. The combined outcome retains both
+handwritten policies, and no general numeric default is selected.
 
 ## Date
 
@@ -18,8 +18,10 @@ This note records the evidence for
 `bounded-integer`, or `nutype` should replace Wireframe's handwritten
 frame-length clamp. It compares that clamping workload with Cuprum's rejecting
 `BufferSize` boundary, which
-[Cuprum #777](https://github.com/leynos/cuprum/issues/777) auditions
-separately. Wireframe's duplicated client and server policy is owned by
+[Cuprum #777](https://github.com/leynos/cuprum/issues/777) auditions in the
+landed
+[BufferSize representation audition](buffer-size-representation-audition.md).
+Wireframe's duplicated client and server policy is owned by
 [Wireframe #992](https://github.com/leynos/wireframe/issues/992); this note
 does not modify Wireframe and does not duplicate that consolidation. The shared
 bounding-primitives trackers are
@@ -232,6 +234,12 @@ primitive. The handwritten and Nutype adapters require small adapter methods
 that combine primitive checked arithmetic with range validation. Nutype
 generates no arithmetic of its own.
 
+The companion audition independently exercised the same clamp boundary. Its
+Wireframe clamp probe produced the same values for every requested boundary,
+and showed that a clamped addition saturates at the maximum for the legacy
+clamp and the Nutype sanitizer, while checked addition returns `None` for
+Deranged and Bounded Integer. The divergence is policy, not arithmetic overflow.
+
 ## Construction safety and API surface
 
 _Table 4: Construction and mutation surface of each representation._
@@ -254,6 +262,11 @@ reach them. Deranged's unsafe surface includes `new_unchecked`,
 `new_unchecked`, `new_ref_unchecked`, `new_mut_unchecked`, and `get_mut`.
 Nutype's `new_unchecked` and `derive_unchecked` features were not enabled, and
 no `Deref`, `AsRef`, `From`, or `DerefMut` derive was requested.
+
+The companion audition measured the generated surface in the using crate: the
+const-generic forms emitted no vendor unsafe code, while the `bounded_integer!`
+macro form emitted 32 unsafe tokens. This audition used the const-generic form,
+matching the companion.
 
 ## Comparison with the `BufferSize` workload
 
@@ -291,10 +304,10 @@ rejection into `None` unless the adapter checks first, while Nutype preserves a
 bound-specific reason but has no arithmetic and needs adapter code to clamp.
 
 The difference is therefore adapter cost and where the policy lives, not an
-inherent loss of error fidelity. A shared numeric default is still deferred:
-the two workloads need different adapter behaviour, and the `BufferSize`
-evidence is pending in #777. It is not deferred because one type cannot be
-wrapped to preserve either policy.
+inherent loss of error fidelity. A shared numeric default is not selected: the
+two workloads need different adapter behaviour, and the companion audition
+landed with the same retention decision. The absence of a default is not
+because one type cannot be wrapped to preserve either policy.
 
 For the frame-length workload alone, Deranged and Bounded Integer are
 equivalent on the safe surface: both supply saturating and rejecting
@@ -309,15 +322,25 @@ expresses no preference between the two. Nutype is a validating constructor,
 not a clamping type, and its proc-macro build surface is disproportionate for a
 three-line clamp.
 
+The companion
+[BufferSize representation audition](buffer-size-representation-audition.md)
+landed with the same decision and supplies the rejection-side detail this
+framing workload does not exercise. It found that all three candidates validate
+the range but lose the target-dependent conversion detail, so each adapter must
+re-derive the three-message precedence that the handwritten wrapper already
+states once. It also ran the 32-bit cross-check that this note leaves to the
+companion. The combined evidence retains both handwritten policies and selects
+no general numeric default.
+
 ## Outcome
 
 - Retain the handwritten frame-length clamp. The candidate representations
   preserve behaviour, but none removes the policy, improves error fidelity, or
   simplifies the three-line baseline enough to justify a production dependency.
-- Retain the handwritten `BufferSize` rejection until
-  [Cuprum #777](https://github.com/leynos/cuprum/issues/777) supplies
-  comparable evidence. Do not select a general numeric default from the
-  clamping workload alone.
+- Retain the handwritten `BufferSize` rejection, matching the landed
+  [companion audition](buffer-size-representation-audition.md). Do not select a
+  general numeric default from either workload alone; the two policies diverge
+  on clamping versus rejection.
 - If a crate is later adopted for a clamping boundary, this audition does not
   prefer Deranged or Bounded Integer: both provide the required safe surface,
   and both expose unsafe unchecked paths. Use Nutype only where bound-specific
@@ -369,11 +392,11 @@ are unchanged.
 
 ## Known gaps
 
-- The `BufferSize` audition in Cuprum #777 was still pending when this note was
-  written. Its branch contained no audition note, so only the current
-  handwritten boundary could be compared.
-- The frame-length evidence was executed on `x86_64-unknown-linux-gnu` only.
-  The target-dependent conversion overflow in `BufferSize` belongs to #777.
+- The companion `BufferSize` audition supplies the target-dependent conversion
+  evidence, including a 32-bit Rust cross-check; this frame-length evidence was
+  executed on `x86_64-unknown-linux-gnu` only.
+- The frame-length evidence uses Wireframe's public APIs at the pinned revision;
+  it does not build a 32-bit Wireframe client or server.
 - Numeric serialization was not exercised. Neither configuration value has a
   serialization contract; Wireframe's message serializer and length prefix are
   separate from the configuration number. No Serde feature was enabled.

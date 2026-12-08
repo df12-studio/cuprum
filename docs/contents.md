@@ -27,6 +27,10 @@ open each document.
 - [BufferSize audition evidence](buffer-size-representation-audition-evidence.md)
   - the trial adapters, compiled Python matrix, exact-message test, clamp
   probe, and reproduction commands for the audition.
+- [Bounded-integer audition: frame-length clamping](bounded-integer-audition.md)
+  - comparison of Deranged, Bounded Integer, and Nutype against Wireframe's
+  frame-length clamp and Cuprum's rejecting `BufferSize` boundary, with the
+  decision to retain the handwritten policies.
 - [Documentation style guide](documentation-style-guide.md) - documentation
   spelling, structure, Markdown, roadmap, RFC, and ADR rules.
 - [Scripting standards](scripting-standards.md) - conventions for project helper
@@ -178,13 +182,6 @@ and the content boundary.
   keep nextest's default ordering, grouping, and concurrency, closing #606 as
   superseded because ADR-027 removed the `compile_tests` binaries it proposed
   to re-order.
-
-## Auditions and evidence
-
-- [Bounded-integer audition: frame-length clamping](bounded-integer-audition.md)
-  - comparison of Deranged, Bounded Integer, and Nutype against Wireframe's
-  frame-length clamp and Cuprum's rejecting `BufferSize` boundary, with the
-  decision to retain the handwritten policy.
 
 ## Requests for comments
 
