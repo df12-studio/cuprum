@@ -68,10 +68,10 @@ _DISCOVERY_COMMAND: typ.Final[tuple[str, ...]] = (
 #: produce it.
 _CONTROL_VERSION: typ.Final[str] = "9.9.9"
 
-#: Newer nextest releases append the resolved file, for example
-#: ``- required: 0.9.100 (from .config/nextest.toml)``, so the version is the
-#: token after ``required:`` and anything trailing it is not part of the value.
-_REQUIREMENT = re.compile(r"^\s*-\s*required:\s*(\S+)", re.MULTILINE)
+#: nextest 0.9.145 appends the file the requirement came from
+#: (`required: 0.9.100 (from .config/nextest.toml)`); older releases end at the
+#: version. Only the version is captured.
+_REQUIREMENT = re.compile(r"^\s*-\s*required:\s*(\S+)(?:\s.*)?$", re.MULTILINE)
 
 #: Make's own variables, dropped from the child environment so the nested
 #: `make --dry-run` below is a plain invocation rather than one inheriting
@@ -229,3 +229,23 @@ def test_a_configuration_nextest_does_not_search_is_reported_as_absent(
         f"declares {_CONTROL_VERSION}; the reported requirement is not the "
         f"one nextest resolves, so the check above proves nothing"
     )
+
+
+@pytest.mark.parametrize(
+    ("output", "expected"),
+    [
+        ("version requirements:\n    - required: 0.9.100\n", "0.9.100"),
+        (
+            "    - required: 0.9.100 (from .config/nextest.toml)\n",
+            "0.9.100",
+        ),
+    ],
+    ids=["bare", "from-suffix"],
+)
+def test_the_requirement_is_read_with_or_without_the_source_suffix(
+    output: str, expected: str
+) -> None:
+    """Both the older and the 0.9.145 output formats yield only the version."""
+    match = _REQUIREMENT.search(output)
+    assert match is not None, output
+    assert match.group(1) == expected

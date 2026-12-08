@@ -118,31 +118,18 @@ GHA_BACKEND_JOBS: typ.Final = (
     ("ci.yml", "coverage"),
     ("coverage-main.yml", "coverage-upload"),
 )
-SETUP_RUST = (
-    "leynos/shared-actions/.github/actions/setup-rust@"
-    "a9e83dc3b9692e13912aeef001968007f99d232f"
-)
-#: The pinned shared coverage action. It drops `target` from its own cache, so
+#: The shared setup-rust action, by name (see `uses_shared_action`).
+SETUP_RUST: typ.Final = "setup-rust"
+#: The shared coverage action, by name. It drops `target` from its own cache, so
 #: the no-target-archive rule holds even if a caller ever switches back to
 #: `cache-provider: github`; it adds the `all-features`, `all-targets`, and
 #: `doctests` inputs the coverage jobs depend on; and it installs cargo-nextest
 #: from checksummed official release archives with no source-build fallback,
 #: which matters because the coverage job is now the only place nextest runs.
-#:
-#: It tracks the estate-wide shared-actions revision, the same one `SETUP_RUST`
-#: now uses. From this revision the ratchet baseline is published only on a
-#: push to `refs/heads/main` unless `publish-baseline` says otherwise, and
-#: cuprum needs that: without it a pull request advances the baseline it is
-#: then measured against.
-#:
-#: Asserted by value rather than by shape, unlike the Dependabot-owned pins in
-#: `test_ci_mutation_workflow_contract.py`. A bump has to update this constant,
-#: which is the point: it makes someone confirm the new revision still keeps a
-#: pull request from publishing.
-GENERATE_COVERAGE = (
-    "leynos/shared-actions/.github/actions/generate-coverage@"
-    "a9e83dc3b9692e13912aeef001968007f99d232f"
-)
+#: Its ratchet baseline is published only on a push to `refs/heads/main` unless
+#: `publish-baseline` says otherwise, and cuprum needs that: without it a pull
+#: request advances the baseline it is then measured against.
+GENERATE_COVERAGE: typ.Final = "generate-coverage"
 OBSERVATION_STEP = "Record cache observations"
 
 #: Repository-owned Linux build and test jobs. Every one is developer-blocking

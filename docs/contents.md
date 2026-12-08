@@ -21,6 +21,12 @@ open each document.
   builds, profiling, linting, benchmarking, and internal development practices.
 - [Repository layout](repository-layout.md) - path responsibilities and
   repository structure for contributors.
+- [BufferSize representation audition](buffer-size-representation-audition.md)
+  - the evidence and outcome for issue #777's comparison of deranged,
+  Bounded Integer, and nutype against the handwritten wrapper.
+- [BufferSize audition evidence](buffer-size-representation-audition-evidence.md)
+  - the trial adapters, compiled Python matrix, exact-message test, clamp
+  probe, and reproduction commands for the audition.
 - [Documentation style guide](documentation-style-guide.md) - documentation
   spelling, structure, Markdown, roadmap, RFC, and ADR rules.
 - [Scripting standards](scripting-standards.md) - conventions for project helper
@@ -70,6 +76,9 @@ and the content boundary.
 
 ## Design and decisions
 
+- [Terms of reference](terms-of-reference.md) - product purpose, users, scope,
+  success criteria, constraints, and open questions, with source evidence and a
+  handoff to design and planning.
 - [Cuprum design](cuprum-design.md) - system architecture, command model,
   pipeline design, Rust extension strategy, and benchmark policy.
 - [ADR-001: Rust extension](adrs/adr-0001-rust-extension.md) - accepted
@@ -193,6 +202,9 @@ and the content boundary.
   when substantial work needs a durable plan.
   - [Stream-boundary parity plan](execplans/6-1-2-boundary-proptest-parity.md)
     - Approval-gated plan for Rust-generated parity across the Python boundary.
+  - [BufferSize crate audition plan][execplan-777] - evidence plan for
+    comparing deranged, bounded-integer, and nutype against the handwritten
+    `BufferSize` wrapper.
   - [Line-event field hoisting plan](execplans/5-2-1-hoist-the-invariant-exec-event-and-event-details.md)
     - implementation and validation for roadmap item 5.2.1. The hoist is
       implemented and measured at a 29.9087% construction share against an
@@ -260,6 +272,7 @@ and the content boundary.
 [adr-031]: adrs/adr-0031-retain-default-nextest-scheduling.md
 [adr-032]: adrs/adr-0032-owned-live-byte-streams.md
 [adr-033]: adrs/adr-0033-owned-handle-lifetime-budget.md
+[execplan-777]: execplans/issue-777-audition-validated-integer-crates-at-the-buffersize-boundary.md
 [local-validation]: local-validation-of-github-actions-with-act-and-pytest.md
 [migration-020]: v0-2-0-migration-guide.md
 [rstest-bdd-guide]: rstest-bdd-users-guide.md

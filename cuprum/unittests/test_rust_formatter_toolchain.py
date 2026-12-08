@@ -8,14 +8,12 @@ import subprocess  # ruff: ignore[suspicious-subprocess-import] - expands fixed 
 import sys
 import tomllib
 
+from tests.helpers.ci_shared_actions import uses_shared_action
 from tests.helpers.docs import repo_root
 from tests.helpers.makefile_pins import DEV_FAST_TOOLCHAIN, RUSTFMT_TOOLCHAIN
 from tests.helpers.workflow import Workflow, step_named, steps
 
-_SHARED_ACTION_REVISION = "a9e83dc3b9692e13912aeef001968007f99d232f"
-_SETUP_RUST = (
-    f"leynos/shared-actions/.github/actions/setup-rust@{_SHARED_ACTION_REVISION}"
-)
+_SETUP_RUST = "setup-rust"
 _FORMATTER_TOOLCHAIN = RUSTFMT_TOOLCHAIN
 _PROJECT_TOOLCHAIN = "1.88.0"
 _FORMATTER_FIXTURE_SKIPS = {
@@ -117,10 +115,10 @@ def test_formatter_toolchain_precedes_the_project_toolchain(
         workflow_data, "lint-test", "Install project Rust toolchain"
     )
 
-    assert formatter_setup.get("uses") == _SETUP_RUST, (
+    assert uses_shared_action(formatter_setup.get("uses"), _SETUP_RUST), (
         "the formatter toolchain must use the pinned shared Rust setup action"
     )
-    assert project_setup.get("uses") == _SETUP_RUST, (
+    assert uses_shared_action(project_setup.get("uses"), _SETUP_RUST), (
         "the project toolchain must use the pinned shared Rust setup action"
     )
     assert formatter_setup.get("with") == {

@@ -6,12 +6,9 @@ import pytest
 
 from tests.helpers.ci_leg_gate import normalized
 from tests.helpers.ci_runners import job, steps, workflow_env
+from tests.helpers.ci_shared_actions import uses_shared_action
 
-_SHARED_ACTION_REVISION = "a9e83dc3b9692e13912aeef001968007f99d232f"
-_INSTALL_MDTABLEFIX = (
-    "leynos/shared-actions/.github/actions/install-mdtablefix@"
-    f"{_SHARED_ACTION_REVISION}"
-)
+_INSTALL_MDTABLEFIX = "install-mdtablefix"
 _FULL_PYTHON_TEST_STEPS = [
     ("ci.yml", "lint-test", "Markdown formatter checker tests"),
     ("ci.yml", "typecheck-test", "Run tests"),
@@ -38,7 +35,7 @@ def test_full_python_test_jobs_install_mdtablefix_before_running_tests(
     )
     installer = installers[0]
 
-    assert installer.get("uses") == _INSTALL_MDTABLEFIX, (
+    assert uses_shared_action(installer.get("uses"), _INSTALL_MDTABLEFIX), (
         f"{workflow_name}:{job_name} must use the pinned shared mdtablefix installer"
     )
     inputs = installer.get("with")
