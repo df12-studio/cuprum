@@ -6,6 +6,7 @@ preservation, and created-directory cleanup.
 
 from __future__ import annotations
 
+import dataclasses as dc
 import typing as typ
 
 import pytest
@@ -29,55 +30,73 @@ if typ.TYPE_CHECKING:
     import pathlib as pth
 
 
+@dc.dataclass(frozen=True, slots=True)
+class _OwnershipCase:
+    """Describe one rollback ownership classification case."""
+
+    current: tuple[int, int, int] | None
+    published: tuple[int, int, int] | None
+    previous: tuple[int, int, int] | None
+    has_backup: bool = dc.field(kw_only=True)
+    expected: str = dc.field(kw_only=True)
+
+
 @pytest.mark.parametrize(
-    ("current", "published", "previous", "has_backup", "expected"),
+    "case",
     [
-        pytest.param((1, 1, 1), (1, 1, 1), None, False, "owned", id="owned"),
         pytest.param(
-            (2, 2, 2),
-            (1, 1, 1),
-            (2, 2, 2),
-            False,
-            "unchanged",
+            _OwnershipCase(
+                (1, 1, 1),
+                (1, 1, 1),
+                None,
+                has_backup=False,
+                expected="owned",
+            ),
+            id="owned",
+        ),
+        pytest.param(
+            _OwnershipCase(
+                (2, 2, 2),
+                (1, 1, 1),
+                (2, 2, 2),
+                has_backup=False,
+                expected="unchanged",
+            ),
             id="replacement-never-landed",
         ),
         pytest.param(
-            (3, 3, 3),
-            (1, 1, 1),
-            (2, 2, 2),
-            True,
-            "foreign",
+            _OwnershipCase(
+                (3, 3, 3),
+                (1, 1, 1),
+                (2, 2, 2),
+                has_backup=True,
+                expected="foreign",
+            ),
             id="foreign-with-backup",
         ),
         pytest.param(
-            (3, 3, 3),
-            (1, 1, 1),
-            (2, 2, 2),
-            False,
-            "absent",
+            _OwnershipCase(
+                (3, 3, 3),
+                (1, 1, 1),
+                (2, 2, 2),
+                has_backup=False,
+                expected="absent",
+            ),
             id="foreign-without-backup",
         ),
     ],
 )
-def test_ownership_classification(
-    current: tuple[int, int, int] | None,
-    published: tuple[int, int, int] | None,
-    previous: tuple[int, int, int] | None,
-    *,
-    has_backup: bool,
-    expected: str,
-) -> None:
+def test_ownership_classification(case: _OwnershipCase) -> None:
     """Every rollback ownership outcome is classified distinctly."""
     outcome = _classify_ownership(
-        current,
-        published,
-        previous,
-        has_backup=has_backup,
+        case.current,
+        case.published,
+        case.previous,
+        has_backup=case.has_backup,
     )
 
-    assert outcome == expected, (
-        f"current={current!r}, published={published!r}, previous={previous!r}, "
-        f"has_backup={has_backup} should classify as {expected!r}, got {outcome!r}"
+    assert outcome == case.expected, (
+        f"{case!r} should classify as {case.expected!r}, got {outcome!r}"
     )
 
 
