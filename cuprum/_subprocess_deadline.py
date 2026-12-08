@@ -104,6 +104,32 @@ async def _wait_for_exit_code(
     return exit_code, exited_at
 
 
+def _remaining_deadline(execution: _SubprocessExecution) -> float | None:
+    """Return the seconds left for a supervised exit wait, or the full timeout.
+
+    Only the supervised policy shares its pre-spawn budget with startup;
+    INHERIT and OWN_GROUP keep their previous full wait.
+
+    Returns
+    -------
+    float | None
+        The seconds left, or ``None`` when no timeout is configured.
+    """
+    timeout = execution.timeout
+    if timeout is None or not execution.supervises_descendants:
+        return timeout
+    started_at = getattr(execution, "started_at", 0.0)
+    elapsed = 0.0
+    if started_at > 0:
+        clock = getattr(
+            execution.observation,
+            "monotonic_clock",
+            time.monotonic,
+        )
+        elapsed = clock() - started_at
+    return timeout - elapsed
+
+
 async def _wait_for_exit_code_within_timeout(
     process: asyncio.subprocess.Process,
     execution: _SubprocessExecution,
@@ -126,20 +152,7 @@ async def _wait_for_exit_code_within_timeout(
         If the remaining deadline is non-positive or expires.
     """
     timeout = execution.timeout
-    remaining = None
-    if timeout is not None:
-        # A zero started_at is the stand-in default in tests that have no
-        # pre-spawn sample; production stamps a real monotonic reading.
-        started_at = getattr(execution, "started_at", 0.0)
-        elapsed = 0.0
-        if started_at > 0:
-            clock = getattr(
-                execution.observation,
-                "monotonic_clock",
-                time.monotonic,
-            )
-            elapsed = clock() - started_at
-        remaining = timeout - elapsed
+    remaining = _remaining_deadline(execution)
     ownership = _OwnershipFacts(
         owns_group=execution.owns_process_group,
         supervised=execution.supervises_descendants,
