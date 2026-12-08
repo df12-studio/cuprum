@@ -6,6 +6,7 @@ import dataclasses as dc
 import io
 import struct
 import typing as typ
+import warnings
 import zipfile
 import zlib
 
@@ -89,6 +90,42 @@ def zip_bytes(
     ) as archive:
         for name, content in members.items():
             archive.writestr(name, content)
+    return buffer.getvalue()
+
+
+def ordered_zip_bytes(
+    members: cabc.Iterable[tuple[str, bytes]],
+    *,
+    compression: int = zipfile.ZIP_DEFLATED,
+) -> bytes:
+    """Build an in-memory ZIP from ordered records, preserving duplicates.
+
+    A mapping would collapse two records that share a name, which is exactly
+    the archive shape the collision policy must reject.
+
+    Parameters
+    ----------
+    members : collections.abc.Iterable[tuple[str, bytes]]
+        Member names and contents in the order they should be recorded.
+    compression : int
+        ``zipfile`` compression method applied to every member.
+
+    Returns
+    -------
+    bytes
+        The complete ZIP archive bytes.
+    """
+    buffer = io.BytesIO()
+    with warnings.catch_warnings():
+        # ``writestr`` warns about the duplicate names this helper must emit.
+        warnings.filterwarnings("ignore", message="Duplicate name")
+        with zipfile.ZipFile(
+            buffer,
+            mode="w",
+            compression=compression,
+        ) as archive:
+            for name, content in members:
+                archive.writestr(name, content)
     return buffer.getvalue()
 
 

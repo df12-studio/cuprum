@@ -8,12 +8,13 @@ Members are streamed into staging with bounded zlib chunks, and published only
 after every member validates, so a rejected archive leaves outputs untouched.
 
 Central-directory parsing lives in :mod:`benchmarks._archive_preflight` and
-member-path containment in :mod:`benchmarks._archive_paths`; this module is the
+member-name policy in :mod:`benchmarks._archive_layout`; this module is the
 single orchestration point that composes them with staging and publication.
 """
 
 from __future__ import annotations
 
+import dataclasses as dc
 import io
 import pathlib as pth
 import shutil
@@ -22,9 +23,9 @@ import typing as typ
 import zipfile
 from contextlib import contextmanager
 
+from benchmarks._archive_layout import plan_member_destinations
 from benchmarks._archive_limits import ArchiveLimits, ExpansionBudget
 from benchmarks._archive_members import member_data, require_supported_compression
-from benchmarks._archive_paths import artefact_member_path, require_directory_contained
 from benchmarks._archive_preflight import (
     central_directory_start,
     require_directory_entry_count,
@@ -42,6 +43,7 @@ def _open_zip(source: typ.IO[bytes]) -> zipfile.ZipFile:
 
 
 _DEFAULT_ARCHIVE_LIMITS = ArchiveLimits()
+_PAYLOAD_DIRECTORY_NAME = "payload"
 
 
 def _require_archive_member_count(
@@ -146,24 +148,55 @@ def _member_data_end(
     return min((directory_start, *later_offsets))
 
 
-def _create_staging_member_path(
-    payload_dir: pth.Path,
+def _planned_destinations(
+    members: cabc.Sequence[zipfile.ZipInfo],
     *,
-    relative: pth.Path,
-) -> pth.Path:
-    """Create a member's staging parent directory and return its path.
+    output_root: pth.Path,
+) -> dict[str, pth.Path]:
+    """Return planned file destinations keyed by archive member name."""
+    # The layout is settled for the whole archive before any member is
+    # written, so an ambiguous later record cannot overwrite staged output.
+    return {
+        planned.archive_name: planned.destination
+        for planned in plan_member_destinations(
+            output_dir=output_root,
+            member_names=(member.filename for member in members),
+        )
+    }
 
-    TODO(#787): reject duplicate, case-colliding, and file-versus-directory
-    prefix collisions before writing.
 
-    Returns
-    -------
-    pathlib.Path
-        The staging path for the member.
-    """
-    staged = payload_dir / relative
-    staged.parent.mkdir(parents=True, exist_ok=True)
-    return staged
+@dc.dataclass(slots=True)
+class _MemberStager:
+    """Stream one archive member into its planned staging path."""
+
+    archive_bytes: bytes
+    members: cabc.Sequence[zipfile.ZipInfo]
+    directory_start: int
+    payload_dir: pth.Path
+    output_root: pth.Path
+    destinations: cabc.Mapping[str, pth.Path]
+    budget: ExpansionBudget
+
+    def stage(self, member: zipfile.ZipInfo) -> tuple[pth.Path, pth.Path] | None:
+        """Stage a file member, or return ``None`` for a directory record."""
+        compressed = member_data(
+            self.archive_bytes,
+            member,
+            data_end=_member_data_end(
+                self.members,
+                member,
+                directory_start=self.directory_start,
+            ),
+        )
+        if member.is_dir():
+            # TODO(#788): validate directory payloads and descriptors.
+            return None
+        destination = self.destinations[member.filename]
+        staged = self.payload_dir / destination.relative_to(self.output_root)
+        staged.parent.mkdir(parents=True, exist_ok=True)
+        with staged.open("wb") as sink:
+            stream_member_to_disk(compressed, member, sink, self.budget)
+        return destination, staged
 
 
 def _stage_artefact_members(
@@ -174,7 +207,7 @@ def _stage_artefact_members(
     limits: ArchiveLimits,
 ) -> dict[pth.Path, pth.Path]:
     """Extract every member into *staging_dir*, keyed by final destination."""
-    payload_dir = staging_dir / "payload"
+    payload_dir = staging_dir / _PAYLOAD_DIRECTORY_NAME
     payload_dir.mkdir()
     directory_start = central_directory_start(archive_bytes)
     outputs: dict[pth.Path, pth.Path] = {}
@@ -187,35 +220,20 @@ def _stage_artefact_members(
         members = archive.infolist()
         _require_archive_member_count(members, limits=limits)
         _require_declared_expanded_size(members, limits=limits)
-        budget = ExpansionBudget(limits=limits)
+        destinations = _planned_destinations(members, output_root=output_root)
+        stager = _MemberStager(
+            archive_bytes=archive_bytes,
+            members=members,
+            directory_start=directory_start,
+            payload_dir=payload_dir,
+            output_root=output_root,
+            destinations=destinations,
+            budget=ExpansionBudget(limits=limits),
+        )
         for member in members:
-            compressed = member_data(
-                archive_bytes,
-                member,
-                data_end=_member_data_end(
-                    members,
-                    member,
-                    directory_start=directory_start,
-                ),
-            )
-            if member.is_dir():
-                require_directory_contained(
-                    output_dir=output_root,
-                    archive_name=member.filename,
-                )
-                # TODO(#788): validate directory payloads and descriptors.
-                continue
-            destination = artefact_member_path(
-                output_dir=output_root,
-                archive_name=member.filename,
-            )
-            staged = _create_staging_member_path(
-                payload_dir,
-                relative=destination.relative_to(output_root),
-            )
-            with staged.open("wb") as sink:
-                stream_member_to_disk(compressed, member, sink, budget)
-            outputs[destination] = staged
+            staged = stager.stage(member)
+            if staged is not None:
+                outputs[staged[0]] = staged[1]
     return outputs
 
 
@@ -244,9 +262,10 @@ def extract_artefact_archive(
     Raises
     ------
     ValueError
-        If a member path escapes *output_dir* or the archive exceeds a
-        member-count or expanded-byte ceiling. Nothing is published until
-        every member has been extracted and validated.
+        If a member path escapes *output_dir*, collides with another member,
+        or the archive exceeds a member-count or expanded-byte ceiling.
+        Nothing is published until every member has been extracted and
+        validated.
     zipfile.BadZipFile
         If *archive_bytes* is not a valid ZIP archive. Nothing is published.
     """  # ruff: ignore[docstring-extraneous-exception] - helpers raise these for the public contract.
@@ -255,11 +274,16 @@ def extract_artefact_archive(
     output_root = output_dir.resolve()
     # TODO(#786): serialize publication with an output-directory lock.
     with _staging_directory(output_root) as staging_dir:
+        payload_dir = staging_dir / _PAYLOAD_DIRECTORY_NAME
         outputs = _stage_artefact_members(
             archive_bytes,
             staging_dir=staging_dir,
             output_root=output_root,
             limits=limits,
         )
-        publish_staged_outputs(outputs)
+        publish_staged_outputs(
+            outputs,
+            output_root=output_root,
+            staging_root=payload_dir,
+        )
     return tuple(outputs)
