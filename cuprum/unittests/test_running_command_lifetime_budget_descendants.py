@@ -21,7 +21,7 @@ import pytest
 
 from cuprum import ExecutionContext, ProcessGroupPolicy
 from cuprum.sh import SignalAfterExitError
-from cuprum.unittests._lifetime_budget_support import _Launch
+from cuprum.unittests._lifetime_budget_launch_support import _Launch
 from cuprum.unittests.test_running_command_lifetime_budget import (
     _BUDGET_S,
     _EXTERNAL_BOUND_S,
@@ -86,7 +86,13 @@ def test_inherit_expiry_leaves_a_pipe_holding_descendant(tmp_path: Path) -> None
                         _recording_observer(guard, handles),
                     ),
                     _record_descendant(
-                        pid_file, guard, "INHERIT", handles, reclaim=True
+                        _DescendantWatch(
+                            pid_file=pid_file,
+                            guard=guard,
+                            context="INHERIT",
+                            handles=handles,
+                            reclaim=True,
+                        )
                     ),
                     _wait_for_descendant,
                     budget=_BUDGET_S,
@@ -137,7 +143,13 @@ def test_own_group_expiry_reclaims_a_pipe_holding_descendant(
                         _recording_observer(guard, handles),
                     ),
                     _record_descendant(
-                        pid_file, guard, "OWN_GROUP", handles, reclaim=False
+                        _DescendantWatch(
+                            pid_file=pid_file,
+                            guard=guard,
+                            context="OWN_GROUP",
+                            handles=handles,
+                            reclaim=False,
+                        )
                     ),
                     _wait_for_descendant,
                     budget=_BUDGET_S,
@@ -156,13 +168,18 @@ def test_own_group_expiry_reclaims_a_pipe_holding_descendant(
         asyncio.run(run_case())
 
 
+class _DescendantWatch(typ.NamedTuple):
+    """What one readiness step needs to register a descendant."""
+
+    pid_file: Path
+    guard: ExternalWatchdog
+    context: str
+    handles: list[RunningCommand]
+    reclaim: bool
+
+
 def _record_descendant(
-    pid_file: Path,
-    guard: ExternalWatchdog,
-    context: str,
-    handles: list[RunningCommand],
-    *,
-    reclaim: bool,
+    watch: _DescendantWatch,
 ) -> cabc.Callable[[], cabc.Coroutine[typ.Any, typ.Any, None]]:
     """Return a readiness step that records the descendant with the guard.
 
@@ -180,19 +197,19 @@ def _record_descendant(
     def read_and_record() -> None:
         """Read the descendant's pid file and register it in this worker."""
         descendant = wait_for_pid_file(
-            pid_file,
+            watch.pid_file,
             seconds=10,
-            context=f"{context} descendant",
+            context=f"{watch.context} descendant",
         )
-        guard.record(descendant, owned=False)
+        watch.guard.record(descendant, owned=False)
 
     async def ready() -> None:
         """Wait for the descendant to be recorded by the worker."""
         try:
             await asyncio.to_thread(read_and_record)
         except ExternalCleanupUnavailableError:
-            if reclaim:
-                await _reclaim_descendant(handles, pid_file)
+            if watch.reclaim:
+                await _reclaim_descendant(watch.handles, watch.pid_file)
             raise
 
     return ready

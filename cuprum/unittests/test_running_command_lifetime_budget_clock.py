@@ -19,11 +19,11 @@ import typing as typ
 import pytest
 
 from cuprum.sh import TimeoutExpired
-from cuprum.unittests._lifetime_budget_support import (
-    _Budget,
+from cuprum.unittests._lifetime_budget_launch_support import (
     _Launch,
     _run_bounded,
 )
+from cuprum.unittests._lifetime_budget_support import _Budget
 
 if typ.TYPE_CHECKING:
     import types

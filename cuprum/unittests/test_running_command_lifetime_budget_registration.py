@@ -19,7 +19,7 @@ import typing as typ
 import pytest
 
 from cuprum import ExecutionContext, ProcessGroupPolicy
-from cuprum.unittests._lifetime_budget_support import _Launch, _start_launch
+from cuprum.unittests._lifetime_budget_launch_support import _Launch, _start_launch
 from cuprum.unittests.test_running_command_lifetime_budget import (
     _BUDGET_S,
     _EXTERNAL_BOUND_S,
@@ -31,6 +31,7 @@ from cuprum.unittests.test_running_command_lifetime_budget import (
     _context,
 )
 from cuprum.unittests.test_running_command_lifetime_budget_descendants import (
+    _DescendantWatch,
     _record_descendant,
     _recording_observer,
     _wait_for_descendant,
@@ -145,7 +146,13 @@ def test_a_failed_inherit_descendant_registration_reclaims_it(
                             _recording_observer(guard, handles),
                         ),
                         _record_descendant(
-                            pid_file, guard, "INHERIT", handles, reclaim=True
+                            _DescendantWatch(
+                                pid_file=pid_file,
+                                guard=guard,
+                                context="INHERIT",
+                                handles=handles,
+                                reclaim=True,
+                            )
                         ),
                         _wait_for_descendant,
                         budget=_BUDGET_S,
@@ -206,7 +213,13 @@ def test_a_failed_descendant_registration_settles_the_owned_group(
                             _recording_observer(guard, handles),
                         ),
                         _record_descendant(
-                            pid_file, guard, "OWN_GROUP", handles, reclaim=False
+                            _DescendantWatch(
+                                pid_file=pid_file,
+                                guard=guard,
+                                context="OWN_GROUP",
+                                handles=handles,
+                                reclaim=False,
+                            )
                         ),
                         _wait_for_descendant,
                         budget=_BUDGET_S,

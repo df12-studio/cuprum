@@ -35,13 +35,15 @@ from cuprum import (
     sh,
 )
 from cuprum.events import ExecEvent, TerminalOutcome
+from cuprum.unittests._lifetime_budget_launch_support import (
+    _Launch,
+    _run_bounded,
+    _start_launch,
+)
 from cuprum.unittests._lifetime_budget_support import (
     _bounded,
     _Budget,
-    _Launch,
     _remaining_budget,
-    _run_bounded,
-    _start_launch,
 )
 from tests.helpers.lifetime_cleanup import (
     ExternalWatchdog,
