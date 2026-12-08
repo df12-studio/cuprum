@@ -118,7 +118,7 @@ in one does not offset another.
   in-process checks only for reservation values and independent directories.
 - Risk: the lock filename can be claimed through a short name or alternate
   data stream on Windows. Severity: medium. Likelihood: medium. Mitigation:
-  normalise the root component (strip alternate-stream suffix, trailing dots
+  normalize the root component (strip alternate-stream suffix, trailing dots
   and spaces, casefold) and add the lock file's actual short name from
   `GetShortPathNameW`.
 - Risk: a symlink at the Windows lock path redirects locking to an attacker's
@@ -135,20 +135,23 @@ in one does not offset another.
   insertion point, and rebase onto `main` after #766 merges.
 - Risk: subprocess handshakes hang the suite. Severity: medium. Likelihood:
   medium. Mitigation: bounded reads with a queue timeout, pytest's 30-second
-  per-test timeout, and fixture finalisers that terminate and reap every child.
+  per-test timeout, and fixture finalizers that terminate and reap every child.
 
 ## Progress
 
 - [x] (2026-12-08) Reconnaissance: read issue #786, PR #766, its archive
   modules and tests, the Python rules, and the CI extension jobs.
 - [x] (2026-12-08) Drafted this ExecPlan.
-- [ ] `EP-M1` Add `benchmarks/_artefact_lock.py` with the POSIX and Windows
-  locks and the reservation value; unit-test the pure reservation rules.
-- [ ] `EP-M2` Hold the lock across staging, publication, and cleanup in
-  `extract_artefact_archive`; reject reserved archive members; adapt #766's
-  output assertions for the persistent Windows lock file.
-- [ ] `EP-M3` Add cross-process contention, release, termination, equivalent
-  path, independent directory, and Windows symlink tests.
+- [x] (2026-12-08) `EP-M1` Added `benchmarks/_artefact_lock.py` with the
+  POSIX and Windows locks and the reservation value; the pure reservation rules
+  and native Windows cases are unit-tested.
+- [x] (2026-12-08) `EP-M2` `extract_artefact_archive` now holds the lock
+  across staging, publication, and cleanup; reserved members are rejected;
+  #766's payload assertions exclude the persistent Windows lock file.
+- [x] (2026-12-08) `EP-M3` Added cross-process contention, release,
+  termination, equivalent-path, independent-directory, extraction-boundary,
+  publication-serialization, and Windows-only tests (73 archive tests pass on
+  Linux; 4 Windows-only cases skip).
 - [ ] `EP-M4` Update the developers' guide and repository layout, add the
   focused Windows CI step, run all gates, request CodeRabbit review, and
   deliver the draft pull request.
@@ -156,6 +159,13 @@ in one does not offset another.
   request to equilibrium and merge.
 
 ## Surprises & discoveries
+
+- Observation: integrating the lock pushed `benchmarks/_artefact_archive.py`
+  from 381 to 427 lines, past the 400-line Pylint ceiling. Evidence:
+  `wc -l benchmarks/_artefact_archive.py`. Impact: member path resolution,
+  containment, and reservation moved to the new `benchmarks/_archive_paths.py`,
+  restoring the extractor to 372 lines and keeping the policy beside the lock's
+  reservation value.
 
 - Observation: PR #766 is still open with a CodeRabbit `CHANGES_REQUESTED`
   review on head `883c4733a`, and its review asks for a module split. The
@@ -291,7 +301,7 @@ destination, removes staging, and releases. A lock is correct when, for any two
 extractors `A` and `B` on the same `R`, their critical sections do not overlap,
 and when an extractor that terminates without releasing still allows a later
 extractor to acquire. For an archive member `m`, let `root(m)` be the first
-component of `m`'s normalised relative path and let `resolved_root(m)` be the
+component of `m`'s normalized relative path and let `resolved_root(m)` be the
 first component of its resolved destination relative to `R`. `m` is reserved
 when either component names the lock file under the host's filename equivalence.
 
@@ -312,7 +322,7 @@ when either component names the lock file under the host's filename equivalence.
   reparse point. Established by opening with `FILE_FLAG_OPEN_REPARSE_POINT` and
   inspecting `dwFileAttributes` through the handle.
 - `INV-reserved`: no published member resolves to the lock entry or a
-  descendant, including through normalisation, symlink aliases, and Windows
+  descendant, including through normalization, symlink aliases, and Windows
   filename aliases. Established by the reservation check before staging.
 - `INV-cleanup`: staging is removed, on success and failure, while the lock is
   still held.
@@ -340,8 +350,8 @@ when either component names the lock file under the host's filename equivalence.
 
 ### Verification methods and evidence
 
-- Reservation rules: parameterised unit tests over file members, directory
-  members, descendants, nested basename allowances, lexical normalisation,
+- Reservation rules: parameterized unit tests over file members, directory
+  members, descendants, nested basename allowances, lexical normalization,
   symlink aliases, and Windows alias keys. Expected: `ValueError` naming the
   reserved path, with no published payload.
 - POSIX and cross-platform contention: a child process holds the lock, a
@@ -371,7 +381,7 @@ when either component names the lock file under the host's filename equivalence.
 - Windows native: reparse-point rejection for live and dangling symlinks,
   different `TEMP`/`TMP` values across contending children, and the persistent
   lock file's presence. Expected: `OSError` with `ELOOP`; symlink targets are
-  unchanged; contention still serialises.
+  unchanged; contention still serializes.
 - Gates: `make check-fmt`, `make lint`, `make typecheck`, `make test`, and
   `make markdownlint`. The Windows CI step provides the native evidence.
 

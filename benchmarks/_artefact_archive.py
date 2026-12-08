@@ -6,10 +6,12 @@ preflight counts central-directory records before ``ZipFile`` allocates them,
 and per-member, whole-archive, and member-count ceilings bound the rest.
 Members are streamed into staging with bounded zlib chunks, and published only
 after every member validates, so a rejected archive leaves outputs untouched.
-
-Central-directory parsing lives in :mod:`benchmarks._archive_preflight` and
-member-path containment in :mod:`benchmarks._archive_paths`; this module is the
-single orchestration point that composes them with staging and publication.
+Central-directory parsing lives in :mod:`benchmarks._archive_preflight`, and
+member-path containment and lock-path reservation in
+:mod:`benchmarks._archive_paths`; this module is the single orchestration point
+that composes them with staging and publication. An exclusive output-directory
+lock serializes cooperating extractors across destination resolution, staging,
+publication, and cleanup.
 """
 
 from __future__ import annotations
@@ -24,13 +26,18 @@ from contextlib import contextmanager
 
 from benchmarks._archive_limits import ArchiveLimits, ExpansionBudget
 from benchmarks._archive_members import member_data, require_supported_compression
-from benchmarks._archive_paths import artefact_member_path, require_directory_contained
+from benchmarks._archive_paths import (
+    OutputTarget,
+    artefact_member_path,
+    require_directory_contained,
+)
 from benchmarks._archive_preflight import (
     central_directory_start,
     require_directory_entry_count,
 )
 from benchmarks._archive_publication import publish_staged_outputs
 from benchmarks._archive_stream import stream_member_to_disk
+from benchmarks._artefact_lock import output_directory_lock
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -170,7 +177,7 @@ def _stage_artefact_members(
     archive_bytes: bytes,
     *,
     staging_dir: pth.Path,
-    output_root: pth.Path,
+    target: OutputTarget,
     limits: ArchiveLimits,
 ) -> dict[pth.Path, pth.Path]:
     """Extract every member into *staging_dir*, keyed by final destination."""
@@ -200,18 +207,18 @@ def _stage_artefact_members(
             )
             if member.is_dir():
                 require_directory_contained(
-                    output_dir=output_root,
+                    target=target,
                     archive_name=member.filename,
                 )
                 # TODO(#788): validate directory payloads and descriptors.
                 continue
             destination = artefact_member_path(
-                output_dir=output_root,
+                target=target,
                 archive_name=member.filename,
             )
             staged = _create_staging_member_path(
                 payload_dir,
-                relative=destination.relative_to(output_root),
+                relative=destination.relative_to(target.root),
             )
             with staged.open("wb") as sink:
                 stream_member_to_disk(compressed, member, sink, budget)
@@ -244,21 +251,29 @@ def extract_artefact_archive(
     Raises
     ------
     ValueError
-        If a member path escapes *output_dir* or the archive exceeds a
-        member-count or expanded-byte ceiling. Nothing is published until
-        every member has been extracted and validated.
+        If a member path escapes *output_dir*, claims the reserved lock entry,
+        or the archive exceeds a member-count or expanded-byte ceiling.
+        Nothing is published until every member has been extracted and
+        validated.
     zipfile.BadZipFile
         If *archive_bytes* is not a valid ZIP archive. Nothing is published.
+    OSError
+        If the output-directory lock cannot be acquired. Nothing is staged.
     """  # ruff: ignore[docstring-extraneous-exception] - helpers raise these for the public contract.
     require_directory_entry_count(archive_bytes, max_members=limits.max_members)
     output_dir.mkdir(parents=True, exist_ok=True)
     output_root = output_dir.resolve()
-    # TODO(#786): serialize publication with an output-directory lock.
-    with _staging_directory(output_root) as staging_dir:
+    # Hold the lock across destination resolution, staging, every publication
+    # move, and staging cleanup so cooperating extractors cannot interleave.
+    with (
+        output_directory_lock(output_root) as reservation,
+        _staging_directory(output_root) as staging_dir,
+    ):
+        target = OutputTarget(root=output_root, reservation=reservation)
         outputs = _stage_artefact_members(
             archive_bytes,
             staging_dir=staging_dir,
-            output_root=output_root,
+            target=target,
             limits=limits,
         )
         publish_staged_outputs(outputs)
