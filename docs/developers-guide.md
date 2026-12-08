@@ -8018,8 +8018,8 @@ The short version is:
 - `$(DF12_PYLINT)` keeps its own `PYLINTHOME` under CPython 3.14, so the two
   Pylint passes never share cache state.
 - `$(DF12_PYLINT)` enables every message shipped by
-  `df12-python-lints` v0.3.0 under CPython 3.14 while retaining Cuprum's
-  `py-version = "3.12"` semantic baseline.
+  the pinned `df12-python-lints` commit (`DF12_PYTHON_LINTS_REF`) under CPython
+  3.14 while retaining Cuprum's `py-version = "3.12"` semantic baseline.
 - `$(AMBRLEAKS)` scans `cuprum/unittests`, `scripts/tests`, and `tests`; exact
   deterministic fixture values that resemble secrets belong in `ambrleaks.toml`.
 - `$(SKYLOS)` runs the installed `df12-skylos` command from
@@ -8476,7 +8476,7 @@ Table: Lint-related Makefile variables and their defaults.
 | `PYLINT`                | Derived command                                                             | Full PyPy-backed Pylint command used by `make lint`.                                                                        |
 | `DF12_PYTHON_LINTS_REF` | `390ab091…` (full SHA)                                                      | Commit pinned for DF12 lint tooling; no tag carries the fix.                                                                |
 | `DF12_PYTHON`           | `3.14`                                                                      | CPython runtime used for df12 Pylint and `ambrleaks`.                                                                       |
-| `DF12_PYLINT_MESSAGES`  | All v0.3.0 message IDs, including `R9112`                                   | Explicit allowlist for the df12 Pylint pass.                                                                                |
+| `DF12_PYLINT_MESSAGES`  | All pinned-commit message IDs, incl. `R9112`                                | Explicit allowlist for the df12 Pylint pass.                                                                                |
 | `DF12_PYLINT`           | Derived command                                                             | CPython 3.14 Pylint command loading `df12_python_lints`.                                                                    |
 | `AMBRLEAKS`             | Derived command                                                             | Lock-backed snapshot-scanner command used by `make lint`.                                                                   |
 | `DF12_GATES_SHA`        | `56ad71721c3f1f2164ec84b69150582488f1a927`                                  | Pinned df12-python-lints commit providing the Skylos and duplication gates.                                                 |
@@ -8523,8 +8523,8 @@ a separate house style. The imported policy consists of:
   enables only the selected messages that complement Ruff.
 - A PyPy-backed vanilla Pylint invocation in an isolated tool environment,
   pinned to specific PyPy, Pylint, and Astroid releases.
-- Every `df12-python-lints` v0.3.0 message, including `R9112`, executed under
-  CPython 3.14.
+- Every message shipped by the pinned `df12-python-lints` commit, including
+  `R9112`, executed under CPython 3.14.
 - `ambrleaks` coverage for unit, script, and behavioural Syrupy snapshots.
 
 This means new code should prefer:

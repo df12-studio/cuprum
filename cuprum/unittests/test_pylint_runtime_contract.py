@@ -1,4 +1,18 @@
-"""Integration contracts for the isolated classic and DF12 Pylint passes."""
+"""Integration contracts for the isolated classic and DF12 Pylint passes.
+
+Purpose: verify the two isolated lint environments (classic Pylint under PyPy
+3.12, DF12 Pylint under CPython 3.14), their pinned tool versions, and how each
+pass reports and propagates diagnostics.
+
+Relationship to the Makefile: every test skips unless `make pylint-integration`
+supplies `PYLINT_PYTHON`, `PYLINT_VERSION` and `ASTROID_VERSION`, because the
+isolated environments exist only when that target has built them.
+
+Multi-worker contract: the DF12 pass runs with `--jobs=0`, so one C9102 must be
+reported per module under one worker, two workers and every core. The
+parametrized `test_df12_reports_each_diagnostic_once_under_any_worker_count`
+fails if the pinned plugin commit duplicates messages across workers.
+"""
 
 from __future__ import annotations
 
