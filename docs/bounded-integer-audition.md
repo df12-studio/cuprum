@@ -133,9 +133,10 @@ impl BoundedFrameLimit {
 }
 ```
 
-Nutype validates construction but does not clamp. The adapter clamps first and
-then calls the generated `try_new`; a separate raw `try_new` path demonstrates
-rejection:
+Nutype validates construction but has no built-in clamping constructor. The
+adapter clamps first and then calls the generated `try_new`; a separate raw
+`try_new` path demonstrates rejection. A custom `with` sanitizer could clamp
+instead, but the explicit adapter clamp keeps rejection demonstrable:
 
 ```rust
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -244,12 +245,12 @@ Deranged and Bounded Integer. The divergence is policy, not arithmetic overflow.
 
 _Table 4: Construction and mutation surface of each representation._
 
-| Representation | Clamping         | Rejection         | Rejection detail | Const             | Default              | Bypass                                                                                |
-| -------------- | ---------------- | ----------------- | ---------------- | ----------------- | -------------------- | ------------------------------------------------------------------------------------- |
-| Handwritten    | explicit         | explicit `Option` | none             | yes               | none                 | none                                                                                  |
-| Deranged 0.5.9 | `new_saturating` | `new`, `TryFrom`  | none             | `new_static`      | none for `Ranged*`   | `new_unchecked`, `narrow_unchecked`, and unchecked arithmetic are `unsafe`            |
-| Bounded 0.6.2  | `new_saturating` | `new`, `TryFrom`  | none             | `const_new`       | only when `MIN` is 0 | `new_unchecked`, `new_ref_unchecked`, `new_mut_unchecked`, and `get_mut` are `unsafe` |
-| Nutype 0.8.0   | adapter clamp    | `try_new`         | bound-specific   | opt-in `const_fn` | opt-in derive        | none with default features                                                            |
+| Representation | Clamping                   | Rejection         | Rejection detail | Const             | Default              | Bypass                                                                                |
+| -------------- | -------------------------- | ----------------- | ---------------- | ----------------- | -------------------- | ------------------------------------------------------------------------------------- |
+| Handwritten    | explicit                   | explicit `Option` | none             | yes               | none                 | none                                                                                  |
+| Deranged 0.5.9 | `new_saturating`           | `new`, `TryFrom`  | none             | `new_static`      | none for `Ranged*`   | `new_unchecked`, `narrow_unchecked`, and unchecked arithmetic are `unsafe`            |
+| Bounded 0.6.2  | `new_saturating`           | `new`, `TryFrom`  | none             | `const_new`       | only when `MIN` is 0 | `new_unchecked`, `new_ref_unchecked`, `new_mut_unchecked`, and `get_mut` are `unsafe` |
+| Nutype 0.8.0   | adapter clamp or sanitizer | `try_new`         | bound-specific   | opt-in `const_fn` | opt-in derive        | none with default features                                                            |
 
 The adapter types keep their representation private. Compile-fail doctests
 confirm that the field cannot be read or mutated from outside, and positive
@@ -277,16 +278,16 @@ and values above the 1 GiB cap.
 
 _Table 5: Policy fit by workload._
 
-| Requirement                                      | Deranged | Bounded Integer | Nutype     | Handwritten    |
-| ------------------------------------------------ | -------- | --------------- | ---------- | -------------- |
-| Explicit clamping (frame length)                 | yes      | yes             | no         | yes            |
-| Rejection (BufferSize)                           | yes      | yes             | yes        | yes            |
-| Rejection reason (BufferSize)                    | no       | no              | yes        | caller-defined |
-| Signed input and checked conversion (BufferSize) | no       | no              | no         | yes            |
-| Checked arithmetic (frame length)                | yes      | yes             | no         | adapter code   |
-| Const construction (frame length)                | yes      | yes             | opt-in     | yes            |
-| Runtime dependencies (defaults off)              | none     | none            | none       | none           |
-| Build-time dependency surface                    | none     | none            | proc macro | none           |
+| Requirement                                      | Deranged | Bounded Integer | Nutype         | Handwritten    |
+| ------------------------------------------------ | -------- | --------------- | -------------- | -------------- |
+| Explicit clamping (frame length)                 | yes      | yes             | sanitizer only | yes            |
+| Rejection (BufferSize)                           | yes      | yes             | yes            | yes            |
+| Rejection reason (BufferSize)                    | no       | no              | yes            | caller-defined |
+| Signed input and checked conversion (BufferSize) | no       | no              | no             | yes            |
+| Checked arithmetic (frame length)                | yes      | yes             | no             | adapter code   |
+| Const construction (frame length)                | yes      | yes             | opt-in         | yes            |
+| Runtime dependencies (defaults off)              | none     | none            | none           | none           |
+| Build-time dependency surface                    | none     | none            | proc macro     | none           |
 
 The `Handwritten` column records the existing implementation for each workload:
 the `BufferSize` wrapper for the signed-input row, and the frame-length clamp
@@ -318,9 +319,9 @@ arithmetic operations; Bounded Integer exposes `new_unchecked`,
 `new_ref_unchecked`, `new_mut_unchecked`, and `get_mut`. The first has more
 unsafe arithmetic entry points, and the second has a mutable unchecked path.
 The audition records those different shapes rather than ranking them, so it
-expresses no preference between the two. Nutype is a validating constructor,
-not a clamping type, and its proc-macro build surface is disproportionate for a
-three-line clamp.
+expresses no preference between the two. Nutype has no built-in clamping
+constructor; a custom sanitizer can clamp, but it supplies no arithmetic and
+its proc-macro build surface is disproportionate for a three-line clamp.
 
 The companion
 [BufferSize representation audition](buffer-size-representation-audition.md)
