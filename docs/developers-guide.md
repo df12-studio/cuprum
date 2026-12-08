@@ -4742,10 +4742,30 @@ module bullets below record that ownership; the
 [repository layout](repository-layout.md) lists the same modules alongside the
 rest of the tree.
 
+Cooperating extractions of one output directory are serialized by an exclusive
+operating-system lock held from destination resolution through staging, every
+publication move, and staging cleanup. On POSIX the lock is an advisory
+`flock(LOCK_EX)` on the output directory itself, so it creates no entry. On
+Windows it is a blocking exclusive `LockFileEx` byte-range lock on the
+persistent file `.cuprum-benchmark-artefact.lock` in the output root; Windows
+releases the lock when the owning process exits, and the file is never deleted
+so waiters always open the same object. A symbolic link or other reparse point
+at that Windows path is rejected rather than followed. The lock is advisory: it
+coordinates extractors that use `benchmarks/_artefact_archive.py`, not
+arbitrary readers or other writers. Every platform reserves the lock filename
+so an archive member cannot claim it, including through lexical normalization,
+resolved symlink aliases, and Windows case, trailing-character,
+alternate-stream, and short-name aliases.
+
+Transactional publication (backups, rollback, recovery manifests), concurrent
+path containment, and additional ZIP header invariants are tracked as follow-up
+work in issues #785, #787, and #788.
+
 - `benchmarks/_artefact_archive.py` — the single extraction orchestration
-  point: expanded-size policy, the staging lifecycle, and publication.
-  `extract_artefact_archive` runs the central-directory preflight, stages every
-  member, and publishes only after all members validate.
+  point: expanded-size policy, the staging lifecycle, locking, and publication.
+  `extract_artefact_archive` runs the central-directory preflight, holds the
+  output lock, stages every member, and publishes only after all members
+  validate.
 - `benchmarks/_archive_limits.py` — `ArchiveLimits` per-member, whole-archive,
   and member-count ceilings, plus the `ExpansionBudget` counters charged by the
   streaming reader.
@@ -4760,9 +4780,18 @@ rest of the tree.
   [#785](https://github.com/leynos/cuprum/issues/785).
 - `benchmarks/_archive_preflight.py` — central-directory walking and member
   counting before `ZipFile` allocates records; ZIP64 layouts are rejected.
-- `benchmarks/_archive_paths.py` — member-path containment: file members must
-  resolve strictly inside the output root, while directory members may name the
-  root itself.
+- `benchmarks/_archive_paths.py` — member-path containment and lock-path
+  reservation: file members must resolve strictly inside the output root,
+  directory members may name the root itself, and neither may claim the
+  reserved lock entry. It owns `OutputTarget`, the resolved root plus its
+  reservation.
+- `benchmarks/_artefact_lock.py` — acquires the platform lock for an output
+  root and yields the root filenames reserved for it. POSIX opens the directory
+  and blocks on `flock(LOCK_EX)`; Windows opens the persistent lock file with
+  `FILE_FLAG_OPEN_REPARSE_POINT`, rejects a reparse point through the handle,
+  blocks on `LockFileEx` for byte zero, and adds the file's actual short name
+  to the reservation. `require_lock_path_unclaimed` compares a member's
+  normalized root component and its resolved destination with the reservation.
 - `benchmarks/_github_http.py` — authenticated GitHub request construction,
   bounded response reads, retries, and cross-origin redirect policy for
   benchmark baseline discovery and downloads. `_load_bounded_response_bytes`
@@ -4782,10 +4811,6 @@ rest of the tree.
   comparison-group validation.
 - `benchmarks/_tee_profile_worker_backend.py` — backend selection for the tee
   hot-path profiling worker (`_EnvBackendSelector` and its supporting state).
-
-Output locking and concurrent path containment remain follow-up work in
-[#786](https://github.com/leynos/cuprum/issues/786) and
-[#787](https://github.com/leynos/cuprum/issues/787).
 
 Test helpers:
 

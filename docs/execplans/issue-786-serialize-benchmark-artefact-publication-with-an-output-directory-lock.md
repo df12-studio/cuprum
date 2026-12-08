@@ -152,9 +152,10 @@ in one does not offset another.
   termination, equivalent-path, independent-directory, extraction-boundary,
   publication-serialization, and Windows-only tests (73 archive tests pass on
   Linux; 4 Windows-only cases skip).
-- [ ] `EP-M4` Update the developers' guide and repository layout, add the
-  focused Windows CI step, run all gates, request CodeRabbit review, and
-  deliver the draft pull request.
+- [x] (2026-12-08) `EP-M4` Documented the advisory scope, persistent Windows
+  lock file, reserved filename, and new modules in the developers' guide and
+  repository layout; added the focused Windows lock-test step to
+  `extension-tests-windows`. Repository gates and CodeRabbit review remain.
 - [ ] Delivery: rebase onto `main` when #766 merges, push, and babysit the pull
   request to equilibrium and merge.
 
