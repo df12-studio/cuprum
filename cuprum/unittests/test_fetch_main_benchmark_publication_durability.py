@@ -234,7 +234,7 @@ def test_partial_restore_syncs_the_completed_restore(
     nested.mkdir(parents=True)
     for path in (nested / "a.json", output_dir / "b.json", output_dir / "c.json"):
         path.write_text("keep", encoding="utf-8")
-    synced: list[pth.Path] = []
+    events: list[str] = []
 
     def fail_some(source: pth.Path, destination: pth.Path) -> None:
         """Fail c.json's publication and b.json's restore."""
@@ -244,11 +244,13 @@ def test_partial_restore_syncs_the_completed_restore(
         if destination.name == "b.json" and ".restore" in source.name:
             msg = "restore failed"
             raise OSError(msg)
+        kind = "restore" if ".restore" in source.name else "replace"
+        events.append(f"{kind}:{destination}")
         _real_replace_path(source, destination)
 
     def record_sync(directory: pth.Path) -> None:
         """Record the directory that would be synced."""
-        synced.append(directory.resolve())
+        events.append(f"sync:{directory.resolve()}")
 
     monkeypatch.setattr(
         "benchmarks._archive_publication._replace_path",
@@ -270,8 +272,12 @@ def test_partial_restore_syncs_the_completed_restore(
             limits=_limits(),
         )
 
-    assert nested.resolve() in synced, (
-        "the directory whose restore completed must be synced"
+    restore_event = f"restore:{nested / 'a.json'}"
+    sync_event = f"sync:{nested.resolve()}"
+    assert restore_event in events, "the completed restore must be recorded"
+    assert sync_event in events, "the restored directory must be synced"
+    assert events.index(restore_event) < events.index(sync_event), (
+        "the completed restore must precede the directory sync"
     )
 
 

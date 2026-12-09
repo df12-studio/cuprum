@@ -29,6 +29,7 @@ from benchmarks._archive_manifests import (
 )
 from benchmarks._archive_preparation import (
     _COPY_CHUNK_BYTES,
+    _apply_metadata,
     _open_exclusive,
     _prepare_outputs,
     _sibling_path,
@@ -69,9 +70,12 @@ class RollbackIncompleteError(RuntimeError):
         manifest = staging_dir / "backup" / "manifest.json"
         pending = ", ".join(sorted(str(path) for path in self.unresolved))
         detail = f"; unresolved: {pending}" if pending else ""
+        manifest_written = False
+        with suppress(OSError):
+            manifest_written = manifest.exists()
         recovery = (
             f"see {manifest}"
-            if manifest.exists()
+            if manifest_written
             else "no recovery manifest could be written"
         )
         super().__init__(
@@ -106,8 +110,9 @@ def _restore_backup(
         with _open_exclusive(temporary) as sink, backup.open("rb") as source:
             shutil.copyfileobj(source, sink, length=_COPY_CHUNK_BYTES)
             sink.flush()
+            source_stat = os.fstat(source.fileno())
+            _apply_metadata(temporary, sink.fileno(), source_stat)
             os.fsync(sink.fileno())
-        shutil.copystat(backup, temporary)
         _replace_path(temporary, destination)
         state.restored.add(destination)
     except OSError as exc:

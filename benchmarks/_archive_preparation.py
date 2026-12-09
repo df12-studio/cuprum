@@ -105,6 +105,28 @@ def _require_backup_matches(
         raise ValueError(msg)
 
 
+def _apply_mode(path: pth.Path, descriptor: int, mode: int) -> None:
+    """Apply *mode* to the open file, with a path fallback on Windows."""
+    if os.name == "nt":
+        path.chmod(mode)
+    else:
+        os.fchmod(descriptor, mode)
+
+
+def _apply_metadata(
+    path: pth.Path,
+    descriptor: int,
+    source_stat: os.stat_result,
+) -> None:
+    """Apply *source_stat*'s mode and times to the open file at *path*."""
+    _apply_mode(path, descriptor, stat.S_IMODE(source_stat.st_mode))
+    times = (source_stat.st_atime_ns, source_stat.st_mtime_ns)
+    if os.name == "nt":
+        os.utime(path, ns=times)
+    else:
+        os.utime(descriptor, ns=times)
+
+
 def _copy_to_backup(
     destination: pth.Path,
     backup: pth.Path,
@@ -121,11 +143,7 @@ def _copy_to_backup(
             # Apply the metadata read from the open source, so a path that
             # changes underneath the copy cannot contribute its mode or time.
             source_stat = os.fstat(source.fileno())
-            os.fchmod(sink.fileno(), stat.S_IMODE(source_stat.st_mode))
-            os.utime(
-                sink.fileno(),
-                ns=(source_stat.st_atime_ns, source_stat.st_mtime_ns),
-            )
+            _apply_metadata(backup, sink.fileno(), source_stat)
             os.fsync(sink.fileno())
     except BaseException:
         with suppress(OSError):
@@ -224,7 +242,7 @@ def _prepare_payload(
         progress.prepared[destination] = temporary
         with sink, staged.open("rb") as source:
             shutil.copyfileobj(source, sink, length=_COPY_CHUNK_BYTES)
-            os.fchmod(sink.fileno(), mode)
+            _apply_mode(temporary, sink.fileno(), mode)
             sink.flush()
             os.fsync(sink.fileno())
     except OSError as exc:
