@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import pathlib as pth
+import stat
 
 import pytest
 
@@ -128,6 +129,7 @@ def test_read_only_backup_copy_is_cleared_before_removal(
     existing = output_dir / "a.json"
     existing.write_text("keep", encoding="utf-8")
     cleared = {"backup": False}
+    requested: list[int] = []
 
     def windows_unlink(self: pth.Path, *, missing_ok: bool = False) -> None:
         """Refuse to remove a backup until its read-only bit is cleared."""
@@ -139,7 +141,9 @@ def test_read_only_backup_copy_is_cleared_before_removal(
     def record_chmod(self: pth.Path, mode: int, **_kwargs: object) -> None:
         """Record that the backup's read-only bit was cleared."""
         if ".backup" in self.name:
-            cleared["backup"] = True
+            requested.append(mode)
+            if mode & stat.S_IWUSR:
+                cleared["backup"] = True
         _REAL_CHMOD(self, mode)
 
     def fail_link(*_args: object, **_kwargs: object) -> None:
@@ -157,6 +161,7 @@ def test_read_only_backup_copy_is_cleared_before_removal(
         limits=_limits(),
     )
 
+    assert requested == [0o600], "the backup must be writable with owner-only mode"
     assert cleared["backup"], "the copied backup must have its mode cleared"
     assert existing.read_text(encoding="utf-8") == '{"new": true}', (
         "publication should succeed after clearing the backup"
@@ -400,3 +405,34 @@ def test_foreign_created_directory_is_not_claimed(
         "an existing directory must not be claimed by this run"
     )
     assert nested.is_dir(), "the foreign directory must be preserved"
+
+
+def test_payload_copy_failure_removes_created_directories(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """A failed payload copy removes the directory this run created."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+
+    def fail_copy(*_args: object, **_kwargs: object) -> None:
+        """Fail the payload copy."""
+        msg = "copy failed"
+        raise OSError(msg)
+
+    monkeypatch.setattr(
+        "benchmarks._archive_preparation.shutil.copyfileobj",
+        fail_copy,
+    )
+
+    with pytest.raises(ValueError, match="cannot prepare the payload"):
+        extract_artefact_archive(
+            archive_bytes=_zip_bytes({"nested/a.json": b"{}"}),
+            output_dir=output_dir,
+            limits=_limits(),
+        )
+
+    assert not (output_dir / "nested").exists(), (
+        "the directory created for the failed payload must be removed"
+    )
+    assert not list(output_dir.rglob(".cuprum-*")), "no prepared temporary may remain"

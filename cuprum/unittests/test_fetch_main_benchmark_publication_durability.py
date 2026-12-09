@@ -8,6 +8,7 @@ sync fails.
 from __future__ import annotations
 
 import json
+import os
 import typing as typ
 
 import pytest
@@ -186,4 +187,131 @@ def test_backup_directories_are_synced_before_the_manifest(
     )
     assert ("sync", output_dir.resolve()) in events[:first_manifest], (
         "the backup directory must be synced before the manifest is written"
+    )
+
+
+def test_interrupted_rollback_sync_retains_staging(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """An interrupt during the rollback sync still retains staging."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    (output_dir / "a.json").write_text("keep", encoding="utf-8")
+
+    def interrupt_sync(_directory: pth.Path) -> None:
+        """Interrupt the rollback directory sync."""
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(
+        "benchmarks._archive_publication._sync_directory",
+        interrupt_sync,
+    )
+    monkeypatch.setattr(
+        "benchmarks._archive_publication._replace_path",
+        _failing_replace(),
+    )
+
+    with pytest.raises(RollbackIncompleteError, match="rollback incomplete"):
+        extract_artefact_archive(
+            archive_bytes=_two_member_archive(),
+            output_dir=output_dir,
+            limits=_limits(),
+        )
+
+    assert len(list(output_dir.glob(".artefact-*"))) == 1, (
+        "an interrupted rollback sync must retain the staging directory"
+    )
+
+
+def test_partial_restore_syncs_the_completed_restore(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """A completed restore is synced before recovery reports incompleteness."""
+    output_dir = tmp_path / "output"
+    nested = output_dir / "nested"
+    nested.mkdir(parents=True)
+    for path in (nested / "a.json", output_dir / "b.json", output_dir / "c.json"):
+        path.write_text("keep", encoding="utf-8")
+    synced: list[pth.Path] = []
+
+    def fail_some(source: pth.Path, destination: pth.Path) -> None:
+        """Fail c.json's publication and b.json's restore."""
+        if destination.name == "c.json":
+            msg = "publication failed"
+            raise OSError(msg)
+        if destination.name == "b.json" and ".backup" in source.name:
+            msg = "restore failed"
+            raise OSError(msg)
+        _real_replace_path(source, destination)
+
+    def record_sync(directory: pth.Path) -> None:
+        """Record the directory that would be synced."""
+        synced.append(directory.resolve())
+
+    monkeypatch.setattr(
+        "benchmarks._archive_publication._replace_path",
+        fail_some,
+    )
+    monkeypatch.setattr(
+        "benchmarks._archive_publication._sync_directory",
+        record_sync,
+    )
+
+    with pytest.raises(RollbackIncompleteError, match="rollback incomplete"):
+        extract_artefact_archive(
+            archive_bytes=_zip_bytes({
+                "nested/a.json": b'{"a": true}',
+                "b.json": b'{"b": true}',
+                "c.json": b'{"c": true}',
+            }),
+            output_dir=output_dir,
+            limits=_limits(),
+        )
+
+    assert nested.resolve() in synced, (
+        "the directory whose restore completed must be synced"
+    )
+
+
+def test_hard_linked_backup_is_synced_before_replacement(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """A hard-link backup's shared inode is synced before replacement."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    (output_dir / "a.json").write_text("keep", encoding="utf-8")
+    events: list[str] = []
+    real_link = os.link
+    real_fsync = os.fsync
+
+    def record_link(
+        source: os.PathLike[str] | str,
+        target: os.PathLike[str] | str,
+        *,
+        follow_symlinks: bool = True,
+    ) -> None:
+        """Record the hard link and delegate to the real implementation."""
+        events.append("link")
+        real_link(source, target, follow_symlinks=follow_symlinks)
+
+    def record_fsync(descriptor: int) -> None:
+        """Record the fsync and delegate to the real implementation."""
+        events.append("fsync")
+        real_fsync(descriptor)
+
+    monkeypatch.setattr("benchmarks._archive_preparation.os.link", record_link)
+    monkeypatch.setattr("benchmarks._archive_preparation.os.fsync", record_fsync)
+
+    extract_artefact_archive(
+        archive_bytes=_two_member_archive(),
+        output_dir=output_dir,
+        limits=_limits(),
+    )
+
+    first_link = events.index("link")
+    assert "fsync" in events[first_link + 1 :], (
+        "the hard-linked inode must be synced after the link is created"
     )

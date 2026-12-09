@@ -246,10 +246,13 @@ def _recover_publication(
             state,
         )
     except BaseException:  # ruff: ignore[blind-except] - interruptions must retain staging.
+        with suppress(BaseException):
+            _sync_rollback_directories(progress, state)
         _raise_incomplete(progress, state, context)
-    if state.failures:
+    try:
+        _sync_rollback_directories(progress, state)
+    except BaseException:  # ruff: ignore[blind-except] - interruptions must retain staging.
         _raise_incomplete(progress, state, context)
-    _sync_rollback_directories(progress, state)
     if state.failures:
         _raise_incomplete(progress, state, context)
     remove_prepared_temps(progress.prepared)

@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+import sys
 import typing as typ
 
 import pytest
@@ -54,12 +55,15 @@ def _assert_preparation_mutation_rejected(
     tmp_path: pth.Path,
     *,
     mutate: cabc.Callable[[pth.Path], None],
+    initial_mode: int | None = None,
 ) -> tuple[pth.Path, pth.Path]:
     """Prepare outputs, apply *mutate*, and require replacement to abort."""
     output_dir = tmp_path / "output"
     output_dir.mkdir()
     existing = output_dir / "a.json"
     existing.write_text("keep", encoding="utf-8")
+    if initial_mode is not None:
+        existing.chmod(initial_mode)
 
     def prepare_then_mutate(
         outputs: cabc.Mapping[pth.Path, pth.Path],
@@ -116,6 +120,10 @@ def test_destination_changed_after_preparation_is_rejected(
     )
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Windows does not preserve POSIX permission bits",
+)
 def test_destination_mode_change_after_preparation_is_rejected(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: pth.Path,
@@ -125,6 +133,7 @@ def test_destination_mode_change_after_preparation_is_rejected(
         monkeypatch,
         tmp_path,
         mutate=lambda path: path.chmod(0o600),
+        initial_mode=0o640,
     )
 
     assert existing.read_text(encoding="utf-8") == "keep", (

@@ -225,6 +225,12 @@ def _prepare_payload(
         raise ValueError(msg) from exc
 
 
+def _sync_file(path: pth.Path) -> None:
+    """Sync a file's data through a read-only descriptor."""
+    with path.open("rb") as source:
+        os.fsync(source.fileno())
+
+
 def _prepare_backup(destination: pth.Path, *, progress: _PublishProgress) -> None:
     """Create and validate a destination-local backup when one is needed."""
     if not destination.exists():
@@ -242,6 +248,7 @@ def _prepare_backup(destination: pth.Path, *, progress: _PublishProgress) -> Non
         progress.backups.pop(destination, None)
         raise
     _require_backup_matches(destination, backup, expected)
+    _sync_file(backup)
 
 
 def _prepare_outputs(
