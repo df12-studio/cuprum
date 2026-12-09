@@ -8012,22 +8012,24 @@ The short version is:
   Pylint with `--from 'pylint==$(PYLINT_VERSION)'` and Astroid with
   `--with 'astroid==$(ASTROID_VERSION)'`, currently 4.0.9 and 4.0.4, and
   verifies PyPy 8.0.0, Python 3.12, and both package versions before analysing
-  source. Pylint takes every available core, so the pass finishes sooner on the
-  billed runner.
+  source. Every available core is used (`--jobs=0`). The pinned
+  df12-python-lints commit emits each message once per run, so the output
+  matches a single worker.
 - `$(DF12_PYLINT)` keeps its own `PYLINTHOME` under CPython 3.14, so the two
   Pylint passes never share cache state.
 - `$(DF12_PYLINT)` enables every message shipped by
-  `df12-python-lints` v0.3.0 under CPython 3.14 while retaining Cuprum's
-  `py-version = "3.12"` semantic baseline.
+  the pinned `df12-python-lints` commit (`DF12_PYTHON_LINTS_REF`) under CPython
+  3.14 while retaining Cuprum's `py-version = "3.12"` semantic baseline.
 - `$(AMBRLEAKS)` scans `cuprum/unittests`, `scripts/tests`, and `tests`; exact
   deterministic fixture values that resemble secrets belong in `ambrleaks.toml`.
 - `$(SKYLOS)` runs the installed `df12-skylos` command from
   [df12-python-lints](https://github.com/leynos/df12-python-lints) in its own
   `uv tool` environment with Python 3.14, pinned by `DF12_GATES_SHA` (a pin
-  separate from the Pylint plugin's tag). The package's `skylos` extra carries
-  the one Skylos pin. Skylos parses source with that interpreter's AST, so the
-  interpreter prevents phantom dead-code findings from newer syntax, and the
-  detector's dependencies stay out of Cuprum's application dependency closure.
+  separate from the Pylint plugin's commit pin). The package's `skylos` extra
+  carries the one Skylos pin. Skylos parses source with that interpreter's AST,
+  so the interpreter prevents phantom dead-code findings from newer syntax, and
+  the detector's dependencies stay out of Cuprum's application dependency
+  closure.
 - `$(DUPLICATION)` runs the installed `df12-duplication` command from the same
   pin over the roots in `[tool.nose]` and fails while any family is
   unsuppressed. See "Code-duplication gate" below.
@@ -8472,9 +8474,9 @@ Table: Lint-related Makefile variables and their defaults.
 | `PYLINT_CACHE`          | `.cache/pylint/pypy312`                                                     | Worktree-local cache for the classic PyPy Pylint pass.                                                                      |
 | `DF12_PYLINT_CACHE`     | `.cache/pylint/cpython314`                                                  | Worktree-local cache for the DF12 CPython Pylint pass, kept separate.                                                       |
 | `PYLINT`                | Derived command                                                             | Full PyPy-backed Pylint command used by `make lint`.                                                                        |
-| `DF12_PYTHON_LINTS_REF` | `v0.3.0`                                                                    | Controlled release tag selected for DF12 lint tooling.                                                                      |
+| `DF12_PYTHON_LINTS_REF` | `390ab091…` (full SHA)                                                      | Commit pinned for DF12 lint tooling; no tag carries the fix.                                                                |
 | `DF12_PYTHON`           | `3.14`                                                                      | CPython runtime used for df12 Pylint and `ambrleaks`.                                                                       |
-| `DF12_PYLINT_MESSAGES`  | All v0.3.0 message IDs, including `R9112`                                   | Explicit allowlist for the df12 Pylint pass.                                                                                |
+| `DF12_PYLINT_MESSAGES`  | All pinned-commit message IDs, incl. `R9112`                                | Explicit allowlist for the df12 Pylint pass.                                                                                |
 | `DF12_PYLINT`           | Derived command                                                             | CPython 3.14 Pylint command loading `df12_python_lints`.                                                                    |
 | `AMBRLEAKS`             | Derived command                                                             | Lock-backed snapshot-scanner command used by `make lint`.                                                                   |
 | `DF12_GATES_SHA`        | `56ad71721c3f1f2164ec84b69150582488f1a927`                                  | Pinned df12-python-lints commit providing the Skylos and duplication gates.                                                 |
@@ -8503,8 +8505,10 @@ identities are part of the lint contract, `verify-classic-pylint` and
 change lint behaviour without any repository change, so treat the whole trio
 like any other toolchain update. Update the `df12-python-lints` development
 dependency and `DF12_PYTHON_LINTS_REF` together so the Pylint plugin and
-standalone scanner select the same controlled release tag. When adopting a new
-release, update both references to that tag.
+standalone scanner select the same full commit SHA. The pin is a commit because
+no release tag carries the fix that stops `--jobs` from repeating each message
+once per worker. When a tag carries it, both references may return to that tag;
+until then, update both references to the new commit together.
 
 ### Episodic lint policy
 
@@ -8519,8 +8523,8 @@ a separate house style. The imported policy consists of:
   enables only the selected messages that complement Ruff.
 - A PyPy-backed vanilla Pylint invocation in an isolated tool environment,
   pinned to specific PyPy, Pylint, and Astroid releases.
-- Every `df12-python-lints` v0.3.0 message, including `R9112`, executed under
-  CPython 3.14.
+- Every message shipped by the pinned `df12-python-lints` commit, including
+  `R9112`, executed under CPython 3.14.
 - `ambrleaks` coverage for unit, script, and behavioural Syrupy snapshots.
 
 This means new code should prefer:
@@ -8580,9 +8584,9 @@ The canonical lint configuration lives in `pyproject.toml`:
   [Docstring consistency gate](#docstring-consistency-gate) below.
 - `[tool.pylint.main]`, `[tool.pylint.design]`, and
   `[tool.pylint."messages control"]` configure the second-tier Pylint pass.
-- `[dependency-groups].dev` selects the controlled `df12-python-lints` v0.3.0
-  release tag, matching the standalone scanner. The enabled message list
-  includes `R9112` (`prefer-type-statement`).
+- `[dependency-groups].dev` selects the pinned `df12-python-lints` commit
+  (`DF12_PYTHON_LINTS_REF`), matching the standalone scanner. The enabled
+  message list includes `R9112` (`prefer-type-statement`).
 - `ambrleaks.toml` contains narrow value allowlists for deterministic public
   fixture data that matches a scanner pattern.
 

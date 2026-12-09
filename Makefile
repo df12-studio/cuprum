@@ -381,16 +381,17 @@ TYPOS_CONFIG_BUILDER_VERSION ?= v0.1.3
 TYPOS_CONFIG_BUILDER = $(UV_RUN_ENV) uv tool run --python 3.14 --from \
   "git+https://github.com/leynos/typos-config-builder.git@$(TYPOS_CONFIG_BUILDER_VERSION)" \
   typos-config-builder
-# Use the controlled v0.3.0 release tag. Keep in step with the
+# Pin the commit that fixes duplicated messages under `--jobs` (no release tag
+# carries it yet). Keep in step with the
 # df12-python-lints dev dependency in pyproject.toml.
-DF12_PYTHON_LINTS_REF ?= v0.3.0
+DF12_PYTHON_LINTS_REF ?= 390ab091270cc3f70ac013deee8ed16f5180d802
 DF12_PYTHON_LINTS = git+https://github.com/leynos/df12-python-lints.git@$(DF12_PYTHON_LINTS_REF)
 DF12_PYTHON ?= 3.14
 DF12_PYLINT_MESSAGES = R9101,C9102,R9103,R9104,C9105,C9106,C9107,R9108,R9109,R9110,R9111,C9112,R9112
 DF12_PYLINT = $(DF12_PYLINT_ENV) $(UV_RUN_ENV) uv tool run \
   --python $(DF12_PYTHON) --from 'pylint==$(PYLINT_VERSION)' \
   --with 'astroid==$(ASTROID_VERSION)' --with '$(DF12_PYTHON_LINTS)' \
-  python -m pylint --jobs=1 \
+  python -m pylint --jobs=0 \
   --disable=all --load-plugins=df12_python_lints \
   --enable=syntax-error,$(DF12_PYLINT_MESSAGES)
 # Snapshot leak scanning is a CPython 3.14 tool pass. Keep it out of the
