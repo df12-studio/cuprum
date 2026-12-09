@@ -52,7 +52,7 @@ from tests.helpers.lifetime_cleanup import (
     pending_tasks,
     pidfds_available,
 )
-from tests.helpers.live_byte_support import has_ended
+from tests.helpers.process_exit import ExitObservation, observe_exit
 from tests.helpers.timeouts import (
     stubborn_child_argv,
     wait_for_process_death,
@@ -625,9 +625,9 @@ def test_start_timeout_does_not_bound_a_held_child(tmp_path: Path) -> None:
                 "a held handle must not enforce its wait default as a lifetime bound"
             )
             assert handle.pid is not None, "the child must report a PID"
-            assert not has_ended(handle.pid), (
-                "the default wait timeout must leave a live child, not merely "
-                "an unreaped zombie"
+            assert observe_exit(handle.pid, timeout=5.0) is ExitObservation.RUNNING, (
+                "the default wait timeout must leave a running child, not a "
+                "zombie or an unobservable state"
             )
             result = await handle.terminate()
             assert result.exit_code in _STOPPED

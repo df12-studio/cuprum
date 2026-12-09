@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import signal
+import subprocess  # ruff: ignore[suspicious-subprocess-import] - fixed argv starts a controlled sleeper.
 import sys
 import time
 import typing as typ
@@ -38,7 +39,7 @@ from tests.helpers.lifetime_cleanup import (
     loop_task_exception_recorder,
     pidfds_available,
 )
-from tests.helpers.live_byte_support import wait_ended
+from tests.helpers.live_byte_support import has_ended, wait_ended
 from tests.helpers.timeouts import (
     pipe_holding_child_argv,
     process_is_running,
@@ -91,6 +92,7 @@ def test_inherit_expiry_leaves_a_pipe_holding_descendant(tmp_path: Path) -> None
                             guard=guard,
                             context="INHERIT",
                             handles=handles,
+                            descendants=[],
                             reclaim=True,
                         )
                     ),
@@ -148,6 +150,7 @@ def test_own_group_expiry_reclaims_a_pipe_holding_descendant(
                             guard=guard,
                             context="OWN_GROUP",
                             handles=handles,
+                            descendants=[],
                             reclaim=False,
                         )
                     ),
@@ -175,6 +178,7 @@ class _DescendantWatch(typ.NamedTuple):
     guard: ExternalWatchdog
     context: str
     handles: list[RunningCommand]
+    descendants: list[int]
     reclaim: bool
 
 
@@ -201,6 +205,7 @@ def _record_descendant(
             seconds=10,
             context=f"{watch.context} descendant",
         )
+        watch.descendants.append(descendant)
         watch.guard.record(descendant, owned=False)
 
     async def ready() -> None:
@@ -209,7 +214,7 @@ def _record_descendant(
             await asyncio.to_thread(read_and_record)
         except ExternalCleanupUnavailableError:
             if watch.reclaim:
-                await _reclaim_descendant(watch.handles, watch.pid_file)
+                await _reclaim_descendant(watch)
             raise
 
     return ready
@@ -230,28 +235,78 @@ def _wait_for_marker(marker: Path, *, seconds: float) -> bool:
     return marker.exists()
 
 
-async def _reclaim_descendant(
-    handles: list[RunningCommand],
-    pid_file: Path,
-) -> None:
+async def _await_reclaim(
+    ack: Path,
+    cancellation: asyncio.CancelledError | None,
+) -> tuple[bool, asyncio.CancelledError | None]:
+    """Wait for *ack* through caller cancellation, reporting its observation.
+
+    The wait runs in a worker and is shielded on every retry, so a caller
+    cancellation cannot abandon the acknowledgement while the parent is still
+    reaping. The first cancellation is returned for the caller to re-raise
+    once the cleanup has completed.
+
+    Returns
+    -------
+    tuple[bool, asyncio.CancelledError | None]
+        Whether the acknowledgement appeared, and the first caller
+        cancellation absorbed while waiting.
+    """
+    waiter = asyncio.ensure_future(
+        asyncio.to_thread(_wait_for_marker, ack, seconds=15.0)
+    )
+    try:
+        while not waiter.done():
+            try:
+                await asyncio.shield(waiter)
+            except asyncio.CancelledError as exc:
+                cancellation = cancellation or exc
+        return bool(waiter.result()), cancellation
+    finally:
+        if not waiter.done():
+            waiter.cancel()
+
+
+def _kill_retried_descendant(watch: _DescendantWatch) -> bool:
+    """Retry a retained pidfd for the descendant after a missing ack."""
+    if not watch.descendants:
+        return False
+    descendant = watch.descendants[-1]
+    if has_ended(descendant, timeout=1.0):
+        return True
+    try:
+        watch.guard.record(descendant, owned=False)
+    except ExternalCleanupUnavailableError:
+        return False
+    watch.guard.kill(descendant)
+    return wait_ended(descendant, 5.0)
+
+
+async def _reclaim_descendant(watch: _DescendantWatch) -> None:
     """Ask the direct child to kill and reap its descendant via ``SIGUSR1``.
 
     The child is the descendant's own parent, so the kill inside it cannot
     address a recycled PID. The handler writes an acknowledgement only after
-    the reap, and this waits for it before the readiness error lets the
-    ownership context terminate the parent. A child that has already exited
-    has no descendant left to reclaim through this route.
+    the reap, and this waits through caller cancellation before the readiness
+    error lets the ownership context terminate the parent. If the parent does
+    not acknowledge, a fresh pidfd is retained for the descendant and used for
+    cleanup. A child that has already exited has no descendant left to reclaim
+    through the parentage route.
     """
-    if not handles:
+    if not watch.handles:
         return
+    ack = _reclaim_marker(watch.pid_file)
     with contextlib.suppress(SignalAfterExitError):
-        await handles[0].signal(signal.SIGUSR1)
-    ack = _reclaim_marker(pid_file)
-    acknowledged = await asyncio.to_thread(_wait_for_marker, ack, seconds=5.0)
+        await watch.handles[0].signal(signal.SIGUSR1)
+    acknowledged, cancellation = await _await_reclaim(ack, None)
+    if not acknowledged:
+        acknowledged = await asyncio.to_thread(_kill_retried_descendant, watch)
     assert acknowledged, (
-        f"the direct child did not acknowledge the reclaim at {ack}; "
-        "the parent may have been terminated before it reaped the descendant"
+        f"the direct child did not acknowledge the reclaim at {ack}, and no "
+        "identity-safe handle could be retained for the descendant"
     )
+    if cancellation is not None:
+        raise cancellation
 
 
 def _recording_observer(
@@ -276,3 +331,70 @@ async def _wait_for_descendant() -> None:
 def _kill_descendant(guard: ExternalWatchdog, pid: int) -> None:
     """Kill a descendant through the guard's retained identity-safe handle."""
     assert guard.kill(pid), "the descendant must have a retained pidfd"
+
+
+def test_the_reclaim_acknowledgement_survives_cancellation(tmp_path: Path) -> None:
+    """A cancellation cannot abandon the wait for the parent's acknowledgement."""
+
+    async def run_case() -> None:
+        """Cancel the waiter while the acknowledgement is still delayed."""
+        ack = tmp_path / "late.reclaimed"
+
+        async def write_later() -> None:
+            """Write the acknowledgement after the cancellation is delivered."""
+            await asyncio.sleep(0.2)
+            ack.write_text("reclaimed", encoding="utf-8")
+
+        writer = asyncio.create_task(write_later())
+        waiter = asyncio.create_task(_await_reclaim(ack, None))
+        await asyncio.sleep(0.05)
+        waiter.cancel("caller cancel")
+        observed, cancellation = await waiter
+        await writer
+        assert observed, "the acknowledgement must survive the cancellation"
+        assert cancellation is not None, "the cancellation must be retained"
+        assert cancellation.args == ("caller cancel",)
+
+    asyncio.run(run_case())
+
+
+def test_a_missing_ack_falls_back_to_a_retained_pidfd(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A parent that never acknowledges leaves the pidfd retry to clean up."""
+    monkeypatch.setattr(
+        "cuprum.unittests.test_running_command_lifetime_budget_descendants"
+        "._wait_for_marker",
+        lambda *_args, **_kwargs: False,
+    )
+    with subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    ) as child:
+        try:
+            with ExternalWatchdog(30.0, context="retried descendant") as guard:
+
+                class _NoopHandle:
+                    """Handle double whose reclaim request is never acknowledged."""
+
+                    async def signal(self, _signal_number: int) -> None:
+                        """Accept the request without writing an acknowledgement."""
+                        await asyncio.sleep(0)
+
+                watch = _DescendantWatch(
+                    pid_file=tmp_path / "missing.pid",
+                    guard=guard,
+                    context="retried",
+                    handles=[typ.cast("RunningCommand", _NoopHandle())],
+                    descendants=[child.pid],
+                    reclaim=True,
+                )
+                asyncio.run(_reclaim_descendant(watch))
+                assert wait_ended(child.pid, 5.0), (
+                    "the retried pidfd must stop the descendant"
+                )
+        finally:
+            if child.poll() is None:
+                child.kill()

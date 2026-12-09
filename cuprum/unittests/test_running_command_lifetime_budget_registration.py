@@ -110,9 +110,17 @@ def test_a_failed_child_registration_settles_the_started_child(
         asyncio.run(run_case())
 
 
+@pytest.mark.parametrize(
+    "reclaim_delay",
+    [
+        pytest.param(0, id="immediate"),
+        pytest.param(6, id="delayed-past-first-wait"),
+    ],
+)
 def test_a_failed_inherit_descendant_registration_reclaims_it(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    reclaim_delay: int,
 ) -> None:
     """An INHERIT descendant is reclaimed by its own parent on failure."""
     pid_file = tmp_path / "grandchild.pid"
@@ -130,7 +138,9 @@ def test_a_failed_inherit_descendant_registration_reclaims_it(
         return descriptor
 
     monkeypatch.setattr(os, "pidfd_open", first_only)
-    with ExternalWatchdog(_EXTERNAL_BOUND_S, context="failed INHERIT") as guard:
+    with ExternalWatchdog(
+        _EXTERNAL_BOUND_S + reclaim_delay + 5, context="failed INHERIT"
+    ) as guard:
 
         async def run_case() -> None:
             """Fail descendant registration and inspect the reclaimed child."""
@@ -142,7 +152,10 @@ def test_a_failed_inherit_descendant_registration_reclaims_it(
                     await _arm_after_ready(
                         _Launch(
                             _PYTHON(*pipe_holding_child_argv(pid_file)),
-                            _context(),
+                            ExecutionContext(
+                                cancel_grace=_GRACE_S,
+                                env={"CUPRUM_RECLAIM_DELAY": str(reclaim_delay)},
+                            ),
                             _recording_observer(guard, handles),
                         ),
                         _record_descendant(
@@ -151,6 +164,7 @@ def test_a_failed_inherit_descendant_registration_reclaims_it(
                                 guard=guard,
                                 context="INHERIT",
                                 handles=handles,
+                                descendants=[],
                                 reclaim=True,
                             )
                         ),
@@ -218,6 +232,7 @@ def test_a_failed_descendant_registration_settles_the_owned_group(
                                 guard=guard,
                                 context="OWN_GROUP",
                                 handles=handles,
+                                descendants=[],
                                 reclaim=False,
                             )
                         ),

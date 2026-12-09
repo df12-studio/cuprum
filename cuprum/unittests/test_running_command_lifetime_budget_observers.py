@@ -161,6 +161,7 @@ def test_an_observer_cancellation_survives_the_watchdog_expiry() -> None:
             handle = _handle(process)
 
             def observer(_handle: RunningCommand) -> None:
+                """Cancel this task and leave the cancellation pending."""
                 current = asyncio.current_task()
                 assert current is not None
                 current.cancel("observer cancel")
