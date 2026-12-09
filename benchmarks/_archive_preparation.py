@@ -33,9 +33,9 @@ if typ.TYPE_CHECKING:
 
 
 def _require_file_destination(destination: pth.Path) -> None:
-    """Reject an existing destination that is not a regular file."""
+    """Reject an existing destination entry that is not a regular file."""
     try:
-        mode = destination.stat().st_mode
+        mode = destination.lstat().st_mode
     except FileNotFoundError:
         return
     if not stat.S_ISREG(mode):

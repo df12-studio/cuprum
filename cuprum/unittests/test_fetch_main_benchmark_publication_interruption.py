@@ -15,6 +15,7 @@ import typing as typ
 
 import pytest
 
+from benchmarks._archive_preparation import _require_file_destination
 from benchmarks._archive_publication import RollbackIncompleteError
 from benchmarks._archive_publication import _replace_path as _real_replace_path
 from benchmarks._artefact_archive import extract_artefact_archive
@@ -198,6 +199,51 @@ def test_interrupted_rollback_retains_recovery_backups(
         monkeypatch,
         tmp_path,
         interruption=interruption,
+    )
+
+
+def test_a_symlink_destination_is_not_a_regular_file(tmp_path: pth.Path) -> None:
+    """The destination guard rejects a symlink and accepts a regular file."""
+    target = tmp_path / "target.json"
+    target.write_text("keep", encoding="utf-8")
+    link = tmp_path / "link.json"
+    try:
+        link.symlink_to(target)
+    except OSError:
+        pytest.skip("symlink creation is unavailable on this host")
+
+    with pytest.raises(ValueError, match="not a regular file"):
+        _require_file_destination(link)
+    _require_file_destination(target)
+
+    assert link.is_symlink(), "the guard must not remove the symlink"
+    assert target.read_text(encoding="utf-8") == "keep", (
+        "the guard must not touch the symlink target"
+    )
+
+
+def test_extract_rejects_a_symlink_escaping_the_output_root(
+    tmp_path: pth.Path,
+) -> None:
+    """A symlink destination that escapes the root is rejected up front."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    target = tmp_path / "target.json"
+    target.write_text("keep", encoding="utf-8")
+    try:
+        (output_dir / "a.json").symlink_to(target)
+    except OSError:
+        pytest.skip("symlink creation is unavailable on this host")
+
+    with pytest.raises(ValueError, match="escapes output directory"):
+        extract_artefact_archive(
+            archive_bytes=_zip_bytes({"a.json": b"{}"}),
+            output_dir=output_dir,
+            limits=_limits(),
+        )
+
+    assert target.read_text(encoding="utf-8") == "keep", (
+        "the symlink target must be left untouched"
     )
 
 
