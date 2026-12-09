@@ -4715,9 +4715,29 @@ and nothing is published until every member has been staged in a directory
 inside the output root, which is removed on failure. Module ownership for these
 paths is recorded in the [repository layout](repository-layout.md).
 
-Transactional publication (backups, rollback, recovery manifests), output
-locking, concurrent path containment, and additional ZIP header invariants are
-tracked as follow-up work in issues #785, #786, #787, and #788.
+Publication is transactional. Each staged payload is copied beside its
+destination, an existing destination is hard-linked (or copied where hard links
+are unsupported) into a backup, and every destination is replaced atomically. A
+backup whose content identity does not match the version observed during
+preparation is rejected, so rollback cannot restore a version that slipped in
+while the backup was taken. A failure restores every destination this run still
+owns and removes the prepared temporaries, backups, and directories the run
+actually created. Ownership is checked with an inode, size, modification-time,
+and permission-mode signature, so rollback refuses to overwrite a foreign
+writer, a mode change, or a symlink. Prepared payloads, copied backups, the
+recovery manifests, replacements, and rollback changes are flushed and their
+directories synced. This is the strongest durability the platform file API
+offers: directory syncing is skipped on Windows, and macOS `fsync` does not
+flush the drive cache, so it is not an absolute power-loss guarantee. A
+restored destination keeps its backup until the restore's directory sync
+succeeds, so an incomplete restore still has a separate recovery copy. When
+rollback cannot finish, the staging directory is retained with
+`backup/manifest.json` mapping each backup to its destination and
+`backup/unresolved.json` listing outputs left pending, uninspectable, or still
+awaiting removal; a partial restore rewrites the backup manifest to the backups
+that remain, and the error says when no manifest could be written. Output
+locking, concurrent path containment, and additional ZIP header invariants
+remain follow-up work in issues #786, #787, and #788.
 
 - `benchmarks/_github_http.py` — authenticated GitHub request construction,
   bounded response reads, retries, and cross-origin redirect policy for
@@ -9172,7 +9192,11 @@ mapping is exercised in
 `cuprum/unittests/test_rust_streams_boundary_property.py`, and the accepted
 arguments in `cuprum/unittests/test_rust_streams_roundtrip_property.py`. Keep
 the `_streams_rs.py` wrapper docstrings, `docs/cuprum-design.md`, and the
-users' guide aligned with this contract when the cap changes.
+users' guide aligned with this contract when the cap changes. The
+[7 December 2026 audition](buffer-size-representation-audition.md) compared
+deranged, Bounded Integer, and nutype at this boundary and retained the
+handwritten wrapper; the note records the adapter evidence and the separate
+Wireframe clamping comparison.
 
 ## Development dependency pins
 

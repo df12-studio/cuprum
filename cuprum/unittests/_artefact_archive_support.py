@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import dataclasses as dc
 import io
+import json
+import pathlib as pth
 import struct
 import typing as typ
 import zipfile
@@ -15,7 +17,15 @@ from benchmarks._artefact_archive import ArchiveLimits, extract_artefact_archive
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    import pathlib as pth
+
+
+def _retained_backup(staging_dir: pth.Path) -> tuple[pth.Path, str]:
+    """Return the retained backup path and its recorded destination."""
+    manifest = json.loads(
+        (staging_dir / "backup" / "manifest.json").read_text(encoding="utf-8")
+    )
+    ((backup, destination),) = manifest.items()
+    return pth.Path(backup), destination
 
 
 @dc.dataclass(frozen=True, slots=True)
