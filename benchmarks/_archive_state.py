@@ -52,6 +52,7 @@ class _RollbackState:
     failed: set[pth.Path] = dc.field(default_factory=set)
     resolved: set[pth.Path] = dc.field(default_factory=set)
     changed: set[pth.Path] = dc.field(default_factory=set)
+    restored: set[pth.Path] = dc.field(default_factory=set)
 
 
 @dc.dataclass(slots=True)

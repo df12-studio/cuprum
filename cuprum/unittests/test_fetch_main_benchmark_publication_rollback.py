@@ -120,7 +120,7 @@ def test_rollback_failure_retains_recovery_backups(
         if destination.name == "b.json":
             msg = "publication failed"
             raise OSError(msg)
-        if ".backup" in source.name:
+        if ".restore" in source.name:
             msg = "restore failed"
             raise OSError(msg)
         _real_replace_path(source, destination)

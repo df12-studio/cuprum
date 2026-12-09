@@ -241,7 +241,7 @@ def test_partial_restore_syncs_the_completed_restore(
         if destination.name == "c.json":
             msg = "publication failed"
             raise OSError(msg)
-        if destination.name == "b.json" and ".backup" in source.name:
+        if destination.name == "b.json" and ".restore" in source.name:
             msg = "restore failed"
             raise OSError(msg)
         _real_replace_path(source, destination)
@@ -282,8 +282,10 @@ def test_hard_linked_backup_is_synced_before_replacement(
     """A hard-link backup's shared inode is synced before replacement."""
     output_dir = tmp_path / "output"
     output_dir.mkdir()
-    (output_dir / "a.json").write_text("keep", encoding="utf-8")
-    events: list[str] = []
+    existing = output_dir / "a.json"
+    existing.write_text("keep", encoding="utf-8")
+    destination_inode = existing.stat().st_ino
+    events: list[tuple[str, int | str | None]] = []
     real_link = os.link
     real_fsync = os.fsync
 
@@ -294,16 +296,25 @@ def test_hard_linked_backup_is_synced_before_replacement(
         follow_symlinks: bool = True,
     ) -> None:
         """Record the hard link and delegate to the real implementation."""
-        events.append("link")
+        events.append(("link", None))
         real_link(source, target, follow_symlinks=follow_symlinks)
 
     def record_fsync(descriptor: int) -> None:
-        """Record the fsync and delegate to the real implementation."""
-        events.append("fsync")
+        """Record the synced inode and delegate to the real implementation."""
+        events.append(("fsync", os.fstat(descriptor).st_ino))
         real_fsync(descriptor)
+
+    def record_replace(source: pth.Path, destination: pth.Path) -> None:
+        """Record the replacement and delegate to the real implementation."""
+        events.append(("replace", destination.name))
+        _real_replace_path(source, destination)
 
     monkeypatch.setattr("benchmarks._archive_preparation.os.link", record_link)
     monkeypatch.setattr("benchmarks._archive_preparation.os.fsync", record_fsync)
+    monkeypatch.setattr(
+        "benchmarks._archive_publication._replace_path",
+        record_replace,
+    )
 
     extract_artefact_archive(
         archive_bytes=_two_member_archive(),
@@ -311,7 +322,9 @@ def test_hard_linked_backup_is_synced_before_replacement(
         limits=_limits(),
     )
 
-    first_link = events.index("link")
-    assert "fsync" in events[first_link + 1 :], (
-        "the hard-linked inode must be synced after the link is created"
+    first_replace = next(
+        index for index, event in enumerate(events) if event[0] == "replace"
+    )
+    assert ("fsync", destination_inode) in events[:first_replace], (
+        "the hard-linked destination inode must be synced before replacement"
     )

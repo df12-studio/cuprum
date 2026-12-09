@@ -153,6 +153,14 @@ def test_swapped_destination_during_backup_is_rejected(
     output_dir.mkdir()
     existing = output_dir / "a.json"
     existing.write_text("keep", encoding="utf-8")
+    original = existing.stat()
+    replacement = output_dir / "replacement.json"
+    replacement.write_text("KEEP", encoding="utf-8")
+    replacement.chmod(stat.S_IMODE(original.st_mode))
+    os.utime(
+        replacement,
+        ns=(original.st_atime_ns, original.st_mtime_ns),
+    )
     real_link = os.link
 
     def swap_then_link(
@@ -161,8 +169,8 @@ def test_swapped_destination_during_backup_is_rejected(
         *,
         follow_symlinks: bool = True,
     ) -> None:
-        """Replace the destination, then link the replacement as the backup."""
-        existing.write_text("foreign", encoding="utf-8")
+        """Swap in a same-size, same-time inode, then link it as the backup."""
+        replacement.replace(existing)
         real_link(source, target, follow_symlinks=follow_symlinks)
 
     monkeypatch.setattr("benchmarks._archive_preparation.os.link", swap_then_link)
@@ -174,7 +182,7 @@ def test_swapped_destination_during_backup_is_rejected(
             limits=_limits(),
         )
 
-    assert existing.read_text(encoding="utf-8") == "foreign", (
+    assert existing.read_text(encoding="utf-8") == "KEEP", (
         "the swapped-in destination must be preserved"
     )
     assert published_names(output_dir) == ["a.json"], (

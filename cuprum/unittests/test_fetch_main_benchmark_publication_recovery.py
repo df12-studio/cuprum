@@ -87,7 +87,7 @@ def _is_a_restore(
     """Return whether this replacement restores a.json's backup."""
     if not fail_a_restore:
         return False
-    return ".backup" in source.name and destination.name == "a.json"
+    return ".restore" in source.name and destination.name == "a.json"
 
 
 def _fail_publication(

@@ -20,13 +20,30 @@ _logger = logging.getLogger(__name__)
 
 
 def _sync_directory(directory: pth.Path) -> None:
-    """Sync *directory* so a completed rename survives a power loss."""
+    """Sync *directory* so a completed rename is durable where supported.
+
+    Windows has no directory fsync and is skipped. On macOS, ``fsync`` does
+    not flush the drive cache; the guarantee is the strongest the platform's
+    file API offers, not an absolute power-loss guarantee.
+    """
     if os.name == "nt":
         return
     with ExitStack() as stack:
         descriptor = os.open(directory, os.O_RDONLY)
         stack.callback(os.close, descriptor)
         os.fsync(descriptor)
+
+
+def create_output_root(output_dir: pth.Path) -> pth.Path:
+    """Create *output_dir*, syncing the parents of every new directory."""
+    missing = {
+        path.parent for path in (output_dir, *output_dir.parents) if not path.exists()
+    }
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_root = output_dir.resolve()
+    missing.add(output_root)
+    _sync_directories(missing)
+    return output_root
 
 
 def _sync_directories(directories: cabc.Iterable[pth.Path]) -> None:
@@ -71,6 +88,14 @@ def _remove_backup(backup: pth.Path) -> bool:
     return True
 
 
+def discard_backup(backup: pth.Path) -> bool:
+    """Remove one recovery backup, reporting whether it is gone."""
+    if _remove_backup(backup):
+        return True
+    _logger.warning("cannot remove recovery backup %s", backup)
+    return False
+
+
 def discard_backups(backups: cabc.Mapping[pth.Path, pth.Path]) -> None:
     """Remove recovery backups, reporting any that remain.
 
@@ -81,8 +106,7 @@ def discard_backups(backups: cabc.Mapping[pth.Path, pth.Path]) -> None:
         be removed is reported through the module logger.
     """
     for backup in backups.values():
-        if not _remove_backup(backup):
-            _logger.warning("cannot remove recovery backup %s", backup)
+        discard_backup(backup)
 
 
 def missing_directories(
@@ -112,7 +136,9 @@ def missing_directories(
     return missing
 
 
-def remove_created_directories(directories: cabc.Iterable[pth.Path]) -> None:
+def remove_created_directories(
+    directories: cabc.Iterable[pth.Path],
+) -> set[pth.Path]:
     """Remove *directories*, deepest first, when they are empty.
 
     Parameters
@@ -120,11 +146,21 @@ def remove_created_directories(directories: cabc.Iterable[pth.Path]) -> None:
     directories : collections.abc.Iterable[pathlib.Path]
         Directories created by publication. Non-empty or unremovable
         directories are ignored.
+
+    Returns
+    -------
+    set[pathlib.Path]
+        The directories this call removed.
     """
+    removed: set[pth.Path] = set()
     for directory in sorted(
         directories,
         key=lambda path: len(path.parts),
         reverse=True,
     ):
-        with suppress(OSError):
+        try:
             directory.rmdir()
+        except OSError:
+            continue
+        removed.add(directory)
+    return removed

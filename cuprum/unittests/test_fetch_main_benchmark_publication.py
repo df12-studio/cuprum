@@ -15,6 +15,7 @@ import typing as typ
 
 import pytest
 
+from benchmarks._archive_preparation import _sibling_path as _real_sibling_path
 from benchmarks._archive_publication import _file_signature as _real_file_signature
 from benchmarks._archive_publication import _replace_path as _real_replace_path
 from benchmarks._artefact_archive import extract_artefact_archive
@@ -92,18 +93,71 @@ def test_staging_payloads_do_not_collide_with_backups(
     )
 
 
+def test_published_member_survives_a_colliding_backup_path(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """Cleanup must not delete a member that reused a backup's path."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    existing = output_dir / "a.json"
+    existing.write_text("old", encoding="utf-8")
+    collided = output_dir / ".cuprum-fixed.backup"
+
+    def sibling_for_test(destination: pth.Path, suffix: str) -> pth.Path:
+        """Force a.json's backup onto another member's destination."""
+        if suffix == ".backup" and destination.name == "a.json":
+            return collided
+        return _real_sibling_path(destination, suffix)
+
+    monkeypatch.setattr(
+        "benchmarks._archive_preparation._sibling_path",
+        sibling_for_test,
+    )
+
+    extract_artefact_archive(
+        archive_bytes=_zip_bytes({
+            "a.json": b'{"new": true}',
+            ".cuprum-fixed.backup": b"archived",
+        }),
+        output_dir=output_dir,
+        limits=_limits(),
+    )
+
+    assert existing.read_text(encoding="utf-8") == '{"new": true}', (
+        "the first member should be published"
+    )
+    assert collided.read_bytes() == b"archived", (
+        "the member published at the backup path must survive cleanup"
+    )
+    assert published_names(output_dir) == [
+        ".cuprum-fixed.backup",
+        "a.json",
+    ], "only the two published members should remain"
+
+
 def test_existing_destination_is_preserved_without_copying(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: pth.Path,
 ) -> None:
     """Backups hard-link the existing destination instead of copying it."""
+    source_probe = tmp_path / "source-probe"
+    source_probe.write_text("probe", encoding="utf-8")
+    link_probe = tmp_path / "link-probe"
+    try:
+        os.link(source_probe, link_probe)
+    except OSError:
+        pytest.skip("hard links are unavailable on this filesystem")
+    link_probe.unlink()
     output_dir = tmp_path / "output"
     output_dir.mkdir()
     existing = output_dir / "a.json"
     existing.write_text("keep", encoding="utf-8")
     archive_bytes = _zip_bytes({"a.json": b'{"new": true}'})
     linked: list[tuple[str, str]] = []
+    copies: list[int] = []
     real_link = os.link
+    real_copy = shutil.copyfileobj
 
     def record_link(
         source: os.PathLike[str] | str,
@@ -115,7 +169,20 @@ def test_existing_destination_is_preserved_without_copying(
         linked.append((str(source), str(target)))
         real_link(source, target, follow_symlinks=follow_symlinks)
 
+    def record_copy(
+        source: typ.IO[bytes],
+        sink: typ.IO[bytes],
+        length: int = 0,
+    ) -> None:
+        """Record a copy and delegate to the real implementation."""
+        copies.append(length)
+        real_copy(source, sink, length)
+
     monkeypatch.setattr("benchmarks._archive_preparation.os.link", record_link)
+    monkeypatch.setattr(
+        "benchmarks._archive_preparation.shutil.copyfileobj",
+        record_copy,
+    )
 
     extract_artefact_archive(
         archive_bytes=archive_bytes,
@@ -125,6 +192,9 @@ def test_existing_destination_is_preserved_without_copying(
 
     assert [source for source, _ in linked] == [str(existing)], (
         "the existing file should be preserved by a hard link"
+    )
+    assert len(copies) == 1, (
+        "only the payload may be copied; the backup must use the hard link"
     )
 
 

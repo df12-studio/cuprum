@@ -53,7 +53,20 @@ def _sync_manifest_chain(staging_dir: pth.Path) -> None:
 def existing_backups(
     backups: cabc.Mapping[pth.Path, pth.Path],
 ) -> dict[pth.Path, pth.Path]:
-    """Return backups that still exist, keeping entries that cannot be checked."""
+    """Return backups that still exist, keeping entries that cannot be checked.
+
+    Parameters
+    ----------
+    backups : collections.abc.Mapping[pathlib.Path, pathlib.Path]
+        Destinations mapped to their recovery backups.
+
+    Returns
+    -------
+    dict[pathlib.Path, pathlib.Path]
+        The subset whose backup path was not confirmed missing. An entry is
+        retained when inspection itself fails, so callers must not treat
+        every returned path as confirmed present.
+    """
     remaining: dict[pth.Path, pth.Path] = {}
     for destination, backup in backups.items():
         try:

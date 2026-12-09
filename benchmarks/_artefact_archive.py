@@ -18,6 +18,7 @@ import typing as typ
 import zipfile
 from contextlib import contextmanager
 
+from benchmarks._archive_cleanup import create_output_root
 from benchmarks._archive_limits import ArchiveLimits, ExpansionBudget
 from benchmarks._archive_members import member_data, require_supported_compression
 from benchmarks._archive_publication import (
@@ -380,8 +381,7 @@ def extract_artefact_archive(
         backups that remain.
     """  # ruff: ignore[docstring-extraneous-exception] - helpers raise these for the public contract.
     _require_directory_entry_count(archive_bytes, max_members=limits.max_members)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    output_root = output_dir.resolve()
+    output_root = create_output_root(output_dir)
     # TODO(#786): serialize publication with an output-directory lock.
     with _staging_directory(output_root) as staging_dir:
         outputs = _stage_artefact_members(

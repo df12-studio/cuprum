@@ -8,13 +8,16 @@ staging retains a manifest and records unresolved outputs for the operator.
 
 from __future__ import annotations
 
+import os
 import pathlib as pth
+import shutil
 import typing as typ
 from contextlib import suppress
 
 from benchmarks._archive_cleanup import (
     _sync_directories,
     _sync_directory,
+    discard_backup,
     discard_backups,
     remove_created_directories,
     remove_prepared_temps,
@@ -24,7 +27,12 @@ from benchmarks._archive_manifests import (
     update_backup_manifest,
     write_unresolved_manifest,
 )
-from benchmarks._archive_preparation import _prepare_outputs
+from benchmarks._archive_preparation import (
+    _COPY_CHUNK_BYTES,
+    _open_exclusive,
+    _prepare_outputs,
+    _sibling_path,
+)
 from benchmarks._archive_state import (
     _file_signature,
     _PublishProgress,
@@ -61,9 +69,14 @@ class RollbackIncompleteError(RuntimeError):
         manifest = staging_dir / "backup" / "manifest.json"
         pending = ", ".join(sorted(str(path) for path in self.unresolved))
         detail = f"; unresolved: {pending}" if pending else ""
+        recovery = (
+            f"see {manifest}"
+            if manifest.exists()
+            else "no recovery manifest could be written"
+        )
         super().__init__(
-            f"rollback incomplete; recovery manifest retained in "
-            f"{staging_dir} (see {manifest}){detail}"
+            f"rollback incomplete; recovery files retained in "
+            f"{staging_dir} ({recovery}){detail}"
         )
 
 
@@ -87,12 +100,22 @@ def _restore_backup(
     backup: pth.Path,
     state: _RollbackState,
 ) -> None:
-    """Restore *backup* to *destination*, recording a failure instead of raising."""
+    """Copy *backup* over *destination* without consuming the backup."""
+    temporary = _sibling_path(destination, ".restore")
     try:
-        _replace_path(backup, destination)
+        with _open_exclusive(temporary) as sink, backup.open("rb") as source:
+            shutil.copyfileobj(source, sink, length=_COPY_CHUNK_BYTES)
+            sink.flush()
+            os.fsync(sink.fileno())
+        shutil.copystat(backup, temporary)
+        _replace_path(temporary, destination)
+        state.restored.add(destination)
     except OSError as exc:
         state.failures.append(exc)
         state.failed.add(destination)
+    finally:
+        with suppress(OSError):
+            temporary.unlink(missing_ok=True)
 
 
 def _undo_owned_output(
@@ -201,6 +224,21 @@ def _raise_incomplete(
     ) from context.cause
 
 
+def _discard_durable_restores(
+    progress: _PublishProgress,
+    state: _RollbackState,
+    directory: pth.Path,
+) -> None:
+    """Discard backups whose restores are now durable in *directory*."""
+    for destination in [d for d in state.restored if d.parent == directory]:
+        backup = progress.backups.get(destination)
+        if backup is None:
+            state.restored.discard(destination)
+        elif discard_backup(backup):
+            del progress.backups[destination]
+            state.restored.discard(destination)
+
+
 def _sync_rollback_directories(
     progress: _PublishProgress,
     state: _RollbackState,
@@ -226,6 +264,8 @@ def _sync_rollback_directories(
             }
             state.failed.update(affected)
             state.resolved.difference_update(affected)
+        else:
+            _discard_durable_restores(progress, state, directory)
 
 
 def _recover_publication(
@@ -256,8 +296,10 @@ def _recover_publication(
     if state.failures:
         _raise_incomplete(progress, state, context)
     remove_prepared_temps(progress.prepared)
-    discard_backups(progress.backups)
-    remove_created_directories(progress.created)
+    _discard_unpublished_backups(progress)
+    removed = remove_created_directories(progress.created)
+    with suppress(OSError):
+        _sync_directories({directory.parent for directory in removed})
 
 
 def _replace_prepared_output(
@@ -270,7 +312,7 @@ def _replace_prepared_output(
     if expected is not None and destination not in progress.backups:
         msg = f"backup missing for {destination}"
         raise ValueError(msg)
-    if _file_signature(destination) != expected:
+    if _file_signature(destination, follow_symlinks=False) != expected:
         msg = f"destination changed after preparation: {destination}"
         raise ValueError(msg)
     temporary = progress.prepared[destination]
@@ -290,6 +332,15 @@ def _sync_replaced_directories(progress: _PublishProgress) -> None:
     directories = {destination.parent for destination in progress.published}
     directories.update(directory.parent for directory in progress.created)
     _sync_directories(directories)
+
+
+def _discard_unpublished_backups(progress: _PublishProgress) -> None:
+    """Discard backups that are not also destinations this run published."""
+    discard_backups({
+        destination: backup
+        for destination, backup in progress.backups.items()
+        if backup not in progress.published
+    })
 
 
 def publish_staged_outputs(
@@ -335,4 +386,4 @@ def publish_staged_outputs(
             cause=exc,
         )
         raise
-    discard_backups(progress.backups)
+    _discard_unpublished_backups(progress)

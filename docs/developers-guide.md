@@ -4726,12 +4726,16 @@ actually created. Ownership is checked with an inode, size, modification-time,
 and permission-mode signature, so rollback refuses to overwrite a foreign
 writer, a mode change, or a symlink. Prepared payloads, copied backups, the
 recovery manifests, replacements, and rollback changes are flushed and their
-directories synced, so a power loss cannot leave a reachable file with unsynced
-contents or a recovery manifest pointing at a missing backup. When rollback
-cannot finish, the staging directory is retained with `backup/manifest.json`
-mapping each backup to its destination and `backup/unresolved.json` listing
-outputs left pending, uninspectable, or still awaiting removal; a partial
-restore rewrites the backup manifest to the backups that remain. Output
+directories synced. This is the strongest durability the platform file API
+offers: directory syncing is skipped on Windows, and macOS `fsync` does not
+flush the drive cache, so it is not an absolute power-loss guarantee. A
+restored destination keeps its backup until the restore's directory sync
+succeeds, so an incomplete restore still has a separate recovery copy. When
+rollback cannot finish, the staging directory is retained with
+`backup/manifest.json` mapping each backup to its destination and
+`backup/unresolved.json` listing outputs left pending, uninspectable, or still
+awaiting removal; a partial restore rewrites the backup manifest to the backups
+that remain, and the error says when no manifest could be written. Output
 locking, concurrent path containment, and additional ZIP header invariants
 remain follow-up work in issues #786, #787, and #788.
 

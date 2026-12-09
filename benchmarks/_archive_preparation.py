@@ -111,15 +111,22 @@ def _copy_to_backup(
     *,
     on_created: cabc.Callable[[], None],
 ) -> None:
-    """Copy and fsync one backup after claiming its exclusive name."""
+    """Copy, complete, and fsync one backup after claiming its name."""
     sink = _open_exclusive(backup)
     try:
         on_created()
         with sink, destination.open("rb") as source:
             shutil.copyfileobj(source, sink, length=_COPY_CHUNK_BYTES)
             sink.flush()
+            # Apply the metadata read from the open source, so a path that
+            # changes underneath the copy cannot contribute its mode or time.
+            source_stat = os.fstat(source.fileno())
+            os.fchmod(sink.fileno(), stat.S_IMODE(source_stat.st_mode))
+            os.utime(
+                sink.fileno(),
+                ns=(source_stat.st_atime_ns, source_stat.st_mtime_ns),
+            )
             os.fsync(sink.fileno())
-        shutil.copystat(destination, backup)
     except BaseException:
         with suppress(OSError):
             backup.unlink(missing_ok=True)
@@ -202,7 +209,7 @@ def _prepare_payload(
         progress=progress,
     )
     # TODO(#787): reject a destination whose parent now resolves outside root.
-    expected = _file_signature(destination)
+    expected = _file_signature(destination, follow_symlinks=False)
     progress.expected[destination] = expected
     temporary = _sibling_path(destination, ".payload")
     try:
@@ -217,25 +224,27 @@ def _prepare_payload(
         progress.prepared[destination] = temporary
         with sink, staged.open("rb") as source:
             shutil.copyfileobj(source, sink, length=_COPY_CHUNK_BYTES)
+            os.fchmod(sink.fileno(), mode)
             sink.flush()
             os.fsync(sink.fileno())
-        temporary.chmod(mode)
     except OSError as exc:
         msg = f"cannot prepare the payload for {destination}"
         raise ValueError(msg) from exc
 
 
 def _sync_file(path: pth.Path) -> None:
-    """Sync a file's data through a read-only descriptor."""
+    """Sync a backup's inode, skipping platforms without read-fd flushing."""
+    if os.name == "nt":
+        return
     with path.open("rb") as source:
         os.fsync(source.fileno())
 
 
 def _prepare_backup(destination: pth.Path, *, progress: _PublishProgress) -> None:
     """Create and validate a destination-local backup when one is needed."""
-    if not destination.exists():
-        return
     expected = progress.expected.get(destination)
+    if expected is None:
+        return
     backup = _sibling_path(destination, ".backup")
 
     def record() -> None:
@@ -245,7 +254,10 @@ def _prepare_backup(destination: pth.Path, *, progress: _PublishProgress) -> Non
     try:
         _link_destination(destination, backup, on_created=record)
     except BaseException:
-        progress.backups.pop(destination, None)
+        # A partially copied backup stays registered so cleanup can retry; an
+        # unclaimed candidate is never recorded in the first place.
+        if destination not in progress.backups or not backup.exists():
+            progress.backups.pop(destination, None)
         raise
     _require_backup_matches(destination, backup, expected)
     _sync_file(backup)
