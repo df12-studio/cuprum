@@ -4729,6 +4729,40 @@ importing the private modules directly.
 
 Benchmarks (`benchmarks/`):
 
+Artefact extraction accepts only STORED and DEFLATE members, rejects ZIP64
+layouts and oversized central directories before constructing `ZipFile`, and
+streams DEFLATE through bounded zlib output chunks. Declared sizes and CRCs are
+validated; understated, truncated, encrypted, and corrupt members are rejected;
+and nothing is published until every member has been staged in a directory
+inside the output root, which is removed on failure. Extraction ownership moved
+from `benchmarks/fetch_main_benchmark_baseline.py` to
+`benchmarks/_artefact_archive.py`; the fetcher keeps the
+`extract_artefact_archive` import and remains the download-side caller. The
+module bullets below record that ownership; the
+[repository layout](repository-layout.md) lists the same modules alongside the
+rest of the tree.
+
+- `benchmarks/_artefact_archive.py` — the single extraction orchestration
+  point: expanded-size policy, the staging lifecycle, and publication.
+  `extract_artefact_archive` runs the central-directory preflight, stages every
+  member, and publishes only after all members validate.
+- `benchmarks/_archive_limits.py` — `ArchiveLimits` per-member, whole-archive,
+  and member-count ceilings, plus the `ExpansionBudget` counters charged by the
+  streaming reader.
+- `benchmarks/_archive_stream.py` — bounded STORED/DEFLATE decompression into a
+  sink, declared-size and CRC validation, and zlib-error translation. Each
+  decompression call requests at most one 64 KiB output chunk.
+- `benchmarks/_archive_members.py` — per-member local-header validation and the
+  bounded compressed-data view. Extended header invariants are tracked in
+  [#788](https://github.com/leynos/cuprum/issues/788).
+- `benchmarks/_archive_publication.py` — moves validated staged members to
+  their destinations. Transactional backups and rollback are tracked in
+  [#785](https://github.com/leynos/cuprum/issues/785).
+- `benchmarks/_archive_preflight.py` — central-directory walking and member
+  counting before `ZipFile` allocates records; ZIP64 layouts are rejected.
+- `benchmarks/_archive_paths.py` — member-path containment: file members must
+  resolve strictly inside the output root, while directory members may name the
+  root itself.
 - `benchmarks/_github_http.py` — authenticated GitHub request construction,
   bounded response reads, retries, and cross-origin redirect policy for
   benchmark baseline discovery and downloads. `_load_bounded_response_bytes`
@@ -4748,6 +4782,10 @@ Benchmarks (`benchmarks/`):
   comparison-group validation.
 - `benchmarks/_tee_profile_worker_backend.py` — backend selection for the tee
   hot-path profiling worker (`_EnvBackendSelector` and its supporting state).
+
+Output locking and concurrent path containment remain follow-up work in
+[#786](https://github.com/leynos/cuprum/issues/786) and
+[#787](https://github.com/leynos/cuprum/issues/787).
 
 Test helpers:
 
