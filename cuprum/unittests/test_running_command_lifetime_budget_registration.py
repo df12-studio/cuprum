@@ -115,6 +115,7 @@ def test_a_failed_child_registration_settles_the_started_child(
     [
         pytest.param(0, id="immediate"),
         pytest.param(6, id="delayed-past-first-wait"),
+        pytest.param(20, id="delayed-past-ack-timeout"),
     ],
 )
 def test_a_failed_inherit_descendant_registration_reclaims_it(
@@ -138,7 +139,7 @@ def test_a_failed_inherit_descendant_registration_reclaims_it(
         return descriptor
 
     monkeypatch.setattr(os, "pidfd_open", first_only)
-    with ExternalWatchdog(45.0, context="failed INHERIT") as guard:
+    with ExternalWatchdog(60.0, context="failed INHERIT") as guard:
 
         async def run_case() -> None:
             """Fail descendant registration and inspect the reclaimed child."""
@@ -171,6 +172,10 @@ def test_a_failed_inherit_descendant_registration_reclaims_it(
                         budget=_BUDGET_S,
                     )
                 descendant = wait_for_pid_file(pid_file, seconds=5, context="INHERIT")
+                assert opened == [handles[0].pid], (
+                    "only the direct child's pidfd may have been opened; the "
+                    "descendant's registration and fallback retry both failed"
+                )
                 ack = pid_file.with_name(pid_file.name + ".reclaimed")
                 assert ack.exists(), (
                     "the child must acknowledge the reclaim before the parent "

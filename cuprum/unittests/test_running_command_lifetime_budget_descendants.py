@@ -261,6 +261,8 @@ async def _await_shielded[T](
 async def _await_reclaim(
     ack: Path,
     cancellation: asyncio.CancelledError | None,
+    *,
+    seconds: float = 15.0,
 ) -> tuple[bool, asyncio.CancelledError | None]:
     """Wait for *ack* through caller cancellation, reporting its observation.
 
@@ -276,7 +278,7 @@ async def _await_reclaim(
         cancellation absorbed while waiting.
     """
     waiter = asyncio.ensure_future(
-        asyncio.to_thread(_wait_for_marker, ack, seconds=15.0)
+        asyncio.to_thread(_wait_for_marker, ack, seconds=seconds)
     )
     observed, cancellation = await _await_shielded(waiter, cancellation)
     return bool(observed), cancellation
@@ -341,6 +343,13 @@ async def _reclaim_descendant(watch: _DescendantWatch) -> None:
             asyncio.to_thread(_kill_retried_descendant, watch)
         )
         acknowledged, cancellation = await _await_shielded(worker, cancellation)
+    if not acknowledged:
+        # The parent is the only remaining identity-safe route. Give a delayed
+        # handler a second, longer window before the ownership context is
+        # allowed to terminate it.
+        acknowledged, cancellation = await _await_reclaim(
+            ack, cancellation, seconds=30.0
+        )
     assert acknowledged, (
         f"the direct child did not acknowledge the reclaim at {ack}, and no "
         "identity-safe handle could be retained for the descendant"
