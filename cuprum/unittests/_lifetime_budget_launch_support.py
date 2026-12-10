@@ -132,7 +132,9 @@ async def _run_bounded[T](
     whatever produced it: the handle API reports a settlement ``after`` hook's
     ``TimeoutExpired`` exactly as it reports the watchdog's deadline, so this
     helper cannot distinguish them either. A hook used here must raise a
-    distinct error if the caller has to tell its failure from an expiry.
+    distinct error if the caller has to tell its failure from an expiry. A
+    foreground wait's ``TimeoutExpired`` never sets ``expiry``; it is carried
+    in ``raised`` instead.
 
     Returns
     -------

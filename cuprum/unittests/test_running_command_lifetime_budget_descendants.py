@@ -48,7 +48,6 @@ from tests.helpers.task_cleanup import (
 )
 from tests.helpers.timeouts import (
     pipe_holding_child_argv,
-    process_is_running,
     wait_for_pid_file,
 )
 
@@ -110,9 +109,12 @@ def test_inherit_expiry_leaves_a_pipe_holding_descendant(tmp_path: Path) -> None
                 recorded = handle.result
                 assert recorded is not None, "the stopped child must be recorded"
                 assert recorded.exit_code in _STOPPED
-                assert process_is_running(descendant), (
+                assert observe_exit(descendant, timeout=5.0) is (
+                    ExitObservation.RUNNING
+                ), (
                     "INHERIT signals no group, so the pipe-holding descendant "
-                    "survives; this is the documented limit, not a clean teardown"
+                    "survives in a running state; a zombie would mean a "
+                    "regression reclaimed it, contradicting the documented limit"
                 )
                 assert_owned_cleanup(loop_messages)
                 _kill_descendant(guard, descendant)
