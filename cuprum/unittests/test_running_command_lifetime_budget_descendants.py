@@ -224,8 +224,16 @@ def _record_descendant(
     async def ready() -> None:
         """Wait for the descendant to be recorded by the worker."""
         nonlocal reclaiming
+        worker = asyncio.ensure_future(asyncio.to_thread(read_and_record))
         try:
-            await asyncio.to_thread(read_and_record)
+            await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            # The worker may still reveal or register the descendant. Protect
+            # the parent while it is joined; an unconfirmed reclaim raises the
+            # sentinel and leaves reclaiming true for the guard.
+            reclaiming = watch.reclaim
+            reclaiming = await _finish_cancelled_registration(watch, worker)
+            raise
         except ExternalCleanupUnavailableError:
             reclaiming = watch.reclaim
             if watch.reclaim:
@@ -235,6 +243,22 @@ def _record_descendant(
             _cancel_reclaim(watch, _parent_pid(watch), reclaiming)
 
     return ready
+
+
+async def _finish_cancelled_registration(
+    watch: _DescendantWatch,
+    worker: asyncio.Task[None],
+) -> bool:
+    """Join a cancelled registration worker; report whether to keep protection."""
+    try:
+        await _await_shielded(worker, None)
+    except ExternalCleanupUnavailableError:
+        if not watch.reclaim:
+            return False
+        await _reclaim_descendant(watch)
+    except BaseException:  # ruff: ignore[blind-except] - the cancellation replaces this failure
+        return False
+    return False
 
 
 def _parent_pid(watch: _DescendantWatch) -> int | None:
@@ -268,6 +292,12 @@ def _request_reclaim(pid_file: Path) -> None:
     """Ask the pipe-holding child to reclaim through its control file."""
     with contextlib.suppress(OSError):
         _reclaim_control(pid_file).write_text("reclaim", encoding="utf-8")
+
+
+async def _signal_child(watch: _DescendantWatch) -> None:
+    """Ask the direct child to reclaim through its signal handler."""
+    with contextlib.suppress(SignalAfterExitError):
+        await watch.handles[0].signal(signal.SIGUSR1)
 
 
 def _wait_for_marker(marker: Path, *, seconds: float) -> bool:
@@ -380,10 +410,11 @@ async def _reclaim_descendant(watch: _DescendantWatch) -> None:
     if not watch.handles:
         return
     ack = _reclaim_marker(watch.pid_file)
-    await asyncio.to_thread(_request_reclaim, watch.pid_file)
-    with contextlib.suppress(SignalAfterExitError):
-        await watch.handles[0].signal(signal.SIGUSR1)
-    acknowledged, cancellation = await _await_reclaim(ack, None)
+    request = asyncio.ensure_future(asyncio.to_thread(_request_reclaim, watch.pid_file))
+    _, cancellation = await _await_shielded(request, None)
+    signal_task = asyncio.ensure_future(_signal_child(watch))
+    _, cancellation = await _await_shielded(signal_task, cancellation)
+    acknowledged, cancellation = await _await_reclaim(ack, cancellation)
     if not acknowledged:
         worker = asyncio.ensure_future(
             asyncio.to_thread(_kill_retried_descendant, watch)
