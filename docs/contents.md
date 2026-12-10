@@ -27,6 +27,13 @@ open each document.
 - [BufferSize audition evidence](buffer-size-representation-audition-evidence.md)
   - the trial adapters, compiled Python matrix, exact-message test, clamp
   probe, and reproduction commands for the audition.
+- [Bounded-integer audition: frame-length clamping](bounded-integer-audition.md)
+  - comparison of Deranged, Bounded Integer, and Nutype against Wireframe's
+  frame-length clamp and Cuprum's rejecting `BufferSize` boundary, with the
+  decision to retain the handwritten policies.
+- [Bounded-integer audition evidence](bounded-integer-audition-evidence.md)
+  - the adapter crate, boundary and arithmetic tests, Wireframe integration
+  harness, dependency setup, measured results, and reproduction commands.
 - [Documentation style guide](documentation-style-guide.md) - documentation
   spelling, structure, Markdown, roadmap, RFC, and ADR rules.
 - [Scripting standards](scripting-standards.md) - conventions for project helper
