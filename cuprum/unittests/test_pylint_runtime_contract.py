@@ -35,14 +35,14 @@ _PYLINT = "pylint"
 _ASTROID = "astroid"
 _DF12_PLUGIN = "df12_python_lints"
 
-#: The DF12 plugin resolves a git dependency, so `uv tool run` fetches that
-#: repository before Pylint can start. With a cold uv cache the environment
-#: case below measured 14.56s on its own and the whole file 21.40s, against the
-#: suite-wide `timeout = 30`; the second case adds a `make pylint-classic`
-#: subprocess whose `verify-classic-pylint` prerequisite runs its own
-#: `uv tool run`. Both therefore state their own bound, as the integration
-#: scenarios do, instead of relying on a default sized for in-process tests.
-_DF12_TIMEOUT_S = 180
+#: Every case here shells out through `uv tool run`, which resolves a pinned
+#: tool environment; the DF12 plugin also fetches a git dependency before Pylint
+#: starts. With a cold uv cache the environment case measured 14.56s on its own
+#: and the whole file 21.40s, against the suite-wide `timeout = 30`. A loaded
+#: host can push the classic Pylint subprocess past that bound too, so every
+#: subprocess case states its own bound, as the integration scenarios do,
+#: instead of relying on a default sized for in-process tests.
+_PYLINT_TIMEOUT_S = 180
 
 
 def _required_environment(name: str) -> str:
@@ -102,6 +102,7 @@ def _pylint_arguments(path: pathlib.Path, jobs: int = 0) -> tuple[str, ...]:
     return ("python", "-m", "pylint", f"--jobs={jobs}", str(path))
 
 
+@pytest.mark.timeout(_PYLINT_TIMEOUT_S)
 def test_classic_environment_is_pypy_312_with_pinned_tools() -> None:
     """The classic command uses the required PyPy and package identities."""
     completed = _run_classic(
@@ -127,6 +128,7 @@ def test_classic_environment_is_pypy_312_with_pinned_tools() -> None:
     ]
 
 
+@pytest.mark.timeout(_PYLINT_TIMEOUT_S)
 def test_classic_astroid_parses_python_312_generic_syntax(
     tmp_path: pathlib.Path,
 ) -> None:
@@ -153,6 +155,7 @@ def test_classic_astroid_parses_python_312_generic_syntax(
     assert completed.stdout.splitlines() == ["TypeAlias", "FunctionDef"]
 
 
+@pytest.mark.timeout(_PYLINT_TIMEOUT_S)
 def test_classic_pylint_reports_enabled_violation_in_python_312_source(
     tmp_path: pathlib.Path,
 ) -> None:
@@ -170,6 +173,7 @@ def test_classic_pylint_reports_enabled_violation_in_python_312_source(
     assert "C0302" in completed.stdout
 
 
+@pytest.mark.timeout(_PYLINT_TIMEOUT_S)
 def test_classic_pylint_fails_loudly_for_invalid_syntax(tmp_path: pathlib.Path) -> None:
     """The effective classic Pylint configuration enables syntax diagnostics."""
     fixture = tmp_path / "invalid_syntax.py"
@@ -180,6 +184,7 @@ def test_classic_pylint_fails_loudly_for_invalid_syntax(tmp_path: pathlib.Path) 
     assert "E0001" in completed.stdout
 
 
+@pytest.mark.timeout(_PYLINT_TIMEOUT_S)
 def test_classic_astroid_inspects_pypy_builtin_descriptors() -> None:
     """PyPy's descriptor paths bootstrap without the retired monkey-patch."""
     completed = _run_classic(
@@ -201,7 +206,7 @@ def test_classic_astroid_inspects_pypy_builtin_descriptors() -> None:
     assert completed.stdout.strip() == "descriptor inspection succeeded"
 
 
-@pytest.mark.timeout(_DF12_TIMEOUT_S)
+@pytest.mark.timeout(_PYLINT_TIMEOUT_S)
 def test_df12_environment_is_cpython_314_and_not_loaded_by_classic() -> None:
     """DF12 stays in its dedicated CPython environment and plugin boundary."""
     classic = _run_classic(
@@ -232,7 +237,7 @@ def test_df12_environment_is_cpython_314_and_not_loaded_by_classic() -> None:
     ]
 
 
-@pytest.mark.timeout(_DF12_TIMEOUT_S)
+@pytest.mark.timeout(_PYLINT_TIMEOUT_S)
 def test_df12_diagnostic_and_make_failure_propagate(tmp_path: pathlib.Path) -> None:
     """Both the DF12 plugin and the Makefile propagate a failing Pylint pass."""
     fixture = tmp_path / "bare_assert.py"
