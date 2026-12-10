@@ -53,6 +53,7 @@ class _CompositionMachine(RuleBasedStateMachine):
             _StubRunConfig(grace=0.05),
         )
         self.release = asyncio.Event()
+        self.cleanup = asyncio.Event()
         self.task: asyncio.Task[object] | None = None
         self.armed = False
         self.completed = False
@@ -68,6 +69,7 @@ class _CompositionMachine(RuleBasedStateMachine):
     def teardown(self) -> None:
         """Cancel an unfinished composition, then close the loop."""
         try:
+            self.cleanup.set()
             if self.task is not None and not self.task.done():
                 self.task.cancel()
                 self._drive(asyncio.gather(self.task, return_exceptions=True))
@@ -127,12 +129,22 @@ class _CompositionMachine(RuleBasedStateMachine):
         self.interaction_returns += 1
         return "interaction"
 
+    async def _hold_cleanup(self) -> None:
+        """Hold cleanup at an await so a second request becomes observable."""
+        while True:
+            self._record_composition_cancellation()
+            try:
+                await asyncio.shield(self.cleanup.wait())
+            except asyncio.CancelledError:
+                continue
+            return
+
     async def _interact(self) -> str:
         """Wait for the drawn outcome and record how this interaction ended."""
         try:
             await self.release.wait()
         except asyncio.CancelledError:
-            self._record_composition_cancellation()
+            await self._hold_cleanup()
             raise
         return self._draw_interaction_outcome()
 
@@ -144,6 +156,8 @@ class _CompositionMachine(RuleBasedStateMachine):
         deadline = time.monotonic() + (
             _LIVE_DEADLINE_S if lifetime == "live" else _EXPIRED_DEADLINE_S
         )
+        if lifetime == "expired":
+            self.cleanup.set()
         self.task = self.loop.create_task(
             _bounded(self.handle, deadline, self._interact)
         )
@@ -170,9 +184,16 @@ class _CompositionMachine(RuleBasedStateMachine):
         if not self.armed or self.completed:
             return
         self.caller_cancelled = True
+        self.cleanup.set()
         assert self.task is not None, "the composition must be armed"
         self.task.cancel()
         self._drive(asyncio.gather(self.task, return_exceptions=True))
+        self._settle()
+
+    @rule()
+    def release_cleanup(self) -> None:
+        """Release a cancelled interaction's cleanup barrier."""
+        self.cleanup.set()
         self._settle()
 
     @rule()

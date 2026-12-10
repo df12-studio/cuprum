@@ -36,9 +36,9 @@ from cuprum.unittests.test_running_command_lifetime_budget_cancellation import (
 )
 from cuprum.unittests.test_running_command_lifetime_budget_descendants import (
     _DescendantWatch,
+    _reclaim_launch,
     _reclaim_marker,
     _record_descendant,
-    _recording_observer,
     _wait_for_descendant,
 )
 from tests.helpers.lifetime_cleanup import (
@@ -156,31 +156,28 @@ def test_a_failed_inherit_descendant_registration_reclaims_it(
             """Fail descendant registration and inspect the reclaimed child."""
             with loop_task_exception_recorder() as loop_messages:
                 handles: list[RunningCommand] = []
+                watch = _DescendantWatch(
+                    pid_file=pid_file,
+                    guard=guard,
+                    context="INHERIT",
+                    handles=handles,
+                    descendants=[],
+                    descendant_starts=[],
+                    reclaim=True,
+                )
                 with pytest.raises(
                     ExternalCleanupUnavailableError, match="cannot open"
                 ):
                     await _arm_after_ready(
-                        _Launch(
+                        _reclaim_launch(
+                            watch,
                             _PYTHON(*pipe_holding_child_argv(pid_file)),
                             ExecutionContext(
                                 cancel_grace=_GRACE_S,
                                 env={"CUPRUM_RECLAIM_DELAY": str(reclaim_delay)},
                             ),
-                            _recording_observer(
-                                guard, handles, _reclaim_marker(pid_file)
-                            ),
                         ),
-                        _record_descendant(
-                            _DescendantWatch(
-                                pid_file=pid_file,
-                                guard=guard,
-                                context="INHERIT",
-                                handles=handles,
-                                descendants=[],
-                                descendant_starts=[],
-                                reclaim=True,
-                            )
-                        ),
+                        _record_descendant(watch),
                         _wait_for_descendant,
                         budget=_BUDGET_S,
                     )
@@ -228,26 +225,25 @@ def test_guard_expiry_waits_for_a_pending_reclaim(
 
     async def run_case() -> None:
         """Fail descendant registration while the reclaim is delayed."""
+        watch = _DescendantWatch(
+            pid_file=pid_file,
+            guard=guard,
+            context="guard reclaim",
+            handles=handles,
+            descendants=[],
+            descendant_starts=[],
+            reclaim=True,
+        )
         await _arm_after_ready(
-            _Launch(
+            _reclaim_launch(
+                watch,
                 _PYTHON(*pipe_holding_child_argv(pid_file)),
                 ExecutionContext(
                     cancel_grace=_GRACE_S,
                     env={"CUPRUM_RECLAIM_DELAY": "6"},
                 ),
-                _recording_observer(guard, handles, _reclaim_marker(pid_file)),
             ),
-            _record_descendant(
-                _DescendantWatch(
-                    pid_file=pid_file,
-                    guard=guard,
-                    context="guard reclaim",
-                    handles=handles,
-                    descendants=[],
-                    descendant_starts=[],
-                    reclaim=True,
-                )
-            ),
+            _record_descendant(watch),
             _wait_for_descendant,
             budget=_BUDGET_S,
         )
@@ -275,6 +271,7 @@ def test_an_unconfirmed_reclaim_does_not_terminate_the_parent() -> None:
     process = _StubProcess()
 
     async def refusing_ready() -> None:
+        """Fail readiness with the reclaim sentinel."""
         await asyncio.sleep(0)
         message = "reclaim unconfirmed"
         raise ReclaimUnconfirmedError(message)
@@ -330,26 +327,25 @@ def test_a_failed_descendant_registration_settles_the_owned_group(
             """Fail descendant registration and inspect the settled group."""
             with loop_task_exception_recorder() as loop_messages:
                 handles: list[RunningCommand] = []
+                watch = _DescendantWatch(
+                    pid_file=pid_file,
+                    guard=guard,
+                    context="OWN_GROUP",
+                    handles=handles,
+                    descendants=[],
+                    descendant_starts=[],
+                    reclaim=False,
+                )
                 with pytest.raises(
                     ExternalCleanupUnavailableError, match="cannot open"
                 ):
                     await _arm_after_ready(
-                        _Launch(
+                        _reclaim_launch(
+                            watch,
                             _PYTHON(*pipe_holding_child_argv(pid_file)),
                             context,
-                            _recording_observer(guard, handles),
                         ),
-                        _record_descendant(
-                            _DescendantWatch(
-                                pid_file=pid_file,
-                                guard=guard,
-                                context="OWN_GROUP",
-                                handles=handles,
-                                descendants=[],
-                                descendant_starts=[],
-                                reclaim=False,
-                            )
-                        ),
+                        _record_descendant(watch),
                         _wait_for_descendant,
                         budget=_BUDGET_S,
                     )

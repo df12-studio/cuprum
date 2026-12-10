@@ -32,9 +32,9 @@ from cuprum.unittests.test_running_command_lifetime_budget import (
 )
 from cuprum.unittests.test_running_command_lifetime_budget_descendants import (
     _DescendantWatch,
+    _reclaim_launch,
     _reclaim_marker,
     _record_descendant,
-    _recording_observer,
     _wait_for_descendant,
 )
 from tests.helpers.lifetime_cleanup import (
@@ -95,16 +95,12 @@ def _make_watch(
 
 def _launch_for(watch: _DescendantWatch) -> _Launch:
     """Start the pipe-holding child with an immediate reclaim delay."""
-    return _Launch(
+    return _reclaim_launch(
+        watch,
         _PYTHON(*pipe_holding_child_argv(watch.pid_file)),
         ExecutionContext(
             cancel_grace=_GRACE_S,
             env={"CUPRUM_RECLAIM_DELAY": "0"},
-        ),
-        _recording_observer(
-            watch.guard,
-            watch.handles,
-            _reclaim_marker(watch.pid_file),
         ),
     )
 
@@ -441,30 +437,11 @@ def test_a_failed_parent_registration_reclaims_its_descendant(
 
         async def run_case() -> None:
             """Fail the parent's registration after its descendant spawns."""
-
-            async def reclaim(_handle: RunningCommand) -> None:
-                """Reclaim the descendant before the observer failure settles."""
-                await descendant_support._reclaim_descendant(watch)
-
             with loop_task_exception_recorder() as loop_messages:
                 with pytest.raises(
                     ExternalCleanupUnavailableError, match="cannot open"
                 ):
-                    await _start_launch(
-                        _Launch(
-                            _PYTHON(*pipe_holding_child_argv(pid_file)),
-                            ExecutionContext(
-                                cancel_grace=_GRACE_S,
-                                env={"CUPRUM_RECLAIM_DELAY": "0"},
-                            ),
-                            _recording_observer(
-                                guard,
-                                handles,
-                                _reclaim_marker(pid_file),
-                            ),
-                            on_failed_start=reclaim,
-                        )
-                    )
+                    await _start_launch(_launch_for(watch))
                 descendant = wait_for_pid_file(
                     pid_file,
                     seconds=5,

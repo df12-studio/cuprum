@@ -54,6 +54,7 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from cuprum._process_handle.state import RunningCommand
+    from cuprum.sh import SafeCmd
 
 pytestmark = [
     pytest.mark.skipif(
@@ -83,23 +84,22 @@ def test_inherit_expiry_leaves_a_pipe_holding_descendant(tmp_path: Path) -> None
             """Expire an INHERIT run and inspect the surviving descendant."""
             with loop_task_exception_recorder() as loop_messages:
                 handles: list[RunningCommand] = []
+                watch = _DescendantWatch(
+                    pid_file=pid_file,
+                    guard=guard,
+                    context="INHERIT",
+                    handles=handles,
+                    descendants=[],
+                    descendant_starts=[],
+                    reclaim=True,
+                )
                 handle, expiry = await _arm_after_ready(
-                    _Launch(
+                    _reclaim_launch(
+                        watch,
                         _PYTHON(*pipe_holding_child_argv(pid_file)),
                         _context(),
-                        _recording_observer(guard, handles, _reclaim_marker(pid_file)),
                     ),
-                    _record_descendant(
-                        _DescendantWatch(
-                            pid_file=pid_file,
-                            guard=guard,
-                            context="INHERIT",
-                            handles=handles,
-                            descendants=[],
-                            descendant_starts=[],
-                            reclaim=True,
-                        )
-                    ),
+                    _record_descendant(watch),
                     _wait_for_descendant,
                     budget=_BUDGET_S,
                 )
@@ -145,23 +145,22 @@ def test_own_group_expiry_reclaims_a_pipe_holding_descendant(
                     process_group=ProcessGroupPolicy.OWN_GROUP,
                 )
                 handles: list[RunningCommand] = []
+                watch = _DescendantWatch(
+                    pid_file=pid_file,
+                    guard=guard,
+                    context="OWN_GROUP",
+                    handles=handles,
+                    descendants=[],
+                    descendant_starts=[],
+                    reclaim=False,
+                )
                 handle, expiry = await _arm_after_ready(
-                    _Launch(
+                    _reclaim_launch(
+                        watch,
                         _PYTHON(*pipe_holding_child_argv(pid_file)),
                         context,
-                        _recording_observer(guard, handles),
                     ),
-                    _record_descendant(
-                        _DescendantWatch(
-                            pid_file=pid_file,
-                            guard=guard,
-                            context="OWN_GROUP",
-                            handles=handles,
-                            descendants=[],
-                            descendant_starts=[],
-                            reclaim=False,
-                        )
-                    ),
+                    _record_descendant(watch),
                     _wait_for_descendant,
                     budget=_BUDGET_S,
                 )
@@ -468,6 +467,33 @@ def _recording_observer(
         guard.record(handle.pid, reclaim_ack=reclaim_ack)
 
     return observe
+
+
+def _reclaim_launch(
+    watch: _DescendantWatch,
+    command: SafeCmd,
+    context: ExecutionContext,
+) -> _Launch:
+    """Build a launch that reclaims through its parent if its observer fails.
+
+    Returns
+    -------
+    _Launch
+        The launch, carrying the parent's reclaim expectation and failed-start
+        hook when the watch is reclaim-enabled.
+    """
+
+    async def reclaim(_handle: RunningCommand) -> None:
+        """Reclaim the descendant before the observer failure settles."""
+        await _reclaim_descendant(watch)
+
+    ack = _reclaim_marker(watch.pid_file) if watch.reclaim else None
+    return _Launch(
+        command,
+        context,
+        _recording_observer(watch.guard, watch.handles, ack),
+        on_failed_start=reclaim if watch.reclaim else None,
+    )
 
 
 async def _wait_for_descendant() -> None:
