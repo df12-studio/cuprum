@@ -11086,11 +11086,15 @@ without changing a public signature:
    again or raising. The expiry's captured output depends on capture being
    forced on for every handle.
 
-The recipe's tests are split by responsibility. The composition and its join
-and precedence helpers live in `cuprum/unittests/_lifetime_budget_support.py`
-(`_bounded`, `_run_bounded`, the `_race_*`/`_join_*` helpers, and the watchdog's
-`_remaining_budget`, `_wait_within_budget`, and `_start_watchdog`, which read
-the budget when the watchdog coroutine starts). The process-level guard lives in
+The recipe's tests are split by responsibility. The published composition lives
+in `cuprum/unittests/_lifetime_budget_support.py` (`_bounded`, `_Budget`, the
+watchdog's `_remaining_budget`, `_wait_within_budget`, and `_start_watchdog`,
+which read the budget when the watchdog coroutine starts, and `_run_watchdog`).
+The start path and its `_run_bounded` wrapper live in
+`_lifetime_budget_launch_support.py`; the shield-retry joins and cancellation
+accounting in `_lifetime_budget_join.py`; the ADR-032 outcome ranking in
+`_lifetime_budget_precedence.py`; and the race orchestration in
+`_lifetime_budget_race.py`. The process-level guard lives in
 `tests/helpers/lifetime_cleanup.py`, which owns `ExternalWatchdog`. A parent
 whose descendant can be reclaimed only through it is recorded with
 `reclaim_ack=...`, so an expiry waits for that acknowledgement and refuses to

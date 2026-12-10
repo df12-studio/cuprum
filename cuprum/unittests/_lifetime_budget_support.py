@@ -9,6 +9,11 @@ that composition in executable form, so the real-child, controlled-clock, and
 compatibility cases all exercise the published recipe rather than a
 reinterpretation of it.
 
+Join accounting lives in :mod:`cuprum.unittests._lifetime_budget_join`, the
+race in :mod:`cuprum.unittests._lifetime_budget_race`, and the outcome ranking
+in :mod:`cuprum.unittests._lifetime_budget_precedence`. The façade re-exports
+the helpers the recipe's cases import.
+
 The recipe adds no runtime API. Its only dependencies are the handle
 guarantees stated in ADR-032: one shared settlement, per-caller deadlines,
 settlement surviving a cancelled waiter, and a recorded result that stays
@@ -23,6 +28,20 @@ import time
 import typing as typ
 
 from cuprum.sh import TimeoutExpired
+from cuprum.unittests._lifetime_budget_join import (
+    _cancellation_count as _cancellation_count,
+)
+from cuprum.unittests._lifetime_budget_join import (
+    _is_new_caller_cancellation as _is_new_caller_cancellation,
+)
+from cuprum.unittests._lifetime_budget_join import (
+    _join_task,
+)
+from cuprum.unittests._lifetime_budget_join import (
+    _reap_task as _reap_task,
+)
+from cuprum.unittests._lifetime_budget_precedence import _raise_for_outcome
+from cuprum.unittests._lifetime_budget_race import _race_interaction
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -109,451 +128,6 @@ def _remaining_budget(
     return max(0.0, deadline - clock())
 
 
-def _cancellation_count() -> int:
-    """Return the current task's outstanding cancellation count.
-
-    Returns
-    -------
-    int
-        ``Task.cancelling()`` for the running task, or ``0`` when there is no
-        running task to ask.
-    """
-    current = asyncio.current_task()
-    return 0 if current is None else current.cancelling()
-
-
-def _is_new_caller_cancellation(baseline: int) -> bool:
-    """Whether a caller cancellation arrived after *baseline* was sampled.
-
-    The baseline is taken before the join. A count above it is a cancellation
-    delivered during this join; a count already at or above it is history the
-    caller has kept, not a fresh request. ``Task.cancelling()`` is the only
-    witness when the awaited task finishes as cancelled at the same instant the
-    caller's cancellation is delivered, because the surfaced ``CancelledError``
-    alone cannot say which source it came from.
-
-    Returns
-    -------
-    bool
-        ``True`` when the running task has been cancelled since *baseline*.
-    """
-    return _cancellation_count() > baseline
-
-
-async def _absorb_shielded[T](
-    task: asyncio.Task[T],
-    cancellation: asyncio.CancelledError | None,
-    *,
-    baseline: int | None = None,
-) -> asyncio.CancelledError | None:
-    """Wait for *task* through cancellation without abandoning it.
-
-    The loop re-enters ``asyncio.shield`` after every cancellation, so a second
-    request cannot leave the task unobserved while it is still unwinding. A
-    caller cancellation delivered during this join is recorded even when the
-    task finishes as cancelled at the same instant; a count the caller kept
-    from before the join, and the task's own cancellation, are not recorded. A
-    failure the task itself raised ends the loop; the caller reads it from the
-    task rather than receiving it here, because the documented precedence has
-    to weigh it against the block's error.
-
-    Parameters
-    ----------
-    baseline : int | None, default=None
-        The cancellation count sampled before the work that is being joined.
-        ``None`` samples it here. A caller that may have requested its own
-        cancellation before the join must pass an earlier count, or that
-        request is mistaken for history.
-
-    Returns
-    -------
-    asyncio.CancelledError | None
-        The first caller cancellation absorbed.
-    """
-    if baseline is None:
-        baseline = _cancellation_count()
-    while not task.done():
-        try:
-            await asyncio.shield(task)
-        except asyncio.CancelledError as exc:
-            if _is_new_caller_cancellation(baseline):
-                cancellation = cancellation or exc
-            if task.cancelled():
-                break
-        except BaseException:  # ruff: ignore[blind-except] - the task's own outcome is read by the caller
-            break
-    return cancellation
-
-
-async def _join_task[T](
-    task: asyncio.Task[T],
-    cancellation: asyncio.CancelledError | None,
-    *,
-    baseline: int | None = None,
-) -> tuple[asyncio.CancelledError | None, BaseException | None]:
-    """Wait for *task* through cancellation and report its own outcome.
-
-    A failure the task itself raised is returned rather than raised, because
-    the caller has to weigh it against the block's error.
-
-    Parameters
-    ----------
-    baseline : int | None, default=None
-        The cancellation count sampled before the work being joined. See
-        :func:`_absorb_shielded`.
-
-    Returns
-    -------
-    tuple[asyncio.CancelledError | None, BaseException | None]
-        The first caller cancellation absorbed, and the task's own failure, if
-        it had one. A cancelled task reports a fresh ``CancelledError`` rather
-        than raising from ``exception()``.
-    """
-    cancellation = await _absorb_shielded(task, cancellation, baseline=baseline)
-    if task.cancelled():
-        return cancellation, asyncio.CancelledError()
-    return cancellation, task.exception()
-
-
-async def _reap_task[T](
-    task: asyncio.Task[T],
-    cancellation: asyncio.CancelledError | None,
-) -> tuple[asyncio.CancelledError | None, BaseException | None]:
-    """Join an interaction the composition has already cancelled.
-
-    The task was cancelled before the ownership context was left, and the
-    context exit is what lets its cleanup finish. Cancelling it again here
-    would interrupt that cleanup, so this only joins it and absorbs further
-    caller cancellations. The shield-retry loop keeps a cancellation from
-    abandoning the task while it is still unwinding.
-
-    A failure raised while the task unwinds is returned rather than discarded.
-    A ``finally`` block that raises during cancellation ends the task with that
-    failure, and the documented precedence has to rank it as the block's error.
-
-    Returns
-    -------
-    tuple[asyncio.CancelledError | None, BaseException | None]
-        The first caller cancellation absorbed, and the failure the task raised
-        while unwinding, if any. A task that was merely cancelled reports no
-        failure.
-    """
-    cancellation = await _absorb_shielded(task, cancellation)
-    if task.cancelled():
-        return cancellation, None
-    return cancellation, task.exception()
-
-
-@dc.dataclass(frozen=True, slots=True)
-class _RaceOutcome[T]:
-    """What racing one interaction against its watchdog produced."""
-
-    value: T | None
-    cancellation: asyncio.CancelledError | None
-    block_error: BaseException | None
-
-
-def _interaction_error_outranks(
-    block_error: BaseException | None,
-    cancellation: asyncio.CancelledError | None,
-) -> bool:
-    """Whether a reaped interaction error should replace the block error.
-
-    Returns
-    -------
-    bool
-        ``True`` when no block error exists, or when the only block error is a
-        teardown ``CancelledError`` and no owner cancellation was recorded.
-    """
-    if block_error is None:
-        return True
-    return cancellation is None and isinstance(block_error, asyncio.CancelledError)
-
-
-async def _reap_interaction[T](
-    interaction: asyncio.Task[T] | None,
-    cancellation: asyncio.CancelledError | None,
-    block_error: BaseException | None,
-) -> tuple[asyncio.CancelledError | None, BaseException | None, T | None]:
-    """Join the interaction and rank any failure it raised.
-
-    Returns
-    -------
-    tuple[asyncio.CancelledError | None, BaseException | None, T | None]
-        The first cancellation absorbed, the block error (which the
-        interaction's unwinding failure supplies only when nothing else did),
-        and the interaction's successful value when it produced one.
-    """
-    if interaction is None:
-        return cancellation, block_error, None
-    cancellation, reaped = await _reap_task(interaction, cancellation)
-    if reaped is not None and _interaction_error_outranks(block_error, cancellation):
-        # An interaction error outranks a teardown ``CancelledError`` that the
-        # context exit reported in its place. A recorded owner cancellation is
-        # untouched and still takes precedence.
-        block_error = reaped
-    return cancellation, block_error, _completed_value(interaction)
-
-
-def _watchdog_completed(watchdog: asyncio.Task[CommandResult]) -> bool:
-    """Whether *watchdog* completed with a result rather than an expiry.
-
-    Returns
-    -------
-    bool
-        ``True`` when the watchdog is done, was not cancelled, and raised no
-        failure. A lifetime expiry is a failure, so it returns ``False``.
-    """
-    return watchdog.done() and not watchdog.cancelled() and watchdog.exception() is None
-
-
-def _cancel_pending(interaction: asyncio.Task[typ.Any] | None) -> None:
-    """Cancel *interaction* when it is still pending."""
-    if interaction is not None and not interaction.done():
-        interaction.cancel()
-
-
-def _should_cancel(
-    interaction: asyncio.Task[typ.Any] | None,
-    *,
-    keep: bool,
-) -> bool:
-    """Whether the scope should request cancellation of *interaction*."""
-    if keep or interaction is None:
-        return False
-    if interaction.done():
-        return False
-    return interaction.cancelling() == 0
-
-
-def _cancel_unless_already(
-    interaction: asyncio.Task[typ.Any] | None,
-    *,
-    cancelled: bool,
-) -> bool:
-    """Cancel *interaction* only when it has no cancellation pending.
-
-    An interaction that cancelled itself and is unwinding its ``finally`` is
-    still pending, but a second request would interrupt that cleanup or
-    discard the error it was about to raise. ``cancelling()`` distinguishes
-    the two cases without assuming anything about elapsed time.
-
-    Returns
-    -------
-    bool
-        ``True`` when this call requested the cancellation, not merely when
-        the task was pending.
-    """
-    if cancelled:
-        return False
-    if interaction is None or interaction.done():
-        return False
-    if interaction.cancelling() != 0:
-        return False
-    interaction.cancel()
-    return True
-
-
-def _ended_cancelled(interaction: asyncio.Task[typ.Any] | None) -> bool:
-    """Whether *interaction* finished as cancelled.
-
-    Returns
-    -------
-    bool
-        ``True`` when the task exists and reports a cancellation.
-    """
-    return interaction is not None and interaction.cancelled()
-
-
-@dc.dataclass(frozen=True, slots=True)
-class _ScopeOutcome[T]:
-    """What the owned scope produced when its race resolved."""
-
-    value: T | None
-    cancellation: asyncio.CancelledError | None
-    block_error: BaseException | None
-    interaction: asyncio.Task[T] | None
-    keep_interaction: bool
-    interaction_cancelled: bool
-
-
-def _interaction_outcome[T](
-    interaction: asyncio.Task[T],
-    done: set[asyncio.Task[typ.Any]],
-) -> tuple[T | None, BaseException | None]:
-    """Read a completed interaction's value or its error before the exit runs.
-
-    A context exit that raises can replace the interaction's error, so the
-    error is captured while the scope body still holds it.
-
-    Returns
-    -------
-    tuple[T | None, BaseException | None]
-        The interaction's value, or the error it raised.
-    """
-    if interaction not in done:
-        return None, None
-    try:
-        return interaction.result(), None
-    except BaseException as exc:  # ruff: ignore[blind-except] - ranked by the caller
-        return None, exc
-
-
-def _scope_cancellation(
-    exc: asyncio.CancelledError,
-    baseline: int,
-    block_error: BaseException | None,
-) -> tuple[asyncio.CancelledError | None, BaseException | None]:
-    """Classify a ``CancelledError`` escaping the owned scope.
-
-    Only a cancellation requested after *baseline* is the caller's. A
-    ``CancelledError`` raised by the context exit is a teardown outcome, and it
-    never displaces an interaction error captured before the exit ran.
-
-    Returns
-    -------
-    tuple[asyncio.CancelledError | None, BaseException | None]
-        The caller cancellation, if this was one, and the block error.
-    """
-    if _is_new_caller_cancellation(baseline):
-        return exc, block_error
-    return None, block_error if block_error is not None else exc
-
-
-def _first_completion[T](
-    interaction: asyncio.Task[T],
-    watchdog: asyncio.Task[CommandResult],
-    done: set[asyncio.Task[typ.Any]],
-) -> tuple[T | None, BaseException | None, bool]:
-    """Fold the first completed task into a value, block error, and keep flag."""
-    if interaction in done:
-        value, block_error = _interaction_outcome(interaction, done)
-        return value, block_error, False
-    return None, None, _watchdog_completed(watchdog)
-
-
-async def _first_completion_race[T](
-    interaction: asyncio.Task[T],
-    watchdog: asyncio.Task[CommandResult],
-) -> tuple[T | None, BaseException | None, bool]:
-    """Wait for the first completion and fold its outcome."""
-    done, _ = await asyncio.wait(
-        {interaction, watchdog},
-        return_when=asyncio.FIRST_COMPLETED,
-    )
-    return _first_completion(interaction, watchdog, done)
-
-
-async def _race_scope[T](
-    handle: RunningCommand,
-    watchdog: asyncio.Task[CommandResult],
-    interact: cabc.Callable[[], cabc.Coroutine[typ.Any, typ.Any, T]],
-    *,
-    baseline: int | None = None,
-) -> _ScopeOutcome[T]:
-    """Run the interaction inside the owned scope and resolve the race.
-
-    The interaction is cancelled before the context is left when the watchdog
-    expires or the caller cancels, and joined after it.
-
-    Parameters
-    ----------
-    baseline : int | None, default=None
-        The cancellation count sampled before any start observer ran. ``None``
-        samples it here, which is correct only when no earlier callback could
-        have requested the caller's cancellation.
-
-    Returns
-    -------
-    _ScopeOutcome[T]
-        The value an interaction delivered first, the cancellation and block
-        error the scope absorbed, and whether the interaction was kept or
-        cancelled.
-    """
-    if baseline is None:
-        baseline = _cancellation_count()
-    cancellation: asyncio.CancelledError | None = None
-    block_error: BaseException | None = None
-    interaction: asyncio.Task[T] | None = None
-    value: T | None = None
-    keep_interaction = False
-    interaction_cancelled = False
-    try:
-        async with handle:
-            interaction = asyncio.create_task(interact())
-            try:
-                # When the watchdog settles without expiring, keep the
-                # interaction: a foreground wait may be about to raise its own
-                # expiry, so it is joined rather than reaped on a fixed window.
-                value, block_error, keep_interaction = await _first_completion_race(
-                    interaction, watchdog
-                )
-            finally:
-                if _should_cancel(interaction, keep=keep_interaction):
-                    interaction.cancel()
-                    interaction_cancelled = True
-    except asyncio.CancelledError as exc:
-        cancellation, block_error = _scope_cancellation(exc, baseline, block_error)
-        interaction_cancelled = _cancel_unless_already(
-            interaction, cancelled=interaction_cancelled
-        )
-    except BaseException as exc:  # ruff: ignore[blind-except] - ranked by the caller
-        # A teardown failure outranks an interaction that ended as cancelled,
-        # in either ordering. A caller cancellation is recorded separately and
-        # still takes precedence over both.
-        if block_error is None or _ended_cancelled(interaction):
-            block_error = exc
-        interaction_cancelled = _cancel_unless_already(
-            interaction, cancelled=interaction_cancelled
-        )
-    return _ScopeOutcome(
-        value,
-        cancellation,
-        block_error,
-        interaction,
-        keep_interaction,
-        interaction_cancelled,
-    )
-
-
-async def _race_interaction[T](
-    handle: RunningCommand,
-    watchdog: asyncio.Task[CommandResult],
-    interact: cabc.Callable[[], cabc.Coroutine[typ.Any, typ.Any, T]],
-    *,
-    baseline: int | None = None,
-) -> _RaceOutcome[T]:
-    """Race the interaction against the watchdog and settle the context.
-
-    Returns
-    -------
-    _RaceOutcome[T]
-        The interaction's value when it completed first, the cancellation the
-        composition absorbed, and the block error it ranked.
-    """
-    scope = await _race_scope(handle, watchdog, interact, baseline=baseline)
-    cancellation, block_error, reaped = await _reap_interaction(
-        scope.interaction,
-        scope.cancellation,
-        scope.block_error,
-    )
-    # The composition did not cancel it: the interaction ended on its own as
-    # cancelled. That is an outcome, not a successful value, so it becomes the
-    # block error and is ranked by the documented precedence. It never
-    # displaces a recorded caller cancellation or a context-exit failure.
-    independent_cancel = (
-        scope.keep_interaction
-        and not scope.interaction_cancelled
-        and _ended_cancelled(scope.interaction)
-    )
-    if independent_cancel and block_error is None:
-        block_error = asyncio.CancelledError()
-    value = scope.value
-    if value is None:
-        value = reaped
-    return _RaceOutcome(value, cancellation, block_error)
-
-
 async def _wait_within_budget(
     handle: RunningCommand,
     deadline: float,
@@ -587,22 +161,6 @@ def _start_watchdog(
     )
 
 
-def _completed_value[T](interaction: asyncio.Task[T] | None) -> T | None:
-    """Return an interaction's successful value if it has one.
-
-    Returns
-    -------
-    T | None
-        The value when the task completed without cancellation or failure,
-        otherwise ``None``. A failure is read by the join, not here.
-    """
-    if interaction is None or not interaction.done():
-        return None
-    if interaction.cancelled() or interaction.exception() is not None:
-        return None
-    return interaction.result()
-
-
 async def _run_watchdog[T](
     handle: RunningCommand,
     watchdog: asyncio.Task[CommandResult],
@@ -615,6 +173,28 @@ async def _run_watchdog[T](
     cancellation, expiry = await _join_task(watchdog, outcome.cancellation)
     _raise_for_outcome(cancellation, outcome.block_error, expiry)
     return typ.cast("T", outcome.value)
+
+
+def _watchdog_expiry(
+    watchdog: asyncio.Task[CommandResult],
+) -> TimeoutExpired | None:
+    """Return the watchdog's own expiry, when it failed with one.
+
+    The handle API reports a settlement ``after`` hook's ``TimeoutExpired``
+    exactly as it reports the watchdog's own deadline, so callers that record
+    an expiry cannot tell the two apart either.
+
+    Returns
+    -------
+    TimeoutExpired | None
+        The watchdog's failure when it is a ``TimeoutExpired``; ``None`` when
+        the watchdog is still running, was cancelled, succeeded, or failed
+        with another error.
+    """
+    if not watchdog.done() or watchdog.cancelled():
+        return None
+    failure = watchdog.exception()
+    return failure if isinstance(failure, TimeoutExpired) else None
 
 
 async def _bounded[T](
@@ -669,56 +249,3 @@ async def _bounded[T](
     """  # ruff: ignore[docstring-extraneous-exception] - the precedence is the contract
     watchdog = _start_watchdog(handle, deadline, clock)
     return await _run_watchdog(handle, watchdog, interact)
-
-
-def _raise_for_outcome(
-    cancellation: asyncio.CancelledError | None,
-    block_error: BaseException | None,
-    watchdog_failure: BaseException | None,
-) -> None:
-    """Apply ADR-032's precedence to a finished bounded run.
-
-    A cancellation always wins because it is a request that the task stop, not
-    a result to report. The lifetime expiry outranks the block's own error so a
-    caller is told the child's budget ended, with that block error chained as
-    the cause. A non-expiry watchdog failure is last, because it describes the
-    observer rather than the interaction.
-
-    The public API reports a settlement ``after`` hook's ``TimeoutExpired``
-    exactly as it reports the watchdog's own deadline. This composition cannot
-    tell the two apart, so any ``TimeoutExpired`` from the watchdog receives
-    lifetime-expiry precedence; a hook used here that needs its failure read as
-    something other than an expiry must raise a distinct error.
-
-    Raises
-    ------
-    asyncio.CancelledError
-        If a caller cancellation was absorbed.
-    BaseException
-        The expiry, block error, or other watchdog failure the precedence
-        selects.
-    """  # ruff: ignore[docstring-extraneous-exception] - every branch raises one of the three
-    if cancellation is not None:
-        raise cancellation
-    if isinstance(watchdog_failure, TimeoutExpired):
-        _raise_expiry(watchdog_failure, block_error)
-    if block_error is not None:
-        raise block_error
-    if watchdog_failure is not None:
-        raise watchdog_failure
-
-
-def _raise_expiry(
-    expiry: TimeoutExpired,
-    block_error: BaseException | None,
-) -> typ.NoReturn:
-    """Raise the lifetime expiry, chaining a concurrent block error.
-
-    Raises
-    ------
-    TimeoutExpired
-        Always, with *block_error* as its cause when one exists.
-    """  # ruff: ignore[docstring-extraneous-exception] - the instance is the expiry this helper raises
-    if block_error is not None:
-        raise expiry from block_error
-    raise expiry

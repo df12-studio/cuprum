@@ -22,6 +22,7 @@ from cuprum.unittests._lifetime_budget_support import (
     _LifetimeRun,
     _run_watchdog,
     _start_watchdog,
+    _watchdog_expiry,
 )
 
 if typ.TYPE_CHECKING:
@@ -151,15 +152,10 @@ async def _run_bounded[T](
             baseline=baseline,
         )
     except TimeoutExpired as raised:
-        watchdog_expiry = None
-        if watchdog.done() and not watchdog.cancelled():
-            failure = watchdog.exception()
-            if isinstance(failure, TimeoutExpired):
-                watchdog_expiry = failure
         return _LifetimeRun(
             interaction=None,
             result=handle.result,
-            expiry=watchdog_expiry,
+            expiry=_watchdog_expiry(watchdog),
             handle=handle,
             raised=raised,
         )
