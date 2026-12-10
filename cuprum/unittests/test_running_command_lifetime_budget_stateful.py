@@ -58,6 +58,7 @@ class _CompositionMachine(RuleBasedStateMachine):
         self.armed = False
         self.completed = False
         self.caller_cancelled = False
+        self.lifetime = "live"
         self.interaction_kind = "return"
         self.interaction_returns = 0
         self.interaction_failed = False
@@ -156,18 +157,12 @@ class _CompositionMachine(RuleBasedStateMachine):
         deadline = time.monotonic() + (
             _LIVE_DEADLINE_S if lifetime == "live" else _EXPIRED_DEADLINE_S
         )
-        if lifetime == "expired":
-            self.cleanup.set()
+        self.lifetime = lifetime
         self.task = self.loop.create_task(
             _bounded(self.handle, deadline, self._interact)
         )
         self.armed = True
         self._settle()
-        if lifetime == "expired":
-            assert self.completed, "an elapsed deadline must complete the run"
-            assert isinstance(self.outcome, TimeoutExpired), (
-                "an elapsed deadline must deliver TimeoutExpired"
-            )
 
     @rule(kind=st.sampled_from(("return", "fail", "cancel")))
     def finish_the_interaction(self, kind: str) -> None:
@@ -184,10 +179,9 @@ class _CompositionMachine(RuleBasedStateMachine):
         if not self.armed or self.completed:
             return
         self.caller_cancelled = True
-        self.cleanup.set()
         assert self.task is not None, "the composition must be armed"
         self.task.cancel()
-        self._drive(asyncio.gather(self.task, return_exceptions=True))
+        self._drive(asyncio.sleep(0))
         self._settle()
 
     @rule()
@@ -195,6 +189,14 @@ class _CompositionMachine(RuleBasedStateMachine):
         """Release a cancelled interaction's cleanup barrier."""
         self.cleanup.set()
         self._settle()
+        expired_without_caller = (
+            self.armed and self.lifetime == "expired" and not self.caller_cancelled
+        )
+        if expired_without_caller:
+            assert self.completed, "a released cleanup must let the expiry finish"
+            assert isinstance(self.outcome, TimeoutExpired), (
+                "an elapsed deadline must deliver TimeoutExpired"
+            )
 
     @rule()
     def acknowledge_completion(self) -> None:
