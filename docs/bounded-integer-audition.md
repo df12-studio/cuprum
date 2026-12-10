@@ -52,7 +52,11 @@ The Cuprum baseline is `BufferSize::new` in
 an `i64`, rejects non-positive input, performs a checked conversion to `usize`,
 and rejects values above 1 GiB. Each failure has a distinct stable message. The
 native entry points default to 65,536 bytes, and the Python adapter applies the
-same policy through `_validate_buffer_size`.
+same accepted range through `_validate_buffer_size`. The rejection message can
+differ on 32-bit targets: for 4,294,967,296, Python reports the 1 GiB cap error
+before the native conversion, while `BufferSize::new` reports
+`buffer_size is too large`. The companion note records the exact 32-bit
+messages.
 
 _Table 1: Candidate versions, features, and declared compatibility._
 
@@ -278,22 +282,24 @@ and values above the 1 GiB cap.
 
 _Table 5: Policy fit by workload._
 
-| Requirement                                      | Deranged | Bounded Integer | Nutype                     | Handwritten    |
-| ------------------------------------------------ | -------- | --------------- | -------------------------- | -------------- |
-| Explicit clamping (frame length)                 | yes      | yes             | adapter clamp or sanitizer | yes            |
-| Rejection (BufferSize)                           | yes      | yes             | yes                        | yes            |
-| Rejection reason (BufferSize)                    | no       | no              | yes                        | caller-defined |
-| Signed input and checked conversion (BufferSize) | no       | no              | no                         | yes            |
-| Checked arithmetic (frame length)                | yes      | yes             | no                         | adapter code   |
-| Const construction (frame length)                | yes      | yes             | opt-in                     | yes            |
-| Runtime dependencies (defaults off)              | none     | none            | none                       | none           |
-| Build-time dependency surface                    | none     | none            | proc macro                 | none           |
+| Requirement                                                           | Deranged | Bounded Integer | Nutype                     | Handwritten    |
+| --------------------------------------------------------------------- | -------- | --------------- | -------------------------- | -------------- |
+| Explicit clamping (frame length)                                      | yes      | yes             | adapter clamp or sanitizer | yes            |
+| Rejection (BufferSize)                                                | yes      | yes             | yes                        | yes            |
+| Rejection reason (BufferSize)                                         | no       | no              | yes                        | caller-defined |
+| Signed input, rejecting non-positive, checked conversion (BufferSize) | no       | no              | no                         | yes            |
+| Checked arithmetic (frame length)                                     | yes      | yes             | no                         | adapter code   |
+| Const construction (frame length)                                     | yes      | yes             | opt-in                     | yes            |
+| Runtime dependencies (defaults off)                                   | none     | none            | none                       | none           |
+| Build-time dependency surface                                         | none     | none            | proc macro                 | none           |
 
 The `Handwritten` column records the existing implementation for each workload:
 the `BufferSize` wrapper for the signed-input row, and the frame-length clamp
-for the construction and arithmetic rows. A candidate adapter can add the
-signed-input and conversion checks before construction; `no` records that the
-type itself does not provide them.
+for the construction and arithmetic rows. The `BufferSize` wrapper accepts an
+`i64` but rejects non-positive values, then distinguishes conversion overflow
+from values above the 1 GiB cap. A candidate adapter can add the signed-input
+and conversion checks before construction; `no` records that the type itself
+does not provide them.
 
 The candidates do not remove the `BufferSize` validation policy. An adapter can
 run the positivity check, the checked conversion, and the cap check before it
