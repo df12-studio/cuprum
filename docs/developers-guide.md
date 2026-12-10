@@ -11091,14 +11091,18 @@ and precedence helpers live in `cuprum/unittests/_lifetime_budget_support.py`
 (`_bounded`, `_run_bounded`, the `_race_*`/`_join_*` helpers, and the watchdog's
 `_remaining_budget`, `_wait_within_budget`, and `_start_watchdog`, which read
 the budget when the watchdog coroutine starts). The process-level guard lives in
-`tests/helpers/lifetime_cleanup.py`, which owns `ExternalWatchdog`,
-`assert_owned_cleanup`, and `loop_task_exception_recorder`. The guard requires
-identity-safe pidfds: it refuses to start without them, and it fails while
-recording a live child whose handle cannot be opened, so the started child is
-settled through its ownership context rather than left to a body that may never
-reach a context exit. The real-child cases skip where pidfds are absent. The
-real-child recipe and compatibility cases live in
-`test_running_command_lifetime_budget.py`; the deterministic race outcomes in
+`tests/helpers/lifetime_cleanup.py`, which owns `ExternalWatchdog`. A parent
+whose descendant can be reclaimed only through it is recorded with
+`reclaim_ack=...`, so an expiry waits for that acknowledgement and refuses to
+signal a parent whose reclaim is still unconfirmed. The task-level checks live
+beside it in `tests/helpers/task_cleanup.py`, which owns `assert_owned_cleanup`
+and `loop_task_exception_recorder`. The guard requires identity-safe pidfds: it
+refuses to start without them, and it fails while recording a live child whose
+handle cannot be opened, so the started child is settled through its ownership
+context rather than left to a body that may never reach a context exit. The
+real-child cases skip where pidfds are absent. The real-child recipe and
+compatibility cases live in `test_running_command_lifetime_budget.py`; the
+deterministic race outcomes in
 `test_running_command_lifetime_budget_doubles.py`; the cancellation orderings in
 `test_running_command_lifetime_budget_cancellation.py`; the injected stop and
 settlement failures in `test_running_command_lifetime_budget_failures.py`; the

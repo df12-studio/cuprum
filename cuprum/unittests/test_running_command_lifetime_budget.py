@@ -48,13 +48,15 @@ from cuprum.unittests._lifetime_budget_support import (
 from tests.helpers.lifetime_cleanup import (
     ExternalWatchdog,
     ReclaimUnconfirmedError,
-    assert_owned_cleanup,
-    loop_task_exception_recorder,
-    pending_tasks,
     pidfds_available,
 )
 from tests.helpers.process_exit import ExitObservation, observe_exit
+from tests.helpers.task_cleanup import (
+    assert_owned_cleanup,
+    loop_task_exception_recorder,
+)
 from tests.helpers.timeouts import (
+    pending_tasks,
     stubborn_child_argv,
     wait_for_process_death,
 )

@@ -34,7 +34,7 @@ from cuprum.unittests.test_running_command_lifetime_budget_cancellation import (
 )
 from tests.behaviour._documentation_examples_support import _parse_examples
 from tests.helpers import read_users_guide
-from tests.helpers.lifetime_cleanup import (
+from tests.helpers.task_cleanup import (
     assert_owned_cleanup,
     loop_task_exception_recorder,
 )

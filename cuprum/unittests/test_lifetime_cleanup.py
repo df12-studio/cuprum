@@ -16,6 +16,7 @@ import errno
 import signal
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - fixed argv starts a controlled sleeper.
 import sys
+import threading
 import typing as typ
 
 import pytest
@@ -29,6 +30,7 @@ from tests.helpers.lifetime_cleanup import (
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    from pathlib import Path
 
 pytestmark = pytest.mark.skipif(
     not pidfds_available(),
@@ -210,6 +212,111 @@ def test_record_fails_when_a_pidfd_cannot_be_opened(
         pytest.raises(ExternalCleanupUnavailableError, match="cannot open"),
     ):
         guard.record(4321)
+
+
+def _exercise_unconfirmed_reclaim(
+    guard: ExternalWatchdog,
+    child: subprocess.Popen[bytes],
+    ack: Path,
+) -> None:
+    """Record a parent and assert the guard refuses to signal its reclaim."""
+    guard.record(child.pid)
+    guard.expect_reclaim(child.pid, ack)
+    assert not guard.kill(child.pid), "the guard must refuse an unconfirmed reclaim"
+    assert child.poll() is None, "the parent must not be signalled"
+
+
+def test_the_guard_refuses_to_signal_an_unconfirmed_reclaim(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """A parent with an unconfirmed reclaim is reported, never signalled."""
+    monkeypatch.setattr(lifetime_cleanup, "_RECLAIM_GRACE_S", 0.2)
+    child = _spawn_sleeper()
+    try:
+        with (
+            pytest.raises(AssertionError, match="refused to signal") as caught,
+            ExternalWatchdog(30.0, context="unconfirmed reclaim") as guard,
+        ):
+            _exercise_unconfirmed_reclaim(
+                guard,
+                child,
+                tmp_path / "missing.reclaimed",
+            )
+        assert str(child.pid) in str(caught.value)
+        assert child.poll() is None, "the guard exit must not signal the parent either"
+    finally:
+        _stop_and_reap(child)
+
+
+def _write_ack_after(ack: Path, *, seconds: float) -> threading.Timer:
+    """Arrange for *ack* to appear after *seconds*."""
+    timer = threading.Timer(
+        seconds,
+        ack.write_text,
+        args=("reclaimed",),
+        kwargs={"encoding": "utf-8"},
+    )
+    timer.start()
+    return timer
+
+
+def _record_and_wait_for_expiry(
+    guard: ExternalWatchdog,
+    child: subprocess.Popen[bytes],
+    ack: Path,
+) -> None:
+    """Record a parent with a pending reclaim, then let the expiry act."""
+    guard.record(child.pid, reclaim_ack=ack)
+    assert guard._snapshot_done.wait(timeout=5.0), (
+        "the expiry must finish its bounded reclaim wait"
+    )
+
+
+def test_expiry_waits_for_a_reclaim_registered_with_the_record(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """The expiry waits when the record registered a pending reclaim."""
+    monkeypatch.setattr(lifetime_cleanup, "_RECLAIM_GRACE_S", 5.0)
+    ack = tmp_path / "late.reclaimed"
+    child = _spawn_sleeper()
+    writer = _write_ack_after(ack, seconds=0.4)
+    try:
+        with (
+            pytest.raises(AssertionError, match="external watchdog expired"),
+            ExternalWatchdog(0.1, context="late reclaim") as guard,
+        ):
+            _record_and_wait_for_expiry(guard, child, ack)
+        assert ack.exists(), "the fixture must have written the acknowledgement"
+        assert child.poll() is None, (
+            "the expiry must wait for the acknowledged reclaim instead of "
+            "signalling the parent"
+        )
+    finally:
+        writer.cancel()
+        _stop_and_reap(child)
+
+
+def test_expiry_refuses_to_signal_an_unconfirmed_reclaim(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """An absent acknowledgement past the grace leaves the parent untouched."""
+    monkeypatch.setattr(lifetime_cleanup, "_RECLAIM_GRACE_S", 0.2)
+    child = _spawn_sleeper()
+    ack = tmp_path / "missing.reclaimed"
+    try:
+        with (
+            pytest.raises(AssertionError, match="external watchdog expired") as caught,
+            ExternalWatchdog(0.1, context="unconfirmed expiry") as guard,
+        ):
+            _record_and_wait_for_expiry(guard, child, ack)
+        assert str(child.pid) in str(caught.value)
+        assert "refused to signal" in str(caught.value)
+        assert child.poll() is None, "the context exit must not signal the parent"
+    finally:
+        _stop_and_reap(child)
 
 
 def test_record_rejects_non_positive_pids() -> None:

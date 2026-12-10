@@ -11,10 +11,8 @@ outlived owned cleanup is never silent. A process recorded without a ``pidfd``
 is reported but never signalled by numeric PID, which may since have named an
 unrelated replacement.
 
-The task checks complement the process check. A run that leaves a reader,
-writer, or watchdog pending fails :func:`assert_owned_cleanup`, and the loop
-exception recorder catches a task failure no caller retrieved. Both belong
-beside the process guard because they answer the same question: did owned
+The task checks that complement the process check live in
+:mod:`tests.helpers.task_cleanup`: they answer the same question, did owned
 cleanup actually finish?
 
 The process guard signals only through an identity-safe ``pidfd``. A platform
@@ -29,9 +27,7 @@ owns the child fixtures and the shared ``pending_tasks`` helper.
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
-import gc
 import os
 import signal
 import threading
@@ -39,7 +35,7 @@ import time
 import typing as typ
 
 from tests.helpers.live_byte_support import wait_ended
-from tests.helpers.timeouts import pending_tasks, process_is_running
+from tests.helpers.timeouts import process_is_running
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -92,6 +88,7 @@ class ExternalWatchdog:
         self._pids: dict[int, bool] = {}
         self._pidfds: dict[int, int] = {}
         self._reclaim_acks: dict[int, Path] = {}
+        self._reclaim_exhausted: set[int] = set()
         self._lock = threading.Lock()
         self._expired = threading.Event()
         self._snapshot_done = threading.Event()
@@ -124,7 +121,13 @@ class ExternalWatchdog:
         self._timer.start()
         return self
 
-    def record(self, pid: int | None, *, owned: bool = True) -> None:
+    def record(
+        self,
+        pid: int | None,
+        *,
+        owned: bool = True,
+        reclaim_ack: Path | None = None,
+    ) -> None:
         """Record a PID that must be gone when owned cleanup finishes.
 
         ``owned`` distinguishes the direct child, whose owner must reap it,
@@ -132,12 +135,16 @@ class ExternalWatchdog:
         identity-safe ``pidfd`` is retained where the platform provides one,
         so a recycled PID cannot be signalled in place of the recorded process.
 
+        ``reclaim_ack`` registers a parent's pending reclaim before the PID
+        becomes visible to the expiry, so expiry never observes a recorded
+        parent without seeing that it may be the descendant's only safe route.
         A non-positive PID is refused: ``os.kill(-1, SIGKILL)`` would signal
         every process the test user may signal, and PID 0 the caller's own
         process group. A PID recorded after expiry is signalled immediately
         through its retained ``pidfd``, because the expiry snapshot has already
         been taken; without one, the guard refuses to signal it rather than
-        risk a recycled PID.
+        risk a recycled PID. A ``reclaim_ack`` makes that immediate attempt
+        wait for the acknowledgement instead.
 
         Raises
         ------
@@ -155,6 +162,8 @@ class ExternalWatchdog:
             message = f"{self._context}: refusing non-positive PID {pid}"
             raise ValueError(message)
         pidfd = _open_pidfd(pid)
+        if reclaim_ack is not None:
+            self.expect_reclaim(pid, reclaim_ack)
         with self._lock:
             self._pids.setdefault(pid, owned)
             if pidfd is not None:
@@ -171,19 +180,48 @@ class ExternalWatchdog:
         """
         with self._lock:
             self._reclaim_acks[pid] = ack
+            self._reclaim_exhausted.discard(pid)
+
+    def cancel_reclaim(self, pid: int) -> None:
+        """Stop waiting for a reclaim that is no longer pending."""
+        with self._lock:
+            self._reclaim_acks.pop(pid, None)
+            self._reclaim_exhausted.discard(pid)
 
     def _wait_for_reclaim(self, pid: int) -> bool:
-        """Wait for a pending reclaim acknowledgement, reporting whether it came."""
+        """Wait for a pending reclaim acknowledgement, reporting whether it came.
+
+        The wait ends when the acknowledgement appears or the expectation is
+        withdrawn, and outlives the grace only while a pending expectation
+        remains unconfirmed. A withdrawn expectation lets the caller signal
+        the parent again.
+
+        Returns
+        -------
+        bool
+            Whether the caller may stop treating the parent as protected.
+        """
         with self._lock:
             ack = self._reclaim_acks.get(pid)
+            exhausted = pid in self._reclaim_exhausted
         if ack is None:
+            return True
+        if exhausted:
             return False
         deadline = time.monotonic() + _RECLAIM_GRACE_S
         while time.monotonic() < deadline:
             if ack.exists():
                 return True
+            with self._lock:
+                if pid not in self._reclaim_acks:
+                    return True
             time.sleep(0.02)
-        return ack.exists()
+        with self._lock:
+            pending = pid in self._reclaim_acks
+            if pending and not ack.exists():
+                self._reclaim_exhausted.add(pid)
+                return False
+        return True
 
     def __exit__(
         self,
@@ -230,8 +268,15 @@ class ExternalWatchdog:
             ``True`` when a directly owned child has disappeared, or an
             orphaned descendant has ended (a zombie counts as ended).
         """
-        if self._wait_for_reclaim(pid):
-            return _wait_for_process_death(pid, seconds=5.0)
+        with self._lock:
+            expected = pid in self._reclaim_acks
+        if expected:
+            if not self._wait_for_reclaim(pid):
+                return False
+            with self._lock:
+                expected = pid in self._reclaim_acks
+            if expected:
+                return _wait_for_process_death(pid, seconds=5.0)
         with self._lock:
             owned = self._pids.get(pid, True)
         if owned:
@@ -260,14 +305,22 @@ class ExternalWatchdog:
         Returns
         -------
         bool
-            ``True`` when a ``pidfd`` was retained and the kill was attempted;
-            ``False`` when it was not, because a numeric PID may have been
-            recycled and signalling the replacement process is worse than
-            leaving cleanup unperformed.
+            ``True`` when the kill was attempted through a retained ``pidfd``,
+            or a pending reclaim was acknowledged; ``False`` when no
+            identity-safe action was possible, because signalling a recycled
+            PID is worse than leaving cleanup unperformed.
         """
-        if self._wait_for_reclaim(pid):
-            # The parent completed its own descendant reclaim. Never signal it.
-            return True
+        with self._lock:
+            expected = pid in self._reclaim_acks
+        if expected:
+            if not self._wait_for_reclaim(pid):
+                # The parent may still be the descendant's only safe route.
+                return False
+            with self._lock:
+                expected = pid in self._reclaim_acks
+            if expected:
+                # The parent acknowledged its own reclaim; never signal it.
+                return True
         with self._lock:
             pidfd = self._pidfds.get(pid)
         if pidfd is None:
@@ -295,7 +348,8 @@ def _refusal_note(refused: cabc.Iterable[int]) -> str:
     pids = sorted(refused)
     if not pids:
         return ""
-    return f"; refused to signal {pids} without an identity-safe pidfd"
+    note = "no retained identity-safe pidfd, or a pending reclaim was not confirmed"
+    return f"; refused to signal {pids}: {note}"
 
 
 def pidfds_available() -> bool:
@@ -339,61 +393,3 @@ def _wait_for_process_death(pid: int, *, seconds: float) -> bool:
             return True
         time.sleep(0.05)
     return not process_is_running(pid)
-
-
-@contextlib.contextmanager
-def loop_task_exception_recorder() -> cabc.Iterator[list[str]]:
-    """Record the running loop's task-exception reports for one scope.
-
-    ``Task.__del__`` reports a never-retrieved exception through the loop's
-    exception handler rather than to a caller, so a dropped task failure is
-    invisible unless the handler is captured. The list is yielded for
-    :func:`assert_owned_cleanup` to inspect after a forced collection.
-
-    Yields
-    ------
-    list[str]
-        The messages the loop handler reports while the scope is active.
-    """
-    loop = asyncio.get_running_loop()
-    messages: list[str] = []
-    previous = loop.get_exception_handler()
-
-    def record_message(
-        _loop: asyncio.AbstractEventLoop,
-        context: dict[str, object],
-    ) -> None:
-        """Keep the bounded message, never the task's exception payload."""
-        messages.append(str(context.get("message", "")))
-
-    loop.set_exception_handler(record_message)
-    try:
-        yield messages
-    finally:
-        loop.set_exception_handler(previous)
-
-
-def assert_owned_cleanup(loop_messages: cabc.Sequence[str]) -> None:
-    """Fail if owned cleanup left running tasks or unobserved task failures.
-
-    The pending-task check catches a reader, writer, or watchdog that was never
-    reaped. The forced collection lets ``Task.__del__`` report an exception no
-    caller retrieved; only the bounded message is asserted, never an exception
-    payload.
-
-    Raises
-    ------
-    AssertionError
-        If a task is still running, or a task's exception was never retrieved.
-    """
-    pending = pending_tasks()
-    if pending:
-        message = f"owned cleanup left tasks running: {pending!r}"
-        raise AssertionError(message)
-    gc.collect()
-    never_retrieved = [
-        message for message in loop_messages if "never retrieved" in message
-    ]
-    if never_retrieved:
-        message = f"owned cleanup left task exceptions unobserved: {never_retrieved!r}"
-        raise AssertionError(message)

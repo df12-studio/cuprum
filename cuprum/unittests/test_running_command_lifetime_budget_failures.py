@@ -27,11 +27,11 @@ from cuprum.unittests._running_command_support import (
     _StubProcess,
     _StubRunConfig,
 )
-from tests.helpers.lifetime_cleanup import (
+from tests.helpers.task_cleanup import (
     assert_owned_cleanup,
     loop_task_exception_recorder,
-    pending_tasks,
 )
+from tests.helpers.timeouts import pending_tasks
 
 _DEADLINE = 0.05
 

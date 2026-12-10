@@ -38,12 +38,14 @@ from tests.helpers.lifetime_cleanup import (
     ExternalCleanupUnavailableError,
     ExternalWatchdog,
     ReclaimUnconfirmedError,
-    assert_owned_cleanup,
-    loop_task_exception_recorder,
     pidfds_available,
 )
 from tests.helpers.live_byte_support import has_ended, wait_ended
 from tests.helpers.process_exit import ExitObservation, observe_exit
+from tests.helpers.task_cleanup import (
+    assert_owned_cleanup,
+    loop_task_exception_recorder,
+)
 from tests.helpers.timeouts import (
     pipe_holding_child_argv,
     process_is_running,
@@ -87,7 +89,7 @@ def test_inherit_expiry_leaves_a_pipe_holding_descendant(tmp_path: Path) -> None
                     _Launch(
                         _PYTHON(*pipe_holding_child_argv(pid_file)),
                         _context(),
-                        _recording_observer(guard, handles),
+                        _recording_observer(guard, handles, _reclaim_marker(pid_file)),
                     ),
                     _record_descendant(
                         _DescendantWatch(
@@ -215,21 +217,39 @@ def _record_descendant(
         watch.descendant_starts.append(_process_start_time(descendant))
         watch.guard.record(descendant, owned=False)
 
+    reclaiming = False
+
     async def ready() -> None:
         """Wait for the descendant to be recorded by the worker."""
+        nonlocal reclaiming
         try:
             await asyncio.to_thread(read_and_record)
         except ExternalCleanupUnavailableError:
+            reclaiming = watch.reclaim
             if watch.reclaim:
-                if watch.handles and watch.handles[0].pid is not None:
-                    watch.guard.expect_reclaim(
-                        watch.handles[0].pid,
-                        _reclaim_marker(watch.pid_file),
-                    )
                 await _reclaim_descendant(watch)
             raise
+        finally:
+            _cancel_reclaim(watch, _parent_pid(watch), reclaiming)
 
     return ready
+
+
+def _parent_pid(watch: _DescendantWatch) -> int | None:
+    """Return the recorded direct child's PID, when it has one."""
+    return watch.handles[0].pid if watch.handles else None
+
+
+def _cancel_reclaim(
+    watch: _DescendantWatch,
+    parent_pid: int | None,
+    reclaiming: bool,
+) -> None:
+    """Cancel an expectation that no longer applies."""
+    if reclaiming or not watch.reclaim:
+        return
+    if parent_pid is not None:
+        watch.guard.cancel_reclaim(parent_pid)
 
 
 def _reclaim_marker(pid_file: Path) -> Path:
@@ -387,13 +407,24 @@ async def _reclaim_descendant(watch: _DescendantWatch) -> None:
 def _recording_observer(
     guard: ExternalWatchdog,
     handles: list[RunningCommand],
+    reclaim_ack: Path | None = None,
 ) -> cabc.Callable[[RunningCommand], None]:
-    """Return an observer that records the direct child and keeps its handle."""
+    """Return an observer that records the direct child and keeps its handle.
+
+    Passing ``reclaim_ack`` registers the parent's pending reclaim in the step
+    that records it, so the guard's expiry can never observe the parent without
+    knowing it may still be the only identity-safe route to its descendant.
+
+    Returns
+    -------
+    cabc.Callable[[RunningCommand], None]
+        The observer that records each started direct child.
+    """
 
     def observe(handle: RunningCommand) -> None:
         """Keep the handle and record its child with the guard."""
         handles.append(handle)
-        guard.record(handle.pid)
+        guard.record(handle.pid, reclaim_ack=reclaim_ack)
 
     return observe
 

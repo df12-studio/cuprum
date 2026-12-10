@@ -45,11 +45,13 @@ from tests.helpers.lifetime_cleanup import (
     ExternalCleanupUnavailableError,
     ExternalWatchdog,
     ReclaimUnconfirmedError,
-    assert_owned_cleanup,
-    loop_task_exception_recorder,
     pidfds_available,
 )
 from tests.helpers.live_byte_support import wait_ended
+from tests.helpers.task_cleanup import (
+    assert_owned_cleanup,
+    loop_task_exception_recorder,
+)
 from tests.helpers.timeouts import (
     pipe_holding_child_argv,
     wait_for_pid_file,
@@ -164,7 +166,9 @@ def test_a_failed_inherit_descendant_registration_reclaims_it(
                                 cancel_grace=_GRACE_S,
                                 env={"CUPRUM_RECLAIM_DELAY": str(reclaim_delay)},
                             ),
-                            _recording_observer(guard, handles),
+                            _recording_observer(
+                                guard, handles, _reclaim_marker(pid_file)
+                            ),
                         ),
                         _record_descendant(
                             _DescendantWatch(
@@ -231,7 +235,7 @@ def test_guard_expiry_waits_for_a_pending_reclaim(
                     cancel_grace=_GRACE_S,
                     env={"CUPRUM_RECLAIM_DELAY": "6"},
                 ),
-                _recording_observer(guard, handles),
+                _recording_observer(guard, handles, _reclaim_marker(pid_file)),
             ),
             _record_descendant(
                 _DescendantWatch(
