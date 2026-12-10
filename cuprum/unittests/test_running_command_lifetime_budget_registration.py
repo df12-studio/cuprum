@@ -20,6 +20,7 @@ import pytest
 
 from cuprum import ExecutionContext, ProcessGroupPolicy
 from cuprum.unittests._lifetime_budget_launch_support import _Launch, _start_launch
+from cuprum.unittests._running_command_support import _handle, _StubProcess
 from cuprum.unittests.test_running_command_lifetime_budget import (
     _BUDGET_S,
     _EXTERNAL_BOUND_S,
@@ -30,6 +31,9 @@ from cuprum.unittests.test_running_command_lifetime_budget import (
     _child,
     _context,
 )
+from cuprum.unittests.test_running_command_lifetime_budget_cancellation import (
+    _StubCommand,
+)
 from cuprum.unittests.test_running_command_lifetime_budget_descendants import (
     _DescendantWatch,
     _record_descendant,
@@ -39,6 +43,7 @@ from cuprum.unittests.test_running_command_lifetime_budget_descendants import (
 from tests.helpers.lifetime_cleanup import (
     ExternalCleanupUnavailableError,
     ExternalWatchdog,
+    ReclaimUnconfirmedError,
     assert_owned_cleanup,
     loop_task_exception_recorder,
     pidfds_available,
@@ -53,6 +58,7 @@ if typ.TYPE_CHECKING:
     from pathlib import Path
 
     from cuprum._process_handle.state import RunningCommand
+    from cuprum.sh import SafeCmd
 
 pytestmark = [
     pytest.mark.skipif(
@@ -110,6 +116,7 @@ def test_a_failed_child_registration_settles_the_started_child(
         asyncio.run(run_case())
 
 
+@pytest.mark.timeout(0)  # the external guard bounds this case, not the suite default
 @pytest.mark.parametrize(
     "reclaim_delay",
     [
@@ -189,6 +196,36 @@ def test_a_failed_inherit_descendant_registration_reclaims_it(
                 assert_owned_cleanup(loop_messages)
 
         asyncio.run(run_case())
+
+
+def test_an_unconfirmed_reclaim_does_not_terminate_the_parent() -> None:
+    """A reclaim that cannot be confirmed leaves the parent available."""
+    process = _StubProcess()
+
+    async def refusing_ready() -> None:
+        await asyncio.sleep(0)
+        message = "reclaim unconfirmed"
+        raise ReclaimUnconfirmedError(message)
+
+    async def run_case() -> None:
+        """Fail readiness with the reclaim sentinel and inspect the stop count."""
+        handle = _handle(process)
+        with pytest.raises(ReclaimUnconfirmedError):
+            await _arm_after_ready(
+                _Launch(
+                    typ.cast("SafeCmd", _StubCommand(handle)),
+                    ExecutionContext(cancel_grace=0.1),
+                    None,
+                ),
+                refusing_ready,
+                _wait_for_descendant,
+                budget=_BUDGET_S,
+            )
+        assert process.terminate_calls == 0, (
+            "the parent must stay available to finish its reclaim"
+        )
+
+    asyncio.run(run_case())
 
 
 def test_a_failed_descendant_registration_settles_the_owned_group(

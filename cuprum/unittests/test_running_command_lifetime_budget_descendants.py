@@ -37,6 +37,7 @@ from cuprum.unittests.test_running_command_lifetime_budget import (
 from tests.helpers.lifetime_cleanup import (
     ExternalCleanupUnavailableError,
     ExternalWatchdog,
+    ReclaimUnconfirmedError,
     assert_owned_cleanup,
     loop_task_exception_recorder,
     pidfds_available,
@@ -342,6 +343,12 @@ async def _reclaim_descendant(watch: _DescendantWatch) -> None:
     not acknowledge, a fresh pidfd is retained for the descendant and used for
     cleanup. A child that has already exited has no descendant left to reclaim
     through the parentage route.
+
+    Raises
+    ------
+    ReclaimUnconfirmedError
+        If neither the parent's acknowledgement nor the pidfd fallback
+        confirmed the descendant's cleanup. The parent is left running.
     """
     if not watch.handles:
         return
@@ -362,10 +369,12 @@ async def _reclaim_descendant(watch: _DescendantWatch) -> None:
         acknowledged, cancellation = await _await_reclaim(
             ack, cancellation, seconds=30.0
         )
-    assert acknowledged, (
-        f"the direct child did not acknowledge the reclaim at {ack}, and no "
-        "identity-safe handle could be retained for the descendant"
-    )
+    if not acknowledged:
+        message = (
+            f"the direct child did not acknowledge the reclaim at {ack}; "
+            "it is left running so it can still reap the descendant"
+        )
+        raise ReclaimUnconfirmedError(message)
     if cancellation is not None:
         raise cancellation
 
@@ -535,6 +544,39 @@ def test_the_fallback_cleanup_survives_cancellation(
             await task
         assert completed == [True], "the fallback worker must finish"
         assert raised.value.args == ("caller cancel",)
+
+    asyncio.run(run_case())
+
+
+def test_an_unconfirmed_reclaim_does_not_terminate_the_parent(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Both reclaim routes failing raises a distinct error, not a termination."""
+    monkeypatch.setattr(
+        sys.modules[__name__],
+        "_wait_for_marker",
+        lambda *_args, **_kwargs: False,
+    )
+    monkeypatch.setattr(
+        sys.modules[__name__],
+        "_kill_retried_descendant",
+        lambda _watch: False,
+    )
+
+    async def run_case() -> None:
+        """Fail both routes and inspect the reported error."""
+        watch = _DescendantWatch(
+            pid_file=tmp_path / "missing.pid",
+            guard=typ.cast("ExternalWatchdog", object()),
+            context="unconfirmed",
+            handles=[typ.cast("RunningCommand", _NoopHandle())],
+            descendants=[],
+            descendant_starts=[],
+            reclaim=True,
+        )
+        with pytest.raises(ReclaimUnconfirmedError):
+            await _reclaim_descendant(watch)
 
     asyncio.run(run_case())
 

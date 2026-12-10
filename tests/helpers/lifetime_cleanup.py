@@ -50,6 +50,15 @@ class ExternalCleanupUnavailableError(RuntimeError):
     """Raised when a recorded process cannot be signalled identity-safely."""
 
 
+class ReclaimUnconfirmedError(ExternalCleanupUnavailableError):
+    """Raised when a parent-mediated reclaim was requested but not acknowledged.
+
+    The parent is the only identity-safe route to the descendant. Terminating it
+    before it acknowledges would remove that route, so the ownership context
+    leaves it running and reports this failure instead.
+    """
+
+
 class ExternalWatchdog:
     """Fail a case whose owned child outlives a hard external bound.
 

@@ -47,6 +47,7 @@ from cuprum.unittests._lifetime_budget_support import (
 )
 from tests.helpers.lifetime_cleanup import (
     ExternalWatchdog,
+    ReclaimUnconfirmedError,
     assert_owned_cleanup,
     loop_task_exception_recorder,
     pending_tasks,
@@ -175,10 +176,20 @@ async def _arm_after_ready(
     -------
     tuple[RunningCommand, TimeoutExpired | None]
         The handle, and the watchdog's expiry when the budget ended the run.
+
+    Raises
+    ------
+    ReclaimUnconfirmedError
+        If readiness failed because the parent did not confirm its descendant's
+        reclaim. The parent is left running so it can still complete it.
     """
     handle = await _start_launch(launch)
     try:
         await ready()
+    except ReclaimUnconfirmedError:
+        # The parent is the only identity-safe route to the descendant and has
+        # not confirmed the reclaim. Terminating it would remove that route.
+        raise
     except BaseException:
         # A readiness failure must not leave the child running with no owner.
         await handle.terminate()
