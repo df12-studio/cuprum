@@ -177,6 +177,15 @@ PYTEST_RUSTFLAGS ?= -C codegen-units=1
 # CI runs `make develop` once first and then passes `PYTEST_WORKERS=auto`, and
 # a contributor can do the same after building the extension.
 PYTEST_WORKERS ?= 0
+# Three batches run under xdist: the in-package unit tests, the
+# `tests/test_ci_*` workflow contracts and the pytest-bdd behaviour modules.
+# They spend most of their time waiting on timeouts and child processes rather
+# than on the CPU, so four workers beat two even on two vCPUs. Three unit
+# modules do build when the toolchain is present; ADR-0030's 2026-12-10
+# addendum names them. `loadfile` keeps each module's
+# fixtures on one worker. Set `PYTEST_PURE_WORKERS=0` to run them serially.
+PYTEST_PURE_WORKERS ?= 4
+PYTEST_PURE_DIST ?= loadfile
 # The parser half of the workflow integration harness. Deliberately separate
 # from ACT_SCENARIO_TARGETS: this half is pure string handling over recorded
 # `act` output, so it runs in the default suite on every machine. Only the
@@ -679,7 +688,9 @@ test: test-selection test-python test-rust ## Run the Python and Rust suites seq
 test-python: test-selection build uv $(VENV_TOOLS) makeutil ## Run the Python suite
 	@$(PYTEST_COLOUR_COMMAND); for pattern in $(foreach target,$(PYTEST_INDIVIDUAL_TARGETS),$(call shell_quote,$(target))); do \
 	  set -- $$pattern; [ -e "$$1" ] || continue; \
-	  RUSTFLAGS="$(PYTEST_RUSTFLAGS)" $(PYTEST) -v -n $(PYTEST_WORKERS) $(PYTEST_GROUPED_DESELECT) $(PYTEST_EXTRA_DESELECT) "$$@" || exit $$?; \
+	  workers=$(PYTEST_WORKERS); dist=; \
+	  case "$$1" in cuprum/unittests/*|tests/test_ci_*|tests/behaviour/*) workers=$(PYTEST_PURE_WORKERS); dist="--dist $(PYTEST_PURE_DIST)";; esac; \
+	  RUSTFLAGS="$(PYTEST_RUSTFLAGS)" $(PYTEST) -v -n $$workers $$dist $(PYTEST_GROUPED_DESELECT) $(PYTEST_EXTRA_DESELECT) "$$@" || exit $$?; \
 	done
 	@$(PYTEST_COLOUR_COMMAND); set -- $(filter $(PYTEST_GROUPED_TARGETS),$(PYTEST_SELECTED_TARGETS)); \
 	if [ "$$#" -gt 0 ]; then \

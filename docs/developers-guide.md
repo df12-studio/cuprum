@@ -1160,14 +1160,34 @@ workflow) and reports each defect, and
 `tests/test_ci_test_coverage_overlap.py::test_the_coverage_thread_budget_is_the_billed_vcpu_count`
 enforces the rule for both workflows.
 
-The coverage gate's pytest stays serial. `PYTEST_WORKERS` defaults to `0` and
-the coverage action runs with `pytest-workers: ''`, because the batches compile
-and reuse the same Cargo target directory and xdist workers would contend on
-one build lock rather than overlap. `-n auto` is rejected there: it reads the
-host's core count, not the two cores the job is billed for. The hosted
-`typecheck-test` matrix is different: it runs `make develop` once, so the build
-is finished before any worker starts, and then
-`make test-python PYTEST_WORKERS=auto`.
+The coverage gate's pytest stays serial, with no parallel batches.
+`PYTEST_WORKERS` defaults to `0` and the coverage action runs with
+`pytest-workers: ''`, because the batches compile and reuse the same Cargo
+target directory and xdist workers would contend on one build lock rather than
+overlap. `PYTEST_PURE_WORKERS` does not reach the coverage action. Three
+batches that build nothing are the exception, and only on the
+`make test-python` path: the `cuprum/unittests` batch (waiting on timeouts and
+child processes), the `tests/test_ci_*` workflow contracts and the
+`tests/behaviour` modules run there with `PYTEST_PURE_WORKERS` (default `4`) and
+`--dist $(PYTEST_PURE_DIST)` (default `loadfile`, which keeps each module's
+fixtures on one worker). Measured on the same two cores: the unit batch took
+561 s serial, 268 s under `-n 2 loadfile` (`load` 281 s, `worksteal` 261 s with
+one timing-sensitive failure) and 148 s under `-n 4 loadfile` (the one
+timing-sensitive `rusage` assertion it exposed now spins the child past a
+scheduler tick); the workflow contracts took 123 s serial, 66 s at two workers
+and 72 s at four; the first behaviour batch 58 s and 32 s at two. Four workers
+win on the unit batch because it waits on timeouts and children rather than the
+CPU, and the contracts gain nothing past two, so four is a compromise that
+never loses by more than about ten percent. The `scripts/tests` batches gained
+nothing and stay serial. `-n auto` is rejected for the coverage configuration:
+it reads the host's core count, not the two cores that job is billed for. The
+hosted matrix is the exception: `.github/workflows/ci.yml` sets
+`PYTEST_WORKERS=auto` for the supported non-pure batches and grouped modules,
+after `make develop` has built once. The pure batches keep their own worker
+count there. `tests/test_ci_pure_batch_routing_contract.py` drives the
+`test-python` recipe with a stubbed `uv` and asserts the recorded worker count
+and `--dist` option for each batch, including the `PYTEST_PURE_WORKERS=0`
+opt-out.
 
 Codegen selection stays per job. Every gate uses the LLVM backend unless an
 invocation opts in to Cranelift. The coverage gate cannot use Cranelift,
@@ -4293,14 +4313,16 @@ telemetry architecture and its design rationale are recorded in the
 
 ### Build and test worker controls
 
-`make test` runs pytest serially by default. Set `PYTEST_WORKERS` to a positive
-worker count to enable xdist explicitly. The grouped branch, which runs the
-modules in `PYTEST_GROUPED_TARGETS`, always passes `--dist loadgroup`: those
-modules share session-scoped distribution builds and carry an `xdist_group`
-marker, so a positive worker count keeps every consumer of one shared build on
-a single worker instead of repeating the build once per worker. Set
-`CARGO_BUILD_JOBS=N` to bound Cargo's build parallelism; `make` passes it
-through unchanged, and Cargo uses every core when it is unset. Set
+`make test` runs pytest serially by default, apart from the `cuprum/unittests`,
+`tests/test_ci_*` and `tests/behaviour` batches, which `PYTEST_PURE_WORKERS`
+runs under xdist (`0` makes them serial). Set `PYTEST_WORKERS` to a positive
+worker count to enable xdist for every other batch explicitly. The grouped
+branch, which runs the modules in `PYTEST_GROUPED_TARGETS`, always passes
+`--dist loadgroup`: those modules share session-scoped distribution builds and
+carry an `xdist_group` marker, so a positive worker count keeps every consumer
+of one shared build on a single worker instead of repeating the build once per
+worker. Set `CARGO_BUILD_JOBS=N` to bound Cargo's build parallelism; `make`
+passes it through unchanged, and Cargo uses every core when it is unset. Set
 `TEST_JOBS=N` for the test-thread count, which nextest takes as
 `--test-threads` and the `cargo test` fallback takes after `--`.
 `BUILD_JOBS=-jN` is appended verbatim to the Rust test commands and no longer
