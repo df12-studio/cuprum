@@ -235,6 +235,13 @@ in one does not offset another.
   conflict on every #766 update. `OutputTarget` keeps the extractor within
   Ruff's four-argument limit after the reservation parameter was added.
   Date/Author: 2026-12-10, implementation agent.
+- D10. Decision: after #766 squash-merged as `dcb1af0c2`, replay only this
+  branch's own commits onto `origin/main` with
+  `git rebase --onto origin/main 9f49d4585`, rather than a plain rebase.
+  Rationale: the branch's ancestry still contained #766's pre-squash commits,
+  which a plain rebase would have replayed against their own squashed
+  equivalent. The `--onto` base names the first commit of this branch's work.
+  Date/Author: 2026-12-11, implementation agent.
 - D9. Decision: give the classic Pylint subprocess contracts the same
   180-second bound the file already gives its DF12 cases. Rationale:
   `make lint` runs those contracts through `uv tool run`; on a host under heavy
@@ -253,13 +260,14 @@ remaining issues in the #785-#788 cluster.
 
 ## Context and orientation
 
-The inspected base is PR #766 head `1661aed4a`, stacked on `main` at
-`9f49d4585` after the initial reconnaissance at `883c4733a`. The newer #766
-head splits central-directory parsing into `benchmarks/_archive_preflight.py`
-and member containment into `benchmarks/_archive_paths.py`; this branch adds
-the lock-path reservation and `OutputTarget` to that existing path module.
-Extraction currently flows through
-`benchmarks/fetch_main_benchmark_baseline.py`:
+PR #766 merged into `main` as `dcb1af0c2` on 2026-12-10, so this branch is
+rebased directly onto that `main` head. During development the inspected base
+was PR #766 head `1661aed4a`, stacked on `main` at `9f49d4585` after the
+initial reconnaissance at `883c4733a`. The newer #766 head split
+central-directory parsing into `benchmarks/_archive_preflight.py` and member
+containment into `benchmarks/_archive_paths.py`; this branch adds the lock-path
+reservation and `OutputTarget` to that existing path module. Extraction
+currently flows through `benchmarks/fetch_main_benchmark_baseline.py`:
 
 1. `require_directory_entry_count` in `benchmarks/_archive_preflight.py`
    preflights the ZIP central directory.
