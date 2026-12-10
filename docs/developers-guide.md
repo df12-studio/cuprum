@@ -11086,25 +11086,28 @@ without changing a public signature:
    again or raising. The expiry's captured output depends on capture being
    forced on for every handle.
 
-The recipe's tests are split by responsibility. The published composition lives
-in `cuprum/unittests/_lifetime_budget_support.py` (`_bounded`, `_Budget`, the
-watchdog's `_remaining_budget`, `_wait_within_budget`, and `_start_watchdog`,
-which read the budget when the watchdog coroutine starts, and `_run_watchdog`).
-The start path and its `_run_bounded` wrapper live in
-`_lifetime_budget_launch_support.py`; the shield-retry joins and cancellation
-accounting in `_lifetime_budget_join.py`; the ADR-033 outcome ranking in
-`_lifetime_budget_precedence.py`; and the race orchestration in
-`_lifetime_budget_race.py`. The process-level guard lives in
-`tests/helpers/lifetime_cleanup.py`, which owns `ExternalWatchdog`. A parent
-whose descendant can be reclaimed only through it is recorded with
+The recipe's tests are split by responsibility; the
+[repository layout](repository-layout.md#owned-handle-lifetime-budget-recipe-modules)
+maps each support module and case file. The process-level guard requires
+identity-safe pidfds: it refuses to start without them, and it fails while
+recording a live child whose handle cannot be opened, so the started child is
+settled through its ownership context rather than left to a body that may never
+reach a context exit. The real-child cases skip where pidfds are absent. A
+parent whose descendant can be reclaimed only through the guard is recorded with
 `reclaim_ack=...`, so an expiry waits for that acknowledgement and refuses to
-signal a parent whose reclaim is still unconfirmed. The task-level checks live
-beside it in `tests/helpers/task_cleanup.py`, which owns `assert_owned_cleanup`
-and `loop_task_exception_recorder`. The guard requires identity-safe pidfds: it
-refuses to start without them, and it fails while recording a live child whose
-handle cannot be opened, so the started child is settled through its ownership
-context rather than left to a body that may never reach a context exit. The
-real-child cases skip where pidfds are absent.
+signal a parent whose reclaim is still unconfirmed. A run that leaves a reader,
+writer, or watchdog task pending, or an unretrieved task failure, fails
+owned-cleanup assertion.
+
+`tests/helpers/pipe_holding_child_support.py` owns the fixture sources that
+make the reclaim barriers real: `PIPE_HOLDING_PARENT_SOURCE` spawns
+`PIPE_HOLDING_GRANDCHILD_SOURCE`, which inherits the run's pipes and ignores
+`SIGTERM`. The parent reclaims through `SIGUSR1` or by polling
+`<pid_file>.reclaim`, waits `CUPRUM_RECLAIM_DELAY` seconds when set, kills and
+reaps the grandchild, and only then writes `<pid_file>.reclaimed`; that
+acknowledgement is what `reclaim_ack=...` waits for before the guard may signal
+the parent. `pipe_holding_child_argv` in `tests/helpers/timeouts.py` assembles
+this argv for the cases that need a descendant holding the pipes.
 
 The launch boundary samples two things before anything can observe it.
 `_run_bounded` reads the spawn-inclusive deadline before `start()`, so
@@ -11119,31 +11122,21 @@ failure.
 
 The composition's properties are tested at two levels. `_raise_for_outcome` is
 enumerated with Hypothesis over cancellation, expiry, block, teardown, and
-watchdog outcomes in `test_running_command_lifetime_budget_precedence.py`;
-`_select_teardown_error` and `_select_independent_cancellation` in
-`test_running_command_lifetime_budget_selection.py`. A stateful machine in
-`test_running_command_lifetime_budget_stateful.py` draws the orderings of
-arming, completion, failure, self-cancellation, watchdog expiry, and caller
-cancellation, and checks the ranked outcome, a single composition cancellation,
-a settled child, and no pending tasks.
-
-The real-child recipe and compatibility cases live in
-`test_running_command_lifetime_budget.py`; the deterministic race outcomes in
-`test_running_command_lifetime_budget_doubles.py`; the cancellation orderings in
-`test_running_command_lifetime_budget_cancellation.py`; the injected stop and
-settlement failures in `test_running_command_lifetime_budget_failures.py`; the
-deadline-origin cases in `test_running_command_lifetime_budget_clock.py`; the
-reclaim cancellation barriers in
-`test_running_command_lifetime_budget_reclaim_cancellation.py`; the selection
-properties in `test_running_command_lifetime_budget_selection.py`; and the
-guard's own behaviour in `test_lifetime_cleanup.py`.
-`test_async_timeout_docs.py` pins the published wording.
+watchdog outcomes; `_select_teardown_error` and
+`_select_independent_cancellation` have their own property module. A stateful
+machine draws the orderings of arming, completion, failure, self-cancellation,
+watchdog expiry, and caller cancellation, and checks the ranked outcome, a
+single composition cancellation, a settled child, and no pending tasks. The
+case files are listed in the
+[repository layout](repository-layout.md#owned-handle-lifetime-budget-recipe-modules).
 
 See [Cuprum design](cuprum-design.md) §13.10, including §13.10.8 for the
 composition, and
 [ADR-007](adrs/adr-0007-subprocess-execution-module-boundaries.md) — including
 its addenda of 2026-10-11 and 2026-10-13 — for the module boundaries and the
 private-import compatibility rules the handle's split preserves.
+
+See [Cuprum design](cuprum-design.md) §8.1.3 for the accepted rationale.
 
 ## Subprocess timeout observability
 

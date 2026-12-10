@@ -2,8 +2,10 @@
 
 ``_bounded`` arms one watchdog, races the interaction against it, leaves the
 ownership context, and joins before ranking the outcome. The rules draw when
-the interaction completes, fails, or cancels itself, when the watchdog
-expires, and when the caller cancels. The invariants check a single ranked
+the interaction completes, fails, or cancels itself, and when the caller
+cancels. Expiry is drawn at arm time with a deadline already in the past, so
+the machine needs no wall-clock sleeps and its preconditions depend only on
+state the rules themselves recorded. The invariants check a single ranked
 outcome, at most one composition cancellation, a joined watchdog, a settled
 child, and no pending tasks.
 """
@@ -16,12 +18,7 @@ import typing as typ
 
 from hypothesis import settings
 from hypothesis import strategies as st
-from hypothesis.stateful import (
-    RuleBasedStateMachine,
-    invariant,
-    precondition,
-    rule,
-)
+from hypothesis.stateful import RuleBasedStateMachine, invariant, rule
 
 from cuprum import TimeoutExpired
 from cuprum.unittests._lifetime_budget_support import _bounded
@@ -37,9 +34,9 @@ if typ.TYPE_CHECKING:
     from cuprum._process_handle.state import RunningCommand
 
 _STEP_PATIENCE = 5.0
-_BUDGET = 0.15
-_EXPIRY_SLEEP = _BUDGET + 0.05
-_SETTLE_SLEEP = 0.02
+_LIVE_DEADLINE_S = 3600.0
+_EXPIRED_DEADLINE_S = -1.0
+_SETTLE_STEPS = 50
 
 
 class _CompositionMachine(RuleBasedStateMachine):
@@ -57,14 +54,16 @@ class _CompositionMachine(RuleBasedStateMachine):
         )
         self.release = asyncio.Event()
         self.task: asyncio.Task[object] | None = None
-        self.interaction_kind = "return"
+        self.armed = False
+        self.completed = False
         self.caller_cancelled = False
+        self.interaction_kind = "return"
         self.interaction_returns = 0
         self.interaction_failed = False
         self.interaction_self_cancelled = False
         self.composition_cancellations = 0
+        self.max_interaction_cancelling = 0
         self.outcome: BaseException | None = None
-        self.completed = False
 
     def teardown(self) -> None:
         """Cancel an unfinished composition, then close the loop."""
@@ -86,14 +85,14 @@ class _CompositionMachine(RuleBasedStateMachine):
             typ.cast("cabc.Coroutine[object, object, T]", bounded)
         )
 
-    def _running(self) -> bool:
-        """Whether the composition is armed and has not completed."""
-        return self.task is not None and not self.task.done()
-
     def _settle(self) -> None:
-        """Fold a completed composition into the recorded outcome."""
+        """Drive a bounded number of zero-delay steps and fold completion."""
         if self.task is None or self.completed:
             return
+        for _ in range(_SETTLE_STEPS):
+            self._drive(asyncio.sleep(0))
+            if self.task.done():
+                break
         if not self.task.done():
             return
         self.completed = True
@@ -103,10 +102,18 @@ class _CompositionMachine(RuleBasedStateMachine):
             self.outcome = self.task.exception()
 
     def _record_composition_cancellation(self) -> None:
-        """Record that the composition, not the interaction, cancelled it."""
+        """Record accepted cancellation requests, not handler entries."""
         current = asyncio.current_task()
-        if current is not None and current.cancelling() > 0:
-            self.composition_cancellations += 1
+        if current is None:
+            return
+        requests = current.cancelling()
+        if requests <= 0:
+            return
+        self.composition_cancellations += 1
+        self.max_interaction_cancelling = max(
+            self.max_interaction_cancelling,
+            requests,
+        )
 
     def _draw_interaction_outcome(self) -> str:
         """Raise or return the outcome this step drew for the interaction."""
@@ -129,51 +136,48 @@ class _CompositionMachine(RuleBasedStateMachine):
             raise
         return self._draw_interaction_outcome()
 
-    @precondition(lambda self: self.task is None)
-    @rule()
-    def arm_the_composition(self) -> None:
-        """Arm one watchdog and race the interaction against it."""
-        self.task = self.loop.create_task(
-            _bounded(
-                self.handle,
-                time.monotonic() + _BUDGET,
-                self._interact,
-            )
+    @rule(lifetime=st.sampled_from(("live", "expired")))
+    def arm_the_composition(self, lifetime: str) -> None:
+        """Arm one watchdog whose deadline is live or already elapsed."""
+        if self.armed:
+            return
+        deadline = time.monotonic() + (
+            _LIVE_DEADLINE_S if lifetime == "live" else _EXPIRED_DEADLINE_S
         )
-        self._drive(asyncio.sleep(0))
+        self.task = self.loop.create_task(
+            _bounded(self.handle, deadline, self._interact)
+        )
+        self.armed = True
         self._settle()
+        if lifetime == "expired":
+            assert self.completed, "an elapsed deadline must complete the run"
+            assert isinstance(self.outcome, TimeoutExpired), (
+                "an elapsed deadline must deliver TimeoutExpired"
+            )
 
-    @precondition(lambda self: self._running())
     @rule(kind=st.sampled_from(("return", "fail", "cancel")))
     def finish_the_interaction(self, kind: str) -> None:
         """Complete, fail, or self-cancel the interaction, then let it settle."""
+        if not self.armed or self.completed:
+            return
         self.interaction_kind = kind
         self.release.set()
-        self._drive(asyncio.sleep(_SETTLE_SLEEP))
         self._settle()
 
-    @precondition(lambda self: self._running())
-    @rule()
-    def expire_the_watchdog(self) -> None:
-        """Let the lifetime budget elapse and the watchdog expire."""
-        self._drive(asyncio.sleep(_EXPIRY_SLEEP))
-        self._settle()
-
-    @precondition(lambda self: self._running())
     @rule()
     def cancel_the_caller(self) -> None:
         """Cancel the caller and join the composition's own cancellation."""
+        if not self.armed or self.completed:
+            return
         self.caller_cancelled = True
         assert self.task is not None, "the composition must be armed"
         self.task.cancel()
         self._drive(asyncio.gather(self.task, return_exceptions=True))
         self._settle()
 
-    @precondition(lambda self: self.task is not None and self.task.done())
     @rule()
     def acknowledge_completion(self) -> None:
-        """Fold a completed composition so the machine can make progress."""
-        self._settle()
+        """Offer a no-op step while the machine is between orderings."""
 
     @invariant()
     def the_ranked_outcome_matches_the_orderings(self) -> None:
@@ -205,6 +209,9 @@ class _CompositionMachine(RuleBasedStateMachine):
         """Check the composition never interrupts interaction cleanup twice."""
         assert self.composition_cancellations <= 1, (
             "the composition must request interaction cancellation at most once"
+        )
+        assert self.max_interaction_cancelling <= 1, (
+            "the interaction must never accept a second cancellation request"
         )
 
     @invariant()

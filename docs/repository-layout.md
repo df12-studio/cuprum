@@ -71,6 +71,34 @@ _Table 1: Major repository paths and their ownership boundaries._
 
 _Table 2: modules that implement the owned running-command handles._
 
+## Owned-handle lifetime-budget recipe modules
+
+The published recipe and the cases that prove it are split by responsibility:
+
+| Module                                                | Responsibility                                                                                                                                                                  |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cuprum/unittests/_lifetime_budget_support.py`        | The published composition: `_bounded`, `_Budget`, the watchdog's remaining-budget, wait, and arming helpers, `_run_watchdog`, and the shared `_watchdog_expiry` classification. |
+| `cuprum/unittests/_lifetime_budget_launch_support.py` | The start path and `_run_bounded`: observer announcement, cancellation-count sampling, and observer-failure settlement.                                                         |
+| `cuprum/unittests/_lifetime_budget_join.py`           | Shield-retry joins and cancellation accounting.                                                                                                                                 |
+| `cuprum/unittests/_lifetime_budget_cancellation.py`   | Cancellation policy: whether to request interaction cancellation, never request it twice, and how an interaction that ended cancelled is classified.                            |
+| `cuprum/unittests/_lifetime_budget_precedence.py`     | ADR-033's outcome ranking and the teardown and independent-cancellation selection.                                                                                              |
+| `cuprum/unittests/_lifetime_budget_race.py`           | Race orchestration inside the owned context.                                                                                                                                    |
+| `tests/helpers/lifetime_cleanup.py`                   | `ExternalWatchdog` and the process-level guard's reclaim expectation.                                                                                                           |
+| `tests/helpers/task_cleanup.py`                       | `assert_owned_cleanup` and `loop_task_exception_recorder`.                                                                                                                      |
+
+The cases are split the same way: `test_running_command_lifetime_budget.py`
+(real-child recipe and compatibility), `..._doubles.py` (deterministic race
+outcomes), `..._cancellation.py` (cancellation orderings), `..._failures.py`
+(injected stop and settlement failures), `..._clock.py` (deadline origin),
+`..._descendants.py` and `..._registration.py` (INHERIT and OWN_GROUP
+descendants), `..._reclaim_cancellation.py` (reclaim barriers),
+`..._precedence.py` and `..._selection.py` (Hypothesis properties), and
+`..._stateful.py` (the composition's orderings). `test_lifetime_cleanup.py`
+covers the guard itself, and `test_async_timeout_docs.py` pins the published
+wording.
+
+_Table 3: modules and cases for the owned-handle lifetime-budget recipe._
+
 ## Owned live byte-stream seams
 
 The shared seams the byte path builds on are deliberately small:
@@ -110,7 +138,7 @@ by job:
 | `_observe_hook_dispatch_compare.py` | `mismatch`, which runs one dispatch and returns its first departure                                       |
 | `_observe_hook_dispatch_logs.py`    | the record comparison: each dispatch record's logger, level, message, fields, and `exc_info` type         |
 
-_Table 3: The observe-hook dispatch harness modules and their jobs._
+_Table 4: The observe-hook dispatch harness modules and their jobs._
 
 The specification these modules verify, and the procedure for comparing a
 dispatcher against it, are described under
@@ -130,7 +158,7 @@ dispatcher against it, are described under
 | `tests/helpers/live_byte_orphan_scenario.py`      | Windows orphan-pipe rescue regression.                                |
 | `tests/helpers/live_byte_support.py`              | Shared probes the scenario modules use.                               |
 
-_Table 4: The supervised live-byte scenario modules and their jobs._
+_Table 5: The supervised live-byte scenario modules and their jobs._
 
 `CUPRUM_LIVE_SCENARIO_WAIT_ROUTE=fallback` makes the dispatcher select the
 asyncio reaping route instead of `wait4`, which is how the POSIX scenarios run

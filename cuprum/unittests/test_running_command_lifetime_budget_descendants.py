@@ -299,8 +299,12 @@ def _request_reclaim(pid_file: Path) -> None:
 
 
 async def _signal_child(watch: _DescendantWatch) -> None:
-    """Ask the direct child to reclaim through its signal handler."""
-    with contextlib.suppress(SignalAfterExitError):
+    """Ask the direct child to reclaim through its signal handler.
+
+    A refused or undeliverable signal is not a failed reclaim: the control
+    file still requests it, so the acknowledgement wait must continue.
+    """
+    with contextlib.suppress(SignalAfterExitError, PermissionError):
         await watch.handles[0].signal(signal.SIGUSR1)
 
 

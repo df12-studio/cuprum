@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import errno
 import os
+import subprocess  # ruff: ignore[suspicious-subprocess-import] - fixed argv starts a controlled fixture
 import sys
 import threading
 import typing as typ
@@ -22,7 +23,7 @@ from cuprum import ExecutionContext
 from cuprum.unittests import (
     test_running_command_lifetime_budget_descendants as descendant_support,
 )
-from cuprum.unittests._lifetime_budget_launch_support import _Launch
+from cuprum.unittests._lifetime_budget_launch_support import _Launch, _start_launch
 from cuprum.unittests.test_running_command_lifetime_budget import (
     _BUDGET_S,
     _GRACE_S,
@@ -36,8 +37,16 @@ from cuprum.unittests.test_running_command_lifetime_budget_descendants import (
     _recording_observer,
     _wait_for_descendant,
 )
-from tests.helpers.lifetime_cleanup import ExternalWatchdog, pidfds_available
-from tests.helpers.live_byte_support import has_ended
+from tests.helpers.lifetime_cleanup import (
+    ExternalCleanupUnavailableError,
+    ExternalWatchdog,
+    pidfds_available,
+)
+from tests.helpers.live_byte_support import has_ended, wait_ended
+from tests.helpers.pipe_holding_child_support import (
+    PIPE_HOLDING_GRANDCHILD_SOURCE,
+    PIPE_HOLDING_PARENT_SOURCE,
+)
 from tests.helpers.task_cleanup import (
     assert_owned_cleanup,
     loop_task_exception_recorder,
@@ -257,10 +266,11 @@ def test_cancelling_a_failing_registration_still_reclaims(
     attempted = threading.Event()
     release = threading.Event()
 
-    def failing_wait(_pid_file: Path, **_: object) -> int:
-        """Hold the worker, then fail without recording a descendant."""
+    def failing_wait(target: Path, **_: object) -> int:
+        """Hold the worker until the descendant exists, then fail unrecorded."""
         attempted.set()
         release.wait(timeout=10)
+        wait_for_pid_file(target, seconds=10, context="failing registration")
         message = "the descendant was not recorded"
         raise AssertionError(message)
 
@@ -352,6 +362,122 @@ def test_a_failed_registration_still_reclaims_before_terminating(
                 )
                 wait_for_process_death(parent)
                 wait_for_process_death(descendant, context="failed registration")
+                assert_owned_cleanup(loop_messages)
+
+        asyncio.run(run_case())
+
+
+class _PermissionDeniedHandle:
+    """Handle double whose reclaim signal is refused."""
+
+    async def signal(self, _signal_number: int) -> None:
+        """Refuse the reclaim signal."""
+        message = "signal delivery is not permitted"
+        raise PermissionError(message)
+
+
+def test_a_refused_signal_still_waits_for_the_control_file(
+    tmp_path: Path,
+) -> None:
+    """A refused SIGUSR1 still waits for the control-file acknowledgement."""
+    pid_file = tmp_path / "refused-signal.pid"
+    with subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv runs the fixture
+        [
+            sys.executable,
+            "-c",
+            PIPE_HOLDING_PARENT_SOURCE,
+            PIPE_HOLDING_GRANDCHILD_SOURCE,
+            str(pid_file),
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    ) as child:
+        try:
+            descendant = wait_for_pid_file(
+                pid_file,
+                seconds=10,
+                context="refused signal",
+            )
+            watch = _DescendantWatch(
+                pid_file=pid_file,
+                guard=ExternalWatchdog(30.0, context="refused signal"),
+                context="refused signal",
+                handles=[typ.cast("RunningCommand", _PermissionDeniedHandle())],
+                descendants=[descendant],
+                descendant_starts=[descendant_support._process_start_time(descendant)],
+                reclaim=True,
+            )
+            asyncio.run(descendant_support._reclaim_descendant(watch))
+            assert _reclaim_marker(pid_file).exists(), (
+                "the control file must still produce an acknowledgement"
+            )
+            assert wait_ended(descendant, 5.0), "the parent must reap its descendant"
+            child.wait(timeout=10)
+        finally:
+            if child.poll() is None:
+                child.kill()
+
+
+@pytest.mark.timeout(0)  # the external guard bounds this case
+def test_a_failed_parent_registration_reclaims_its_descendant(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An observer failure before the parent's pidfd still reclaims."""
+    pid_file = tmp_path / "failed-parent.pid"
+    real_open = os.pidfd_open
+    handles: list[RunningCommand] = []
+
+    def refusing_after_spawn(pid: int, *flags: int) -> int:
+        """Refuse the parent's handle only once the descendant exists."""
+        if flags:
+            return int(real_open(pid, *flags))
+        wait_for_pid_file(pid_file, seconds=10, context="failed parent")
+        raise OSError(errno.EMFILE, "too many open files")
+
+    monkeypatch.setattr(os, "pidfd_open", refusing_after_spawn)
+    with ExternalWatchdog(60.0, context="failed parent") as guard:
+        watch = _make_watch(pid_file, guard, handles, "failed parent")
+
+        async def run_case() -> None:
+            """Fail the parent's registration after its descendant spawns."""
+
+            async def reclaim(_handle: RunningCommand) -> None:
+                """Reclaim the descendant before the observer failure settles."""
+                await descendant_support._reclaim_descendant(watch)
+
+            with loop_task_exception_recorder() as loop_messages:
+                with pytest.raises(
+                    ExternalCleanupUnavailableError, match="cannot open"
+                ):
+                    await _start_launch(
+                        _Launch(
+                            _PYTHON(*pipe_holding_child_argv(pid_file)),
+                            ExecutionContext(
+                                cancel_grace=_GRACE_S,
+                                env={"CUPRUM_RECLAIM_DELAY": "0"},
+                            ),
+                            _recording_observer(
+                                guard,
+                                handles,
+                                _reclaim_marker(pid_file),
+                            ),
+                            on_failed_start=reclaim,
+                        )
+                    )
+                descendant = wait_for_pid_file(
+                    pid_file,
+                    seconds=5,
+                    context="failed parent",
+                )
+                assert _reclaim_marker(pid_file).exists(), (
+                    "the parent must acknowledge the reclaim before it settles"
+                )
+                assert handles, "the direct child must have been recorded"
+                parent = handles[0].pid
+                assert parent is not None, "the child must report a PID"
+                wait_for_process_death(parent)
+                wait_for_process_death(descendant, context="failed parent reclaim")
                 assert_owned_cleanup(loop_messages)
 
         asyncio.run(run_case())

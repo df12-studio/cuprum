@@ -15,10 +15,12 @@ import dataclasses as dc
 import typing as typ
 
 from cuprum.sh import TimeoutExpired
-from cuprum.unittests._lifetime_budget_support import (
-    _Budget,
+from cuprum.unittests._lifetime_budget_join import (
     _cancellation_count,
     _join_task,
+)
+from cuprum.unittests._lifetime_budget_support import (
+    _Budget,
     _LifetimeRun,
     _run_watchdog,
     _start_watchdog,
@@ -48,6 +50,7 @@ class _Launch:
     context: ExecutionContext
     on_started: cabc.Callable[[RunningCommand], None] | None = None
     start_timeout: float | None = None
+    on_failed_start: cabc.Callable[[RunningCommand], cabc.Awaitable[None]] | None = None
 
 
 async def _settle_observer_failure(
@@ -96,8 +99,11 @@ async def _start_launch_with_baseline(
         try:
             launch.on_started(handle)
         except BaseException:
-            # The child is live and nobody else holds it yet. The ownership
-            # context is the same settlement a normal exit applies.
+            # The child is live and nobody else holds it yet. Let the owner
+            # reclaim anything it spawned before the context settles it; an
+            # unconfirmed reclaim propagates and leaves the child running.
+            if launch.on_failed_start is not None:
+                await launch.on_failed_start(handle)
             await _settle_observer_failure(handle, baseline=baseline)
             raise
     return handle, baseline
