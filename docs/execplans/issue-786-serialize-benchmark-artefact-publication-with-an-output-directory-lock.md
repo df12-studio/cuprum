@@ -225,21 +225,28 @@ remaining issues in the #785-#788 cluster.
 
 ## Context and orientation
 
-The inspected base is PR #766 head `883c4733a` merged with `main` at
-`238aac795`. Extraction currently flows through
+The inspected base is PR #766 head `1661aed4a`, stacked on `main` at
+`9f49d4585` after the initial reconnaissance at `883c4733a`. The newer #766
+head splits central-directory parsing into `benchmarks/_archive_preflight.py`
+and member containment into `benchmarks/_archive_paths.py`; this branch adds
+the lock-path reservation and `OutputTarget` to that existing path module.
+Extraction currently flows through
 `benchmarks/fetch_main_benchmark_baseline.py`:
 
-1. `_require_directory_entry_count` preflights the ZIP central directory.
+1. `require_directory_entry_count` in `benchmarks/_archive_preflight.py`
+   preflights the ZIP central directory.
 2. `output_dir.mkdir(parents=True, exist_ok=True)`, then
    `output_root = output_dir.resolve()`.
 3. `_staging_directory` creates `.artefact-*` inside the output root.
 4. `_stage_artefact_members` validates each member and writes it into
-   `staging_dir/payload`, keyed by its resolved destination.
+   `staging_dir/payload`, keyed by its resolved destination, using
+   `artefact_member_path` and `require_directory_contained` from
+   `benchmarks/_archive_paths.py`.
 5. `publish_staged_outputs` calls `staged.replace(destination)` for each pair.
 6. The staging directory is removed, also on failure.
 
-`_artefact_member_path` and `_require_directory_contained` resolve a member
-name against the output root and reject escapes. The publication helper is
+`artefact_member_path` and `require_directory_contained` resolve a member name
+against the output root and reject escapes. The publication helper is
 `benchmarks/_archive_publication.py`; it documents that a failed move may leave
 a mixed output set (issue #785) and that concurrent path swaps are not
 contained (issue #787). The marker `TODO(#786)` in `_artefact_archive.py` names
