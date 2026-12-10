@@ -73,12 +73,7 @@ same contents.
 
 mod candidates;
 
-pub use candidates::{
-    BoundedFrameLimit,
-    DerangedFrameLimit,
-    FrameLimitError,
-    NutypeFrameLimit,
-};
+pub use candidates::{BoundedFrameLimit, DerangedFrameLimit, FrameLimitError, NutypeFrameLimit};
 
 /// Smallest maximum frame length Wireframe accepts.
 pub const MIN_FRAME_LENGTH: usize = 64;
@@ -147,17 +142,25 @@ pub struct HandwrittenFrameLimit(usize);
 impl HandwrittenFrameLimit {
     /// Clamp a requested maximum into the supported range.
     #[must_use]
-    pub const fn new_saturating(value: usize) -> Self { Self(clamp_frame_length(value)) }
+    pub const fn new_saturating(value: usize) -> Self {
+        Self(clamp_frame_length(value))
+    }
 
     /// Reject a maximum outside the supported range.
     #[must_use]
     pub const fn new(value: usize) -> Option<Self> {
-        if in_range(value) { Some(Self(value)) } else { None }
+        if in_range(value) {
+            Some(Self(value))
+        } else {
+            None
+        }
     }
 
     /// Return the effective configured maximum.
     #[must_use]
-    pub const fn get(self) -> usize { self.0 }
+    pub const fn get(self) -> usize {
+        self.0
+    }
 
     /// Checked addition against a raw operand, then domain validation.
     #[must_use]
@@ -188,24 +191,40 @@ impl HandwrittenFrameLimit {
 }
 
 impl FrameLimit for HandwrittenFrameLimit {
-    fn clamped(value: usize) -> Option<Self> { Some(Self::new_saturating(value)) }
+    fn clamped(value: usize) -> Option<Self> {
+        Some(Self::new_saturating(value))
+    }
 
-    fn rejecting(value: usize) -> Option<Self> { Self::new(value) }
+    fn rejecting(value: usize) -> Option<Self> {
+        Self::new(value)
+    }
 
-    fn value(self) -> usize { self.0 }
+    fn value(self) -> usize {
+        self.0
+    }
 
     fn checked_add(self, rhs: usize) -> Option<Self> {
-        self.0.checked_add(rhs).filter(|value| in_range(*value)).map(Self)
+        self.0
+            .checked_add(rhs)
+            .filter(|value| in_range(*value))
+            .map(Self)
     }
 
     fn checked_sub(self, rhs: usize) -> Option<Self> {
-        self.0.checked_sub(rhs).filter(|value| in_range(*value)).map(Self)
+        self.0
+            .checked_sub(rhs)
+            .filter(|value| in_range(*value))
+            .map(Self)
     }
 
     fn checked_mul(self, rhs: usize) -> Option<Self> {
-        self.0.checked_mul(rhs).filter(|value| in_range(*value)).map(Self)
+        self.0
+            .checked_mul(rhs)
+            .filter(|value| in_range(*value))
+            .map(Self)
     }
 }
+
 ```
 
 ### Candidate adapters
@@ -222,13 +241,7 @@ use bounded_integer::BoundedUsize;
 use deranged::RangedUsize;
 use nutype::nutype;
 
-use crate::{
-    clamp_frame_length,
-    in_range,
-    FrameLimit,
-    MAX_FRAME_LENGTH,
-    MIN_FRAME_LENGTH,
-};
+use crate::{FrameLimit, MAX_FRAME_LENGTH, MIN_FRAME_LENGTH, clamp_frame_length, in_range};
 
 /// Deranged `RangedUsize` behind a named frame-limit adapter.
 ///
@@ -274,11 +287,13 @@ impl DerangedFrameLimit {
 
     /// Return the effective configured maximum.
     #[must_use]
-    pub const fn get(self) -> usize { self.0.get() }
+    pub const fn get(self) -> usize {
+        self.0.get()
+    }
 
     /// Deranged's native checked addition, which accepts the inner primitive.
     #[must_use]
-        pub const fn checked_add(self, rhs: usize) -> Option<Self> {
+    pub const fn checked_add(self, rhs: usize) -> Option<Self> {
         match self.0.checked_add(rhs) {
             Some(inner) => Some(Self(inner)),
             None => None,
@@ -287,7 +302,7 @@ impl DerangedFrameLimit {
 
     /// Deranged's native checked subtraction, which accepts the inner primitive.
     #[must_use]
-        pub const fn checked_sub(self, rhs: usize) -> Option<Self> {
+    pub const fn checked_sub(self, rhs: usize) -> Option<Self> {
         match self.0.checked_sub(rhs) {
             Some(inner) => Some(Self(inner)),
             None => None,
@@ -296,7 +311,7 @@ impl DerangedFrameLimit {
 
     /// Deranged's native checked multiplication, which accepts the inner primitive.
     #[must_use]
-        pub const fn checked_mul(self, rhs: usize) -> Option<Self> {
+    pub const fn checked_mul(self, rhs: usize) -> Option<Self> {
         match self.0.checked_mul(rhs) {
             Some(inner) => Some(Self(inner)),
             None => None,
@@ -305,11 +320,17 @@ impl DerangedFrameLimit {
 }
 
 impl FrameLimit for DerangedFrameLimit {
-    fn clamped(value: usize) -> Option<Self> { Some(Self::new_saturating(value)) }
+    fn clamped(value: usize) -> Option<Self> {
+        Some(Self::new_saturating(value))
+    }
 
-    fn rejecting(value: usize) -> Option<Self> { Self::new(value) }
+    fn rejecting(value: usize) -> Option<Self> {
+        Self::new(value)
+    }
 
-    fn value(self) -> usize { self.0.get() }
+    fn value(self) -> usize {
+        self.0.get()
+    }
 
     fn checked_add(self, rhs: usize) -> Option<Self> {
         self.0.checked_add(rhs).map(Self)
@@ -370,12 +391,14 @@ impl BoundedFrameLimit {
 
     /// Return the effective configured maximum.
     #[must_use]
-    pub const fn get(self) -> usize { self.0.get() }
+    pub const fn get(self) -> usize {
+        self.0.get()
+    }
 
     /// Bounded Integer's native checked addition, which accepts the inner
     /// primitive.
     #[must_use]
-        pub const fn checked_add(self, rhs: usize) -> Option<Self> {
+    pub const fn checked_add(self, rhs: usize) -> Option<Self> {
         match self.0.checked_add(rhs) {
             Some(inner) => Some(Self(inner)),
             None => None,
@@ -385,7 +408,7 @@ impl BoundedFrameLimit {
     /// Bounded Integer's native checked subtraction, which accepts the inner
     /// primitive.
     #[must_use]
-        pub const fn checked_sub(self, rhs: usize) -> Option<Self> {
+    pub const fn checked_sub(self, rhs: usize) -> Option<Self> {
         match self.0.checked_sub(rhs) {
             Some(inner) => Some(Self(inner)),
             None => None,
@@ -395,7 +418,7 @@ impl BoundedFrameLimit {
     /// Bounded Integer's native checked multiplication, which accepts the inner
     /// primitive.
     #[must_use]
-        pub const fn checked_mul(self, rhs: usize) -> Option<Self> {
+    pub const fn checked_mul(self, rhs: usize) -> Option<Self> {
         match self.0.checked_mul(rhs) {
             Some(inner) => Some(Self(inner)),
             None => None,
@@ -404,11 +427,17 @@ impl BoundedFrameLimit {
 }
 
 impl FrameLimit for BoundedFrameLimit {
-    fn clamped(value: usize) -> Option<Self> { Some(Self::new_saturating(value)) }
+    fn clamped(value: usize) -> Option<Self> {
+        Some(Self::new_saturating(value))
+    }
 
-    fn rejecting(value: usize) -> Option<Self> { Self::new(value) }
+    fn rejecting(value: usize) -> Option<Self> {
+        Self::new(value)
+    }
 
-    fn value(self) -> usize { self.0.get() }
+    fn value(self) -> usize {
+        self.0.get()
+    }
 
     fn checked_add(self, rhs: usize) -> Option<Self> {
         self.0.checked_add(rhs).map(Self)
@@ -429,7 +458,7 @@ impl FrameLimit for BoundedFrameLimit {
 /// enabled, so the generated type exposes no unchecked constructor.
 #[nutype(
     validate(greater_or_equal = 64, less_or_equal = 16_777_216),
-    derive(Clone, Copy, Debug, Eq, PartialEq),
+    derive(Clone, Copy, Debug, Eq, PartialEq)
 )]
 struct FrameLengthValue(usize);
 
@@ -494,14 +523,18 @@ impl NutypeFrameLimit {
     pub fn try_new(value: usize) -> Result<Self, FrameLimitError> {
         match FrameLengthValue::try_new(value) {
             Ok(inner) => Ok(Self(inner)),
-            Err(FrameLengthValueError::GreaterOrEqualViolated) => Err(FrameLimitError::BelowMinimum),
+            Err(FrameLengthValueError::GreaterOrEqualViolated) => {
+                Err(FrameLimitError::BelowMinimum)
+            }
             Err(FrameLengthValueError::LessOrEqualViolated) => Err(FrameLimitError::AboveMaximum),
         }
     }
 
     /// Return the effective configured maximum.
     #[must_use]
-    pub fn get(self) -> usize { self.0.into_inner() }
+    pub fn get(self) -> usize {
+        self.0.into_inner()
+    }
 
     /// Checked addition on the inner primitive, then validation.
     #[must_use]
@@ -523,15 +556,23 @@ impl NutypeFrameLimit {
 
     /// Whether a raw value would pass validation.
     #[must_use]
-    pub const fn accepts(value: usize) -> bool { in_range(value) }
+    pub const fn accepts(value: usize) -> bool {
+        in_range(value)
+    }
 }
 
 impl FrameLimit for NutypeFrameLimit {
-    fn clamped(value: usize) -> Option<Self> { Self::new_saturating(value).ok() }
+    fn clamped(value: usize) -> Option<Self> {
+        Self::new_saturating(value).ok()
+    }
 
-    fn rejecting(value: usize) -> Option<Self> { Self::try_new(value).ok() }
+    fn rejecting(value: usize) -> Option<Self> {
+        Self::try_new(value).ok()
+    }
 
-    fn value(self) -> usize { self.get() }
+    fn value(self) -> usize {
+        self.get()
+    }
 
     fn checked_add(self, rhs: usize) -> Option<Self> {
         Self::try_new(self.get().checked_add(rhs)?).ok()
@@ -545,6 +586,7 @@ impl FrameLimit for NutypeFrameLimit {
         Self::try_new(self.get().checked_mul(rhs)?).ok()
     }
 }
+
 ```
 
 ## Boundary tests
@@ -556,14 +598,8 @@ impl FrameLimit for NutypeFrameLimit {
 //! maximum plus one and `usize::MAX` cases against the effective clamp.
 
 use frame_limit_adapters::{
-    BoundedFrameLimit,
-    DerangedFrameLimit,
-    FrameLimit,
-    FrameLimitError,
-    HandwrittenFrameLimit,
-    NutypeFrameLimit,
-    MAX_FRAME_LENGTH,
-    MIN_FRAME_LENGTH,
+    BoundedFrameLimit, DerangedFrameLimit, FrameLimit, FrameLimitError, HandwrittenFrameLimit,
+    MAX_FRAME_LENGTH, MIN_FRAME_LENGTH, NutypeFrameLimit,
 };
 use rstest::rstest;
 
@@ -601,16 +637,24 @@ fn assert_boundaries<A: FrameLimit>() {
 }
 
 #[test]
-fn handwritten_boundaries_match_the_policy() { assert_boundaries::<HandwrittenFrameLimit>(); }
+fn handwritten_boundaries_match_the_policy() {
+    assert_boundaries::<HandwrittenFrameLimit>();
+}
 
 #[test]
-fn deranged_boundaries_match_the_policy() { assert_boundaries::<DerangedFrameLimit>(); }
+fn deranged_boundaries_match_the_policy() {
+    assert_boundaries::<DerangedFrameLimit>();
+}
 
 #[test]
-fn bounded_integer_boundaries_match_the_policy() { assert_boundaries::<BoundedFrameLimit>(); }
+fn bounded_integer_boundaries_match_the_policy() {
+    assert_boundaries::<BoundedFrameLimit>();
+}
 
 #[test]
-fn nutype_boundaries_match_the_policy() { assert_boundaries::<NutypeFrameLimit>(); }
+fn nutype_boundaries_match_the_policy() {
+    assert_boundaries::<NutypeFrameLimit>();
+}
 
 /// The Wireframe default of 1024 bytes is inside the range for every adapter.
 #[test]
@@ -648,7 +692,10 @@ fn every_adapter_accepts_the_wireframe_default() {
 #[case::usize_max_is_above(usize::MAX, None)]
 fn nutype_raw_validation_matches_the_range(#[case] input: usize, #[case] expected: Option<usize>) {
     let accepted = NutypeFrameLimit::try_new(input).ok().map(FrameLimit::value);
-    assert_eq!(accepted, expected, "nutype raw validation for input {input}");
+    assert_eq!(
+        accepted, expected,
+        "nutype raw validation for input {input}"
+    );
     assert_eq!(
         NutypeFrameLimit::accepts(input),
         expected.is_some(),
@@ -675,6 +722,7 @@ fn nutype_reports_the_violated_bound() {
         );
     }
 }
+
 ```
 
 ## Checked arithmetic tests
@@ -687,13 +735,8 @@ fn nutype_reports_the_violated_bound() {
 //! from a representable result that falls outside 64 bytes to 16 MiB.
 
 use frame_limit_adapters::{
-    BoundedFrameLimit,
-    DerangedFrameLimit,
-    FrameLimit,
-    HandwrittenFrameLimit,
-    NutypeFrameLimit,
-    MAX_FRAME_LENGTH,
-    MIN_FRAME_LENGTH,
+    BoundedFrameLimit, DerangedFrameLimit, FrameLimit, HandwrittenFrameLimit, MAX_FRAME_LENGTH,
+    MIN_FRAME_LENGTH, NutypeFrameLimit,
 };
 use rstest::rstest;
 
@@ -760,10 +803,14 @@ fn assert_arithmetic<A: FrameLimit>() {
 }
 
 #[test]
-fn handwritten_arithmetic_matches_the_oracle() { assert_arithmetic::<HandwrittenFrameLimit>(); }
+fn handwritten_arithmetic_matches_the_oracle() {
+    assert_arithmetic::<HandwrittenFrameLimit>();
+}
 
 #[test]
-fn deranged_arithmetic_matches_the_oracle() { assert_arithmetic::<DerangedFrameLimit>(); }
+fn deranged_arithmetic_matches_the_oracle() {
+    assert_arithmetic::<DerangedFrameLimit>();
+}
 
 #[test]
 fn bounded_integer_arithmetic_matches_the_oracle() {
@@ -771,7 +818,9 @@ fn bounded_integer_arithmetic_matches_the_oracle() {
 }
 
 #[test]
-fn nutype_arithmetic_matches_the_oracle() { assert_arithmetic::<NutypeFrameLimit>(); }
+fn nutype_arithmetic_matches_the_oracle() {
+    assert_arithmetic::<NutypeFrameLimit>();
+}
 
 /// The oracle itself must distinguish primitive overflow from domain overflow.
 #[rstest]
@@ -793,6 +842,65 @@ fn oracle_cases_are_not_vacuous(
         "the independent oracle must agree with the literal expectation"
     );
 }
+/// The public inherent checked methods agree with the oracle.
+///
+/// The trait tests above use `FrameLimit`, whose implementations do not
+/// delegate to the inherent methods. This test calls the public inherent
+/// methods directly, so an incorrect inherent implementation cannot hide
+/// behind a correct trait implementation.
+#[test]
+fn inherent_arithmetic_matches_the_oracle() {
+    for (base, rhs, op, expected) in CASES {
+        let handwritten =
+            HandwrittenFrameLimit::new(base).expect("the base value must be in range");
+        let deranged = DerangedFrameLimit::new(base).expect("the base value must be in range");
+        let bounded = BoundedFrameLimit::new(base).expect("the base value must be in range");
+        let nutype = NutypeFrameLimit::try_new(base).expect("the base value must be in range");
+
+        let handwritten = match op {
+            Op::Add => handwritten.checked_add(rhs),
+            Op::Sub => handwritten.checked_sub(rhs),
+            Op::Mul => handwritten.checked_mul(rhs),
+        }
+        .map(FrameLimit::value);
+        let deranged = match op {
+            Op::Add => deranged.checked_add(rhs),
+            Op::Sub => deranged.checked_sub(rhs),
+            Op::Mul => deranged.checked_mul(rhs),
+        }
+        .map(FrameLimit::value);
+        let bounded = match op {
+            Op::Add => bounded.checked_add(rhs),
+            Op::Sub => bounded.checked_sub(rhs),
+            Op::Mul => bounded.checked_mul(rhs),
+        }
+        .map(FrameLimit::value);
+        let nutype = match op {
+            Op::Add => nutype.checked_add(rhs),
+            Op::Sub => nutype.checked_sub(rhs),
+            Op::Mul => nutype.checked_mul(rhs),
+        }
+        .map(FrameLimit::value);
+
+        for (name, actual) in [
+            ("handwritten", handwritten),
+            ("deranged", deranged),
+            ("bounded-integer", bounded),
+            ("nutype", nutype),
+        ] {
+            assert_eq!(
+                actual,
+                oracle(base, rhs, op),
+                "{name} inherent oracle agreement for {base:?} {op:?} {rhs:?}"
+            );
+            assert_eq!(
+                actual, expected,
+                "{name} inherent expected result for {base:?} {op:?} {rhs:?}"
+            );
+        }
+    }
+}
+
 ```
 
 ## Wireframe integration harness
@@ -2682,11 +2790,11 @@ them.
 
 ## Measured results
 
-- Adapter crate, debug: 30 passed (1 generated Nutype test, 10 checked
-  arithmetic cases, 12 boundary and rejection cases, 4 passing doctests, and 3
-  compile-fail doctests).
-- Adapter crate, release: 30 passed.
-- Adapter crate on Rust 1.88.0: 30 passed.
+- Adapter crate, debug: 31 passed (1 generated Nutype test, 11 checked
+  arithmetic cases including the inherent-method surface, 12 boundary and
+  rejection cases, 4 passing doctests, and 3 compile-fail doctests).
+- Adapter crate, release: 31 passed.
+- Adapter crate on Rust 1.88.0: 31 passed.
 - Adapter Clippy: clean with `-D warnings`.
 - Wireframe integration harness: 12 passed with
   `RUSTFLAGS='-D warnings'` on stable 1.100.1.

@@ -379,23 +379,23 @@ _Table 6: Commands and outcomes._
 
 | Workload                     | Command                                                                            | Outcome   |
 | ---------------------------- | ---------------------------------------------------------------------------------- | --------- |
-| Adapter boundaries, debug    | `cargo +stable test --locked --offline`                                            | 30 passed |
-| Adapter boundaries, release  | `cargo +stable test --locked --release --offline`                                  | 30 passed |
+| Adapter boundaries, debug    | `cargo +stable test --locked --offline`                                            | 31 passed |
+| Adapter boundaries, release  | `cargo +stable test --locked --release --offline`                                  | 31 passed |
 | Adapter lint                 | `cargo +stable clippy --locked --all-targets --offline -- -D warnings`             | clean     |
-| Adapter on Cuprum's floor    | `cargo +1.88.0 test --locked --offline`                                            | 30 passed |
+| Adapter on Cuprum's floor    | `cargo +1.88.0 test --locked --offline`                                            | 31 passed |
 | Wireframe integration        | `RUSTFLAGS='-D warnings' cargo +stable test --locked --test frame_length_audition` | 12 passed |
 | Wireframe codec regression   | `cargo +nightly-2026-12-02 test --locked --lib frame_codec`                        | 11 passed |
 | Wireframe codec module       | `cargo +nightly-2026-12-02 test --locked --lib codec::tests`                       | 67 passed |
 | Cuprum `BufferSize` baseline | `cargo +1.88.0 test --locked -p cuprum-streams --lib buffer_size_tests`            | 5 passed  |
 | Cuprum stream errors         | `cargo +1.88.0 test --locked -p cuprum-rust --lib stream_error_tests`              | 26 passed |
 
-The 30 adapter tests comprise one generated Nutype validation test, 10 checked
-arithmetic cases, 12 boundary and rejection cases, 4 passing doctests, and 3
-compile-fail doctests. The 12 integration tests cover the boundary parity,
-defaults, server encoder and both decoder paths, the two-byte and three-byte
-client prefixes, and the below-floor payload case. The focused Cuprum tests
-confirm that the handwritten `BufferSize` boundary and its error classification
-are unchanged.
+The 31 adapter tests comprise one generated Nutype validation test, 11 checked
+arithmetic cases including the inherent-method surface, 12 boundary and
+rejection cases, 4 passing doctests, and 3 compile-fail doctests. The 12
+integration tests cover the boundary parity, defaults, server encoder and both
+decoder paths, the two-byte and three-byte client prefixes, and the below-floor
+payload case. The focused Cuprum tests confirm that the handwritten
+`BufferSize` boundary and its error classification are unchanged.
 
 ## Known gaps
 
