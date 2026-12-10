@@ -245,3 +245,39 @@ def test_cancelling_the_reclaim_request_still_waits_for_its_ack(
             await _cancel_at_barrier(watch, request_started, request_release)
 
         asyncio.run(run_case())
+
+
+@pytest.mark.timeout(0)  # the external guard bounds this case
+def test_cancelling_a_failing_registration_still_reclaims(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A cancelled worker's non-pidfd failure still confirms the reclaim."""
+    pid_file = tmp_path / "failing-registration.pid"
+    attempted = threading.Event()
+    release = threading.Event()
+
+    def failing_wait(_pid_file: Path, **_: object) -> int:
+        """Hold the worker, then fail without recording a descendant."""
+        attempted.set()
+        release.wait(timeout=10)
+        message = "the descendant was not recorded"
+        raise AssertionError(message)
+
+    monkeypatch.setattr(descendant_support, "wait_for_pid_file", failing_wait)
+    opened: list[int] = []
+    monkeypatch.setattr(os, "pidfd_open", _first_open_refused(opened))
+    handles: list[RunningCommand] = []
+    with ExternalWatchdog(60.0, context="failing registration") as guard:
+
+        async def run_case() -> None:
+            """Cancel readiness while the worker is about to fail."""
+            watch = _make_watch(
+                pid_file,
+                guard,
+                handles,
+                "failing registration",
+            )
+            await _cancel_at_barrier(watch, attempted, release)
+
+        asyncio.run(run_case())

@@ -252,12 +252,13 @@ async def _finish_cancelled_registration(
     """Join a cancelled registration worker; report whether to keep protection."""
     try:
         await _await_shielded(worker, None)
-    except ExternalCleanupUnavailableError:
+    except BaseException:  # ruff: ignore[blind-except] - cleanup runs before the failure is replaced
+        # Any worker failure may hide a descendant the worker never registered.
+        # A reclaim-enabled watch must confirm the parent's cleanup before the
+        # caller's cancellation may let the ownership context terminate it.
         if not watch.reclaim:
             return False
         await _reclaim_descendant(watch)
-    except BaseException:  # ruff: ignore[blind-except] - the cancellation replaces this failure
-        return False
     return False
 
 

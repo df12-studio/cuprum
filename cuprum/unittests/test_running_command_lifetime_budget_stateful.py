@@ -208,6 +208,14 @@ class _CompositionMachine(RuleBasedStateMachine):
         )
 
     @invariant()
+    def a_finished_run_joins_its_tasks(self) -> None:
+        """Check a completed composition leaves no task live."""
+        if not self.completed:
+            return
+        pending = [task for task in asyncio.all_tasks(self.loop) if not task.done()]
+        assert not pending, f"a completed composition left tasks pending: {pending!r}"
+
+    @invariant()
     def a_finished_run_settles_the_child(self) -> None:
         """Check the ownership context stops the child on every path."""
         if self.completed:
