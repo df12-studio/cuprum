@@ -265,7 +265,7 @@ def test_df12_diagnostic_and_make_failure_propagate(tmp_path: pathlib.Path) -> N
     assert pathlib.Path(sys.executable).resolve() == before
 
 
-@pytest.mark.timeout(_DF12_TIMEOUT_S)
+@pytest.mark.timeout(_PYLINT_TIMEOUT_S)
 @pytest.mark.parametrize(
     "jobs", [1, 2, 0], ids=["one-worker", "two-workers", "all-cores"]
 )
