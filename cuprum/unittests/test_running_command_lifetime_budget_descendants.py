@@ -12,11 +12,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 import signal
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - fixed argv starts a controlled sleeper.
 import sys
 import time
 import typing as typ
+from pathlib import Path
 
 import pytest
 
@@ -40,6 +42,7 @@ from tests.helpers.lifetime_cleanup import (
     pidfds_available,
 )
 from tests.helpers.live_byte_support import has_ended, wait_ended
+from tests.helpers.process_exit import ExitObservation, observe_exit
 from tests.helpers.timeouts import (
     pipe_holding_child_argv,
     process_is_running,
@@ -48,7 +51,6 @@ from tests.helpers.timeouts import (
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    from pathlib import Path
 
     from cuprum._process_handle.state import RunningCommand
 
@@ -93,6 +95,7 @@ def test_inherit_expiry_leaves_a_pipe_holding_descendant(tmp_path: Path) -> None
                             context="INHERIT",
                             handles=handles,
                             descendants=[],
+                            descendant_starts=[],
                             reclaim=True,
                         )
                     ),
@@ -151,6 +154,7 @@ def test_own_group_expiry_reclaims_a_pipe_holding_descendant(
                             context="OWN_GROUP",
                             handles=handles,
                             descendants=[],
+                            descendant_starts=[],
                             reclaim=False,
                         )
                     ),
@@ -179,6 +183,7 @@ class _DescendantWatch(typ.NamedTuple):
     context: str
     handles: list[RunningCommand]
     descendants: list[int]
+    descendant_starts: list[str | None]
     reclaim: bool
 
 
@@ -206,6 +211,7 @@ def _record_descendant(
             context=f"{watch.context} descendant",
         )
         watch.descendants.append(descendant)
+        watch.descendant_starts.append(_process_start_time(descendant))
         watch.guard.record(descendant, owned=False)
 
     async def ready() -> None:
@@ -235,6 +241,23 @@ def _wait_for_marker(marker: Path, *, seconds: float) -> bool:
     return marker.exists()
 
 
+async def _await_shielded[T](
+    task: asyncio.Task[T],
+    cancellation: asyncio.CancelledError | None,
+) -> tuple[T, asyncio.CancelledError | None]:
+    """Wait for *task* through caller cancellation, retaining its first request."""
+    try:
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError as exc:
+                cancellation = cancellation or exc
+        return task.result(), cancellation
+    finally:
+        if not task.done():
+            task.cancel()
+
+
 async def _await_reclaim(
     ack: Path,
     cancellation: asyncio.CancelledError | None,
@@ -255,30 +278,44 @@ async def _await_reclaim(
     waiter = asyncio.ensure_future(
         asyncio.to_thread(_wait_for_marker, ack, seconds=15.0)
     )
+    observed, cancellation = await _await_shielded(waiter, cancellation)
+    return bool(observed), cancellation
+
+
+def _process_start_time(pid: int) -> str | None:
+    """Return the procfs start time for *pid*, or ``None`` if unreadable."""
     try:
-        while not waiter.done():
-            try:
-                await asyncio.shield(waiter)
-            except asyncio.CancelledError as exc:
-                cancellation = cancellation or exc
-        return bool(waiter.result()), cancellation
-    finally:
-        if not waiter.done():
-            waiter.cancel()
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    end = stat.rfind(")")
+    if end == -1:
+        return None
+    fields = stat[end + 1 :].split()
+    return fields[19] if len(fields) > 19 else None
 
 
 def _kill_retried_descendant(watch: _DescendantWatch) -> bool:
-    """Retry a retained pidfd for the descendant after a missing ack."""
+    """Retry an identity-verified pidfd for the descendant after a missing ack."""
     if not watch.descendants:
         return False
     descendant = watch.descendants[-1]
+    start = watch.descendant_starts[-1] if watch.descendant_starts else None
+    if start is None:
+        return False
     if has_ended(descendant, timeout=1.0):
         return True
     try:
-        watch.guard.record(descendant, owned=False)
-    except ExternalCleanupUnavailableError:
+        pidfd = os.pidfd_open(descendant)
+    except OSError:
         return False
-    watch.guard.kill(descendant)
+    try:
+        if _process_start_time(descendant) != start:
+            # The original PID holder is gone; never signal a replacement.
+            return has_ended(descendant, timeout=1.0)
+        signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+    finally:
+        os.close(pidfd)
     return wait_ended(descendant, 5.0)
 
 
@@ -300,7 +337,10 @@ async def _reclaim_descendant(watch: _DescendantWatch) -> None:
         await watch.handles[0].signal(signal.SIGUSR1)
     acknowledged, cancellation = await _await_reclaim(ack, None)
     if not acknowledged:
-        acknowledged = await asyncio.to_thread(_kill_retried_descendant, watch)
+        worker = asyncio.ensure_future(
+            asyncio.to_thread(_kill_retried_descendant, watch)
+        )
+        acknowledged, cancellation = await _await_shielded(worker, cancellation)
     assert acknowledged, (
         f"the direct child did not acknowledge the reclaim at {ack}, and no "
         "identity-safe handle could be retained for the descendant"
@@ -358,14 +398,22 @@ def test_the_reclaim_acknowledgement_survives_cancellation(tmp_path: Path) -> No
     asyncio.run(run_case())
 
 
+class _NoopHandle:
+    """Handle double whose reclaim request is never acknowledged."""
+
+    async def signal(self, _signal_number: int) -> None:
+        """Accept the request without writing an acknowledgement."""
+        await asyncio.sleep(0)
+
+
 def test_a_missing_ack_falls_back_to_a_retained_pidfd(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A parent that never acknowledges leaves the pidfd retry to clean up."""
     monkeypatch.setattr(
-        "cuprum.unittests.test_running_command_lifetime_budget_descendants"
-        "._wait_for_marker",
+        sys.modules[__name__],
+        "_wait_for_marker",
         lambda *_args, **_kwargs: False,
     )
     with subprocess.Popen(
@@ -375,20 +423,13 @@ def test_a_missing_ack_falls_back_to_a_retained_pidfd(
     ) as child:
         try:
             with ExternalWatchdog(30.0, context="retried descendant") as guard:
-
-                class _NoopHandle:
-                    """Handle double whose reclaim request is never acknowledged."""
-
-                    async def signal(self, _signal_number: int) -> None:
-                        """Accept the request without writing an acknowledgement."""
-                        await asyncio.sleep(0)
-
                 watch = _DescendantWatch(
                     pid_file=tmp_path / "missing.pid",
                     guard=guard,
                     context="retried",
                     handles=[typ.cast("RunningCommand", _NoopHandle())],
                     descendants=[child.pid],
+                    descendant_starts=[_process_start_time(child.pid)],
                     reclaim=True,
                 )
                 asyncio.run(_reclaim_descendant(watch))
@@ -398,3 +439,80 @@ def test_a_missing_ack_falls_back_to_a_retained_pidfd(
         finally:
             if child.poll() is None:
                 child.kill()
+
+
+def test_the_fallback_refuses_a_pid_whose_start_time_changed(
+    tmp_path: Path,
+) -> None:
+    """A fresh pidfd is not signalled when the PID no longer matches its start."""
+    with subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    ) as child:
+        try:
+            with ExternalWatchdog(30.0, context="changed start") as guard:
+                watch = _DescendantWatch(
+                    pid_file=tmp_path / "missing.pid",
+                    guard=guard,
+                    context="changed",
+                    handles=[],
+                    descendants=[child.pid],
+                    descendant_starts=["not-the-recorded-start"],
+                    reclaim=True,
+                )
+                assert not _kill_retried_descendant(watch), (
+                    "the fallback must refuse an unverified PID"
+                )
+                assert observe_exit(child.pid, timeout=5.0) is (
+                    ExitObservation.RUNNING
+                ), "an unverified PID must never be signalled"
+        finally:
+            if child.poll() is None:
+                child.kill()
+
+
+def test_the_fallback_cleanup_survives_cancellation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A cancellation cannot abandon the fallback worker before it finishes."""
+    monkeypatch.setattr(
+        sys.modules[__name__],
+        "_wait_for_marker",
+        lambda *_args, **_kwargs: False,
+    )
+    completed: list[bool] = []
+
+    def slow_cleanup(_watch: _DescendantWatch) -> bool:
+        """Hold the fallback open long enough for the cancellation to land."""
+        time.sleep(0.2)
+        completed.append(True)
+        return True
+
+    monkeypatch.setattr(
+        sys.modules[__name__],
+        "_kill_retried_descendant",
+        slow_cleanup,
+    )
+
+    async def run_case() -> None:
+        """Cancel the reclaim while the fallback worker is still running."""
+        watch = _DescendantWatch(
+            pid_file=tmp_path / "missing.pid",
+            guard=typ.cast("ExternalWatchdog", object()),
+            context="cancelled fallback",
+            handles=[typ.cast("RunningCommand", _NoopHandle())],
+            descendants=[],
+            descendant_starts=[],
+            reclaim=True,
+        )
+        task = asyncio.create_task(_reclaim_descendant(watch))
+        await asyncio.sleep(0.05)
+        task.cancel("caller cancel")
+        with pytest.raises(asyncio.CancelledError) as raised:
+            await task
+        assert completed == [True], "the fallback worker must finish"
+        assert raised.value.args == ("caller cancel",)
+
+    asyncio.run(run_case())

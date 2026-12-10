@@ -151,21 +151,39 @@ def test_the_published_recipe_keeps_a_teardown_cancellation_as_the_block_error(
     asyncio.run(run_case())
 
 
-def test_an_observer_cancellation_survives_the_watchdog_expiry() -> None:
-    """A cancellation the observer requested outranks a later watchdog expiry."""
+def _cancel_observer(_handle: RunningCommand) -> None:
+    """Cancel this task and leave the cancellation pending."""
+    current = asyncio.current_task()
+    assert current is not None
+    current.cancel("observer cancel")
+
+
+def _cancel_and_raise_observer(_handle: RunningCommand) -> None:
+    """Cancel this task, then raise the observer failure."""
+    current = asyncio.current_task()
+    assert current is not None
+    current.cancel("observer cancel")
+    message = "observer failed"
+    raise RuntimeError(message)
+
+
+@pytest.mark.parametrize(
+    "observer",
+    [
+        pytest.param(_cancel_observer, id="cancel-only"),
+        pytest.param(_cancel_and_raise_observer, id="cancel-and-raise"),
+    ],
+)
+def test_an_observer_cancellation_survives_the_start(
+    observer: cabc.Callable[[RunningCommand], None],
+) -> None:
+    """A requested cancellation outranks expiry and the observer's own failure."""
     process = _StubProcess()
 
     async def run_case() -> None:
         """Cancel the caller from the observer, then let the budget expire."""
         with loop_task_exception_recorder() as loop_messages:
             handle = _handle(process)
-
-            def observer(_handle: RunningCommand) -> None:
-                """Cancel this task and leave the cancellation pending."""
-                current = asyncio.current_task()
-                assert current is not None
-                current.cancel("observer cancel")
-
             launched = asyncio.create_task(
                 _run_bounded(
                     _Launch(
@@ -181,41 +199,6 @@ def test_an_observer_cancellation_survives_the_watchdog_expiry() -> None:
                 await asyncio.wait_for(launched, timeout=2.0)
             assert raised.value.args == ("observer cancel",)
             assert handle.result is not None
-            assert_owned_cleanup(loop_messages)
-
-    asyncio.run(run_case())
-
-
-def test_an_observer_that_cancels_then_raises_preserves_the_cancellation() -> None:
-    """A cancellation the observer requests outranks its own failure."""
-    process = _StubProcess()
-
-    async def run_case() -> None:
-        """Cancel the launched task from the observer, then raise."""
-        with loop_task_exception_recorder() as loop_messages:
-            handle = _handle(process, _StubRunConfig(grace=0.1))
-
-            def observer(_handle: RunningCommand) -> None:
-                """Cancel this task, then raise the observer failure."""
-                current = asyncio.current_task()
-                assert current is not None
-                current.cancel("observer cancel")
-                message = "observer failed"
-                raise RuntimeError(message)
-
-            launched = asyncio.create_task(
-                _start_launch(
-                    _Launch(
-                        typ.cast("SafeCmd", _StubCommand(handle)),
-                        ExecutionContext(cancel_grace=0.1),
-                        observer,
-                    )
-                )
-            )
-            with pytest.raises(asyncio.CancelledError) as raised:
-                await asyncio.wait_for(launched, timeout=2.0)
-            assert raised.value.args == ("observer cancel",)
-            assert handle.result is not None, "the child must still be settled"
             assert_owned_cleanup(loop_messages)
 
     asyncio.run(run_case())

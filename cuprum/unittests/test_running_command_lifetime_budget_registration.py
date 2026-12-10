@@ -138,9 +138,7 @@ def test_a_failed_inherit_descendant_registration_reclaims_it(
         return descriptor
 
     monkeypatch.setattr(os, "pidfd_open", first_only)
-    with ExternalWatchdog(
-        _EXTERNAL_BOUND_S + reclaim_delay + 5, context="failed INHERIT"
-    ) as guard:
+    with ExternalWatchdog(45.0, context="failed INHERIT") as guard:
 
         async def run_case() -> None:
             """Fail descendant registration and inspect the reclaimed child."""
@@ -165,6 +163,7 @@ def test_a_failed_inherit_descendant_registration_reclaims_it(
                                 context="INHERIT",
                                 handles=handles,
                                 descendants=[],
+                                descendant_starts=[],
                                 reclaim=True,
                             )
                         ),
@@ -233,6 +232,7 @@ def test_a_failed_descendant_registration_settles_the_owned_group(
                                 context="OWN_GROUP",
                                 handles=handles,
                                 descendants=[],
+                                descendant_starts=[],
                                 reclaim=False,
                             )
                         ),
