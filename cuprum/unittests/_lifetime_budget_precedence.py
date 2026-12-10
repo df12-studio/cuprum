@@ -1,6 +1,6 @@
 """Outcome ranking for the lifetime-budget recipe.
 
-ADR-032 ranks a caller cancellation, the lifetime expiry, a block error, and
+ADR-033 ranks a caller cancellation, the lifetime expiry, a block error, and
 any other watchdog failure. These helpers decide that ranking and classify a
 ``CancelledError`` that escaped the owned scope, so the race and the published
 composition apply one policy.
@@ -58,7 +58,7 @@ def _raise_for_outcome(
     block_error: BaseException | None,
     watchdog_failure: BaseException | None,
 ) -> None:
-    """Apply ADR-032's precedence to a finished bounded run.
+    """Apply ADR-033's precedence to a finished bounded run.
 
     A cancellation always wins because it is a request that the task stop, not
     a result to report. The lifetime expiry outranks the block's own error so a
@@ -104,3 +104,45 @@ def _raise_expiry(
     if block_error is not None:
         raise expiry from block_error
     raise expiry
+
+
+def _select_teardown_error(
+    block_error: BaseException | None,
+    teardown_error: BaseException,
+    *,
+    interaction_ended_cancelled: bool,
+) -> BaseException:
+    """Select the block error a context-exit failure leaves.
+
+    Returns
+    -------
+    BaseException
+        The teardown failure when no block error exists, or when the block
+        error is only the interaction's own cancellation. A real block failure
+        keeps its place, because it outranks the teardown failure.
+    """
+    if block_error is None or interaction_ended_cancelled:
+        return teardown_error
+    return block_error
+
+
+def _select_independent_cancellation(
+    block_error: BaseException | None,
+    *,
+    kept: bool,
+    cancelled_by_composition: bool,
+    ended_cancelled: bool,
+) -> BaseException | None:
+    """Rank an interaction that ended as cancelled on its own.
+
+    Returns
+    -------
+    BaseException | None
+        A fresh ``CancelledError`` when the interaction was kept, the
+        composition did not cancel it, it ended cancelled, and no block error
+        exists; otherwise *block_error* unchanged.
+    """
+    independent = kept and not cancelled_by_composition and ended_cancelled
+    if independent and block_error is None:
+        return asyncio.CancelledError()
+    return block_error

@@ -21,6 +21,8 @@ from cuprum.unittests._lifetime_budget_join import (
 from cuprum.unittests._lifetime_budget_precedence import (
     _interaction_error_outranks,
     _scope_cancellation,
+    _select_independent_cancellation,
+    _select_teardown_error,
 )
 
 if typ.TYPE_CHECKING:
@@ -249,8 +251,11 @@ async def _race_scope[T](
         # A teardown failure outranks an interaction that ended as cancelled,
         # in either ordering. A caller cancellation is recorded separately and
         # still takes precedence over both.
-        if block_error is None or _ended_cancelled(interaction):
-            block_error = exc
+        block_error = _select_teardown_error(
+            block_error,
+            exc,
+            interaction_ended_cancelled=_ended_cancelled(interaction),
+        )
         interaction_cancelled = _cancel_unless_already(
             interaction, cancelled=interaction_cancelled
         )
@@ -289,13 +294,12 @@ async def _race_interaction[T](
     # cancelled. That is an outcome, not a successful value, so it becomes the
     # block error and is ranked by the documented precedence. It never
     # displaces a recorded caller cancellation or a context-exit failure.
-    independent_cancel = (
-        scope.keep_interaction
-        and not scope.interaction_cancelled
-        and _ended_cancelled(scope.interaction)
+    block_error = _select_independent_cancellation(
+        block_error,
+        kept=scope.keep_interaction,
+        cancelled_by_composition=scope.interaction_cancelled,
+        ended_cancelled=_ended_cancelled(scope.interaction),
     )
-    if independent_cancel and block_error is None:
-        block_error = asyncio.CancelledError()
     value = scope.value
     if value is None:
         value = reaped

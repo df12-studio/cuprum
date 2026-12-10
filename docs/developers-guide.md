@@ -11092,7 +11092,7 @@ watchdog's `_remaining_budget`, `_wait_within_budget`, and `_start_watchdog`,
 which read the budget when the watchdog coroutine starts, and `_run_watchdog`).
 The start path and its `_run_bounded` wrapper live in
 `_lifetime_budget_launch_support.py`; the shield-retry joins and cancellation
-accounting in `_lifetime_budget_join.py`; the ADR-032 outcome ranking in
+accounting in `_lifetime_budget_join.py`; the ADR-033 outcome ranking in
 `_lifetime_budget_precedence.py`; and the race orchestration in
 `_lifetime_budget_race.py`. The process-level guard lives in
 `tests/helpers/lifetime_cleanup.py`, which owns `ExternalWatchdog`. A parent
@@ -11104,14 +11104,39 @@ and `loop_task_exception_recorder`. The guard requires identity-safe pidfds: it
 refuses to start without them, and it fails while recording a live child whose
 handle cannot be opened, so the started child is settled through its ownership
 context rather than left to a body that may never reach a context exit. The
-real-child cases skip where pidfds are absent. The real-child recipe and
-compatibility cases live in `test_running_command_lifetime_budget.py`; the
-deterministic race outcomes in
+real-child cases skip where pidfds are absent.
+
+The launch boundary samples two things before anything can observe it.
+`_run_bounded` reads the spawn-inclusive deadline before `start()`, so
+admission, spawn, the start event, and task attachment all spend the budget.
+`_start_launch_with_baseline` reads `Task.cancelling()` after `start()` returns
+and before the start observer runs, so a cancellation the observer requests is
+recognized as the caller's rather than mistaken for history. If the observer
+raises, `_settle_observer_failure` settles the started handle through
+`__aexit__` and joins that teardown through cancellation with the same
+baseline; a cancellation delivered during teardown outranks the observer's
+failure.
+
+The composition's properties are tested at two levels. `_raise_for_outcome` is
+enumerated with Hypothesis over cancellation, expiry, block, teardown, and
+watchdog outcomes in `test_running_command_lifetime_budget_precedence.py`;
+`_select_teardown_error` and `_select_independent_cancellation` in
+`test_running_command_lifetime_budget_selection.py`. A stateful machine in
+`test_running_command_lifetime_budget_stateful.py` draws the orderings of
+arming, completion, failure, self-cancellation, watchdog expiry, and caller
+cancellation, and checks the ranked outcome, a single composition cancellation,
+a settled child, and no pending tasks.
+
+The real-child recipe and compatibility cases live in
+`test_running_command_lifetime_budget.py`; the deterministic race outcomes in
 `test_running_command_lifetime_budget_doubles.py`; the cancellation orderings in
 `test_running_command_lifetime_budget_cancellation.py`; the injected stop and
 settlement failures in `test_running_command_lifetime_budget_failures.py`; the
-deadline-origin cases in `test_running_command_lifetime_budget_clock.py`; and
-the guard's own behaviour in `test_lifetime_cleanup.py`.
+deadline-origin cases in `test_running_command_lifetime_budget_clock.py`; the
+reclaim cancellation barriers in
+`test_running_command_lifetime_budget_reclaim_cancellation.py`; the selection
+properties in `test_running_command_lifetime_budget_selection.py`; and the
+guard's own behaviour in `test_lifetime_cleanup.py`.
 `test_async_timeout_docs.py` pins the published wording.
 
 See [Cuprum design](cuprum-design.md) §13.10, including §13.10.8 for the

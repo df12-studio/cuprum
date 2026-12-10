@@ -89,7 +89,7 @@ def test_a_settlement_failure_is_ranked_below_the_block_error() -> None:
     """A non-expiry watchdog failure never displaces the block's own error.
 
     The settlement's reap raises, so the watchdog fails with that error. The
-    interaction fails first with its own; ADR-032 ranks the block error above
+    interaction fails first with its own; ADR-033 ranks the block error above
     any watchdog failure that is not the lifetime expiry.
     """
     process = _FailingReapProcess()

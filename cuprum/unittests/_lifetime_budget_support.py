@@ -15,7 +15,7 @@ in :mod:`cuprum.unittests._lifetime_budget_precedence`. The façade re-exports
 the helpers the recipe's cases import.
 
 The recipe adds no runtime API. Its only dependencies are the handle
-guarantees stated in ADR-032: one shared settlement, per-caller deadlines,
+guarantees stated in ADR-033: one shared settlement, per-caller deadlines,
 settlement surviving a cancelled waiter, and a recorded result that stays
 readable after expiry.
 """

@@ -313,12 +313,12 @@ def test_users_guide_documents_timeout_metrics(
 def test_users_guide_documents_owned_handle_lifetime_budget(
     users_lifetime_section: str, term: str
 ) -> None:
-    """The recipe must state its deadline origin, observation, and limits.
+    """The recipe's wording must name its deadline origin, observation, limits.
 
-    The budget is only meaningful if readers learn that it is sampled before
-    ``start()``, that it is enforced by one named watchdog wait, that expiry is
-    observed as ``terminal_outcome`` rather than a ``timeout`` event, and that
-    containment and overshoot qualify the promise.
+    This is wording-only coverage: a listed term can remain while the claim it
+    stands for becomes false. The executable recipe in
+    `test_running_command_lifetime_budget_observers.py` proves the published
+    code runs; this case only checks that the guide names each term.
     """
     assert_documents(users_lifetime_section, term)
 
@@ -339,9 +339,44 @@ def test_users_guide_documents_owned_handle_lifetime_budget(
         "start(lifetime=...)",
     ],
 )
-def test_adr_032_documents_the_lifetime_budget_contract(term: str) -> None:
-    """ADR-033 must record the deadline, observation, limits, and rejections."""
+def test_adr_033_documents_the_lifetime_budget_contract(term: str) -> None:
+    """ADR-033's wording must name the deadline, limits, and rejections.
+
+    This is wording-only coverage. The structure and accepted status are
+    checked separately by `test_adr_033_keeps_its_decision_structure`.
+    """
     assert_documents(read_doc(_ADR_033), term)
+
+
+def test_adr_033_keeps_its_decision_structure() -> None:
+    """ADR-033 must keep its decision sections, their order, and its status."""
+    document = read_doc(_ADR_033)
+    headings = [
+        line.lstrip("#").strip()
+        for line in document.splitlines()
+        if line.startswith("##")
+    ]
+    required = [
+        "Status",
+        "Context and problem statement",
+        "Decision",
+        "Deadline origin",
+        "The watchdog",
+        "Observation rules",
+        "Precedence",
+        "Overshoot and containment",
+        "Consequences",
+        "Rejected options",
+    ]
+    missing = [heading for heading in required if heading not in headings]
+    assert not missing, f"ADR-033 must keep its decision structure; missing {missing}"
+    positions = [headings.index(heading) for heading in required]
+    assert positions == sorted(positions), (
+        "ADR-033's decision sections must keep their documented order"
+    )
+    assert "Accepted on 2026-12-04" in document, (
+        "ADR-033 must record its accepted status"
+    )
 
 
 @pytest.mark.parametrize(
