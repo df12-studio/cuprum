@@ -231,6 +231,17 @@ def _reclaim_marker(pid_file: Path) -> Path:
     return pid_file.with_name(pid_file.name + ".reclaimed")
 
 
+def _reclaim_control(pid_file: Path) -> Path:
+    """Return the control file the pipe-holding child polls for a reclaim."""
+    return pid_file.with_name(pid_file.name + ".reclaim")
+
+
+def _request_reclaim(pid_file: Path) -> None:
+    """Ask the pipe-holding child to reclaim through its control file."""
+    with contextlib.suppress(OSError):
+        _reclaim_control(pid_file).write_text("reclaim", encoding="utf-8")
+
+
 def _wait_for_marker(marker: Path, *, seconds: float) -> bool:
     """Wait up to *seconds* for *marker*, reporting whether it appeared."""
     deadline = time.monotonic() + seconds
@@ -335,6 +346,7 @@ async def _reclaim_descendant(watch: _DescendantWatch) -> None:
     if not watch.handles:
         return
     ack = _reclaim_marker(watch.pid_file)
+    await asyncio.to_thread(_request_reclaim, watch.pid_file)
     with contextlib.suppress(SignalAfterExitError):
         await watch.handles[0].signal(signal.SIGUSR1)
     acknowledged, cancellation = await _await_reclaim(ack, None)
@@ -523,5 +535,45 @@ def test_the_fallback_cleanup_survives_cancellation(
             await task
         assert completed == [True], "the fallback worker must finish"
         assert raised.value.args == ("caller cancel",)
+
+    asyncio.run(run_case())
+
+
+def test_the_control_file_reclaims_without_a_signal(tmp_path: Path) -> None:
+    """The control file reclaims through the parent when no signal is delivered."""
+    pid_file = tmp_path / "control.pid"
+
+    async def run_case() -> None:
+        """Reclaim through the control file with a handle that sends no signal."""
+        handle = await _PYTHON(*pipe_holding_child_argv(pid_file)).start(
+            context=ExecutionContext(cancel_grace=_GRACE_S)
+        )
+        try:
+            descendant = wait_for_pid_file(
+                pid_file,
+                seconds=10,
+                context="control file",
+            )
+            with ExternalWatchdog(30.0, context="control file") as guard:
+                watch = _DescendantWatch(
+                    pid_file=pid_file,
+                    guard=guard,
+                    context="control",
+                    handles=[typ.cast("RunningCommand", _NoopHandle())],
+                    descendants=[],
+                    descendant_starts=[],
+                    reclaim=True,
+                )
+                await _reclaim_descendant(watch)
+            assert _reclaim_marker(pid_file).exists(), (
+                "the parent must acknowledge the control-file reclaim"
+            )
+            assert wait_ended(descendant, 5.0), (
+                "the parent must kill and reap its descendant"
+            )
+        finally:
+            if handle.result is None:
+                await handle.kill()
+            await handle.__aexit__(None, None, None)
 
     asyncio.run(run_case())

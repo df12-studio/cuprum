@@ -21,6 +21,11 @@ import typing as typ
 
 import pytest
 
+from tests.helpers.pipe_holding_child_support import (
+    PIPE_HOLDING_GRANDCHILD_SOURCE,
+    PIPE_HOLDING_PARENT_SOURCE,
+)
+
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from pathlib import Path
@@ -134,60 +139,6 @@ def python_interpreter() -> str:
     return str(sys.executable)
 
 
-# The grandchild inherits its parent's stdout and stderr, so it holds the write
-# ends of the run's pipes. It ignores SIGTERM, so only a SIGKILL — to it, or to
-# a process group containing it — can end it. It writes its pid only after
-# installing its handler, so the pid file's arrival is itself the proof that the
-# grandchild is genuinely immune rather than mid-start-up. The pid is staged and
-# then renamed into place, so a reader polling for that file can never catch it
-# half-written: the expected name appears only once the whole pid is on disk.
-_GRANDCHILD_SOURCE = "; ".join((
-    "import os, pathlib, signal, sys, time",
-    "signal.signal(signal.SIGTERM, signal.SIG_IGN)",
-    "target = pathlib.Path(sys.argv[1])",
-    "staged = target.parent / (target.name + '.part')",
-    "staged.write_text(str(os.getpid()))",
-    "os.replace(staged, target)",
-    f"time.sleep({_BLOCK_SECONDS})",
-))
-
-# The parent spawns the grandchild and then blocks. It passes its own stdout
-# and stderr straight through, which is what leaves the grandchild holding the
-# pipe after the parent is gone. SIGUSR1 is a reclaim request for the case
-# where the test cannot retain an identity-safe handle for the grandchild: the
-# parent is the grandchild's own parent, so it can kill and reap it without any
-# recycled-PID risk. The handler is installed and the signal blocked before the
-# spawn, so a request cannot arrive before the Popen it must reclaim exists;
-# the acknowledgement file is written only after the reap, so the caller can
-# wait for it before terminating the parent.
-_PARENT_SOURCE = "\n".join((
-    "import os, pathlib, signal, subprocess, sys, time",
-    "",
-    "holder = []",
-    "",
-    "def _reclaim(*_args):",
-    "    delay = float(os.environ.get('CUPRUM_RECLAIM_DELAY', '0'))",
-    "    if delay > 0:",
-    "        time.sleep(delay)",
-    "    child = holder[0] if holder else None",
-    "    if child is not None:",
-    "        if child.poll() is None:",
-    "            child.kill()",
-    "        child.wait()",
-    "    ack = pathlib.Path(sys.argv[2] + '.reclaimed')",
-    "    staged = ack.parent / (ack.name + '.part')",
-    "    staged.write_text('reclaimed')",
-    "    os.replace(staged, ack)",
-    "    os._exit(0)",
-    "",
-    "signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGUSR1})",
-    "signal.signal(signal.SIGUSR1, _reclaim)",
-    "holder.append(subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2]]))",
-    "signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGUSR1})",
-    f"time.sleep({_BLOCK_SECONDS})",
-))
-
-
 def pipe_holding_child_argv(
     pid_file: Path,
 ) -> tuple[str, ...]:
@@ -195,8 +146,10 @@ def pipe_holding_child_argv(
 
     The child spawns a grandchild that inherits the run's stdout and stderr and
     ignores ``SIGTERM``, so the grandchild owns the write ends of those pipes
-    and no signal aimed at the direct child can dislodge it. ``SIGUSR1`` asks
-    the child to kill and reap the grandchild before exiting; it writes
+    and no signal aimed at the direct child can dislodge it. ``SIGUSR1`` or a
+    ``<pid_file>.reclaim`` control file asks the child to kill and reap the
+    grandchild before exiting; the control file keeps that route available
+    when signal delivery or pidfd acquisition fails. It writes
     ``<pid_file>.reclaimed`` only after the reap, giving a caller that lost its
     identity-safe handle a parentage-based reclaim path with an acknowledgement
     it can wait for.
@@ -214,8 +167,8 @@ def pipe_holding_child_argv(
     """
     return (
         "-c",
-        _PARENT_SOURCE,
-        _GRANDCHILD_SOURCE,
+        PIPE_HOLDING_PARENT_SOURCE,
+        PIPE_HOLDING_GRANDCHILD_SOURCE,
         str(pid_file),
     )
 
@@ -299,7 +252,7 @@ def descendant_then_exit_argv(
     return (
         "-c",
         "\n".join(lines),
-        _GRANDCHILD_SOURCE,
+        PIPE_HOLDING_GRANDCHILD_SOURCE,
         str(pid_file),
         str(exit_code),
     )
