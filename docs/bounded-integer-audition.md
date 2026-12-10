@@ -277,8 +277,8 @@ matching the companion.
 
 The two workloads enforce different policies. Wireframe clamps an unsigned
 configuration value and never reports a rejection. Cuprum's `BufferSize`
-rejects signed input and distinguishes non-positive input, conversion overflow,
-and values above the 1 GiB cap.
+accepts a signed `i64` but rejects non-positive values; it distinguishes that
+rejection from conversion overflow and from values above the 1 GiB cap.
 
 _Table 5: Policy fit by workload._
 
