@@ -35,7 +35,6 @@ from cuprum.unittests.test_running_command_lifetime_budget import (
     _context,
 )
 from tests.helpers.lifetime_cleanup import (
-    ExternalCleanupUnavailableError,
     ExternalWatchdog,
     ReclaimUnconfirmedError,
     pidfds_available,
@@ -234,7 +233,11 @@ def _record_descendant(
             reclaiming = watch.reclaim
             reclaiming = await _finish_cancelled_registration(watch, worker)
             raise
-        except ExternalCleanupUnavailableError:
+        except BaseException:
+            # Any worker failure may hide a descendant the worker never
+            # registered; confirm the parent's cleanup before the ownership
+            # context terminates it. The original failure is re-raised once
+            # the reclaim is confirmed.
             reclaiming = watch.reclaim
             if watch.reclaim:
                 await _reclaim_descendant(watch)
