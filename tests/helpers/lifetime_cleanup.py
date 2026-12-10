@@ -44,6 +44,13 @@ from tests.helpers.timeouts import pending_tasks, process_is_running
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import types
+    from pathlib import Path
+
+
+_RECLAIM_GRACE_S = 60.0
+"""How long the guard waits for a parent's reclaim acknowledgement before
+ treating it as a survivor. The parent is the only identity-safe route to its
+ descendant, so killing it early can strand that descendant."""
 
 
 class ExternalCleanupUnavailableError(RuntimeError):
@@ -84,6 +91,7 @@ class ExternalWatchdog:
         self._context = context
         self._pids: dict[int, bool] = {}
         self._pidfds: dict[int, int] = {}
+        self._reclaim_acks: dict[int, Path] = {}
         self._lock = threading.Lock()
         self._expired = threading.Event()
         self._snapshot_done = threading.Event()
@@ -155,6 +163,28 @@ class ExternalWatchdog:
         if expired:
             self.kill(pid)
 
+    def expect_reclaim(self, pid: int, ack: Path) -> None:
+        """Wait for *ack* before treating *pid* as a recorded survivor.
+
+        The guard must not kill a parent that is still reclaiming its own
+        descendant: doing so removes the only identity-safe route to it.
+        """
+        with self._lock:
+            self._reclaim_acks[pid] = ack
+
+    def _wait_for_reclaim(self, pid: int) -> bool:
+        """Wait for a pending reclaim acknowledgement, reporting whether it came."""
+        with self._lock:
+            ack = self._reclaim_acks.get(pid)
+        if ack is None:
+            return False
+        deadline = time.monotonic() + _RECLAIM_GRACE_S
+        while time.monotonic() < deadline:
+            if ack.exists():
+                return True
+            time.sleep(0.02)
+        return ack.exists()
+
     def __exit__(
         self,
         exc_type: type[BaseException] | None,
@@ -200,6 +230,8 @@ class ExternalWatchdog:
             ``True`` when a directly owned child has disappeared, or an
             orphaned descendant has ended (a zombie counts as ended).
         """
+        if self._wait_for_reclaim(pid):
+            return _wait_for_process_death(pid, seconds=5.0)
         with self._lock:
             owned = self._pids.get(pid, True)
         if owned:
@@ -233,6 +265,9 @@ class ExternalWatchdog:
             recycled and signalling the replacement process is worse than
             leaving cleanup unperformed.
         """
+        if self._wait_for_reclaim(pid):
+            # The parent completed its own descendant reclaim. Never signal it.
+            return True
         with self._lock:
             pidfd = self._pidfds.get(pid)
         if pidfd is None:

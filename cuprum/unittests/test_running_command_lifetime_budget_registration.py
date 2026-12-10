@@ -36,6 +36,7 @@ from cuprum.unittests.test_running_command_lifetime_budget_cancellation import (
 )
 from cuprum.unittests.test_running_command_lifetime_budget_descendants import (
     _DescendantWatch,
+    _reclaim_marker,
     _record_descendant,
     _recording_observer,
     _wait_for_descendant,
@@ -48,6 +49,7 @@ from tests.helpers.lifetime_cleanup import (
     loop_task_exception_recorder,
     pidfds_available,
 )
+from tests.helpers.live_byte_support import wait_ended
 from tests.helpers.timeouts import (
     pipe_holding_child_argv,
     wait_for_pid_file,
@@ -196,6 +198,72 @@ def test_a_failed_inherit_descendant_registration_reclaims_it(
                 assert_owned_cleanup(loop_messages)
 
         asyncio.run(run_case())
+
+
+def test_guard_expiry_waits_for_a_pending_reclaim(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The guard does not kill a parent that is still reclaiming its descendant."""
+    pid_file = tmp_path / "guard-reclaim.pid"
+    real_open = os.pidfd_open
+    opened: list[int] = []
+
+    def first_only(pid: int, *flags: int) -> int:
+        """Admit one registration handle, then refuse the next."""
+        if flags:
+            return int(real_open(pid, *flags))
+        if opened:
+            raise OSError(errno.EMFILE, "too many open files")
+        descriptor = int(real_open(pid))
+        opened.append(pid)
+        return descriptor
+
+    monkeypatch.setattr(os, "pidfd_open", first_only)
+    handles: list[RunningCommand] = []
+
+    async def run_case() -> None:
+        """Fail descendant registration while the reclaim is delayed."""
+        await _arm_after_ready(
+            _Launch(
+                _PYTHON(*pipe_holding_child_argv(pid_file)),
+                ExecutionContext(
+                    cancel_grace=_GRACE_S,
+                    env={"CUPRUM_RECLAIM_DELAY": "6"},
+                ),
+                _recording_observer(guard, handles),
+            ),
+            _record_descendant(
+                _DescendantWatch(
+                    pid_file=pid_file,
+                    guard=guard,
+                    context="guard reclaim",
+                    handles=handles,
+                    descendants=[],
+                    descendant_starts=[],
+                    reclaim=True,
+                )
+            ),
+            _wait_for_descendant,
+            budget=_BUDGET_S,
+        )
+
+    with (
+        pytest.raises(AssertionError, match="external watchdog expired"),
+        ExternalWatchdog(3.0, context="guard reclaim") as guard,
+    ):
+        asyncio.run(run_case())
+
+    descendant = wait_for_pid_file(pid_file, seconds=5, context="guard reclaim")
+    assert _reclaim_marker(pid_file).exists(), (
+        "the guard must wait for the parent's reclaim acknowledgement"
+    )
+    assert wait_ended(descendant, 5.0), (
+        "the parent must reap its descendant despite the guard expiry"
+    )
+    assert opened == [handles[0].pid], (
+        "only the direct child's pidfd may have been opened"
+    )
 
 
 def test_an_unconfirmed_reclaim_does_not_terminate_the_parent() -> None:

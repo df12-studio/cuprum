@@ -221,6 +221,11 @@ def _record_descendant(
             await asyncio.to_thread(read_and_record)
         except ExternalCleanupUnavailableError:
             if watch.reclaim:
+                if watch.handles and watch.handles[0].pid is not None:
+                    watch.guard.expect_reclaim(
+                        watch.handles[0].pid,
+                        _reclaim_marker(watch.pid_file),
+                    )
                 await _reclaim_descendant(watch)
             raise
 
