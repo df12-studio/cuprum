@@ -161,8 +161,8 @@ and the content boundary.
   proposed decision to keep the serial one-process-per-entry suite, ship an
   opt-in layout runner and session-evidence plugin, and adopt consolidation
   only on matched CI evidence. Its 2026-12-10 addendum records that the three
-  non-building batches now run under `pytest-xdist` by default
-  (`PYTEST_PURE_WORKERS=4`, `--dist loadfile`).
+  batches (unit, workflow-contract and behaviour) now run under `pytest-xdist`
+  by default (`PYTEST_PURE_WORKERS=4`, `--dist loadfile`).
 - [ADR-032: Expose bounded live byte streams through an owned handle][adr-032] -
   accepted decision to add `SafeCmd.start_bytes()` and a separately typed
   `RunningBytesCommand`, with independent per-stream readers fed from the

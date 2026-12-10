@@ -152,15 +152,26 @@ ordinary default-branch run after either arm is enabled, whichever comes first.
 At review, either the criteria above are met and this record is superseded by
 an adoption ADR, or the apparatus is removed and this record is marked Rejected.
 
-## Addendum, 2026-12-10: selective xdist for non-building batches
+## Addendum, 2026-12-10: selective xdist for three batches
 
-Pull request #784 enables `pytest-xdist` by default for the three
-`PYTEST_TARGETS` batches that build nothing: `cuprum/unittests`,
-`tests/test_ci_*` and `tests/behaviour/*`. Two variables control them:
-`PYTEST_PURE_WORKERS` (default `4`; `0` runs them serially) and
-`PYTEST_PURE_DIST` (default `loadfile`, which keeps each module's fixtures on
-one worker). Every compiler-invoking batch keeps its fresh serial process, so
-the decision driver on compiler-invoking modules still holds.
+Pull request #784 enables `pytest-xdist` by default for three `PYTEST_TARGETS`
+batches: `cuprum/unittests`, `tests/test_ci_*` and `tests/behaviour/*`. Two
+variables control them: `PYTEST_PURE_WORKERS` (default `4`; `0` runs them
+serially) and `PYTEST_PURE_DIST` (default `loadfile`, which keeps each module's
+tests and fixtures on one worker). Every other batch keeps its serial process.
+
+`tests/test_ci_*` and `tests/behaviour/*` build nothing. `cuprum/unittests` is
+not entirely build-free: `test_maturin_build.py` and
+`test_rust_pump_debug_abort.py` run real `maturin` builds when the Rust
+toolchain is present (see `tests/helpers/suite_classification.py`). Under
+`loadfile` each of those modules still runs whole, on a single worker, so its
+session fixtures build once for that module. The two modules can run on
+different workers at the same time, where their builds serialize on Cargo's
+build-directory lock. The decision driver that compiler-invoking modules run in
+a fresh process is therefore relaxed for these two modules: each runs in a
+worker process it may share with other modules, not in its own pytest process.
+If their builds prove to contend, move them to their own serial entry in
+`PYTEST_TARGETS`.
 
 This change follows the estate-wide rule of 4 December 2026 that CI pytest runs
 under xdist unless a named reason keeps a batch serial. It does not rest on the
