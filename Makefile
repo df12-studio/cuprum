@@ -177,11 +177,12 @@ PYTEST_RUSTFLAGS ?= -C codegen-units=1
 # CI runs `make develop` once first and then passes `PYTEST_WORKERS=auto`, and
 # a contributor can do the same after building the extension.
 PYTEST_WORKERS ?= 0
-# Three batches never build: the in-package unit tests (which spend most of
-# their time waiting on timeouts and child processes), the `tests/test_ci_*`
-# workflow contracts and the pytest-bdd behaviour modules. They spend their time waiting
-# on timeouts and child processes rather than on the CPU, so four workers beat
-# two even on two vCPUs. `loadfile` keeps each module's
+# Three batches run under xdist: the in-package unit tests, the
+# `tests/test_ci_*` workflow contracts and the pytest-bdd behaviour modules.
+# They spend most of their time waiting on timeouts and child processes rather
+# than on the CPU, so four workers beat two even on two vCPUs. Three unit
+# modules do build when the toolchain is present; ADR-0030's 2026-12-10
+# addendum names them. `loadfile` keeps each module's
 # fixtures on one worker. Set `PYTEST_PURE_WORKERS=0` to run them serially.
 PYTEST_PURE_WORKERS ?= 4
 PYTEST_PURE_DIST ?= loadfile

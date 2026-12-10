@@ -161,17 +161,16 @@ serially) and `PYTEST_PURE_DIST` (default `loadfile`, which keeps each module's
 tests and fixtures on one worker). Every other batch keeps its serial process.
 
 `tests/test_ci_*` and `tests/behaviour/*` build nothing. `cuprum/unittests` is
-not entirely build-free: `test_maturin_build.py` and
-`test_rust_pump_debug_abort.py` run real `maturin` builds when the Rust
-toolchain is present (see `tests/helpers/suite_classification.py`). Under
-`loadfile` each of those modules still runs whole, on a single worker, so its
-session fixtures build once for that module. The two modules can run on
-different workers at the same time, where their builds serialize on Cargo's
-build-directory lock. The decision driver that compiler-invoking modules run in
-a fresh process is therefore relaxed for these two modules: each runs in a
-worker process it may share with other modules, not in its own pytest process.
-If their builds prove to contend, move them to their own serial entry in
-`PYTEST_TARGETS`.
+not entirely build-free. Three of its modules invoke a compiler when the Rust
+toolchain is present (see `tests/helpers/suite_classification.py`):
+`test_maturin_build.py` and `test_rust_pump_debug_abort.py` call `maturin`
+builds directly from their tests, and `test_cargo_build_warnings_contract.py`
+runs Cargo builds in separate target directories. Under `loadfile` each of
+these modules runs whole on a single worker, but that worker may also run other
+modules, and builds on different workers can overlap. The decision driver that
+compiler-invoking modules run in a fresh process is therefore relaxed for these
+three modules. If their builds prove to contend, move them to their own serial
+entry in `PYTEST_TARGETS`.
 
 This change follows the estate-wide rule of 4 December 2026 that CI pytest runs
 under xdist unless a named reason keeps a batch serial. It does not rest on the
