@@ -168,18 +168,47 @@ def _patch_local_name_length(archive_bytes: bytes, value: int) -> bytes:
 def _patch_zip64_local_extra(
     archive_bytes: bytes,
     *,
-    compressed: int,
+    compressed: int | None = None,
+    uncompressed: int | None = None,
 ) -> bytes:
-    """Replace the compressed size in the local ZIP64 extra field."""
+    """Replace one or both values in the local ZIP64 extra field."""
     extra_start, extra = _local_extra(archive_bytes)
     assert extra[:4] == b"\x01\x00\x10\x00", (
         "fixture should carry a 16-byte ZIP64 extra field"
     )
+    if uncompressed is not None:
+        archive_bytes = _patch(
+            archive_bytes,
+            offset=extra_start + _EXTRA_FIELD_HEADER_BYTES,
+            value=uncompressed,
+            width=_ZIP64_VALUE_BYTES,
+        )
+    if compressed is not None:
+        archive_bytes = _patch(
+            archive_bytes,
+            offset=extra_start + _EXTRA_FIELD_HEADER_BYTES + _ZIP64_VALUE_BYTES,
+            value=compressed,
+            width=_ZIP64_VALUE_BYTES,
+        )
+    return archive_bytes
+
+
+def _central_compressed_size(archive_bytes: bytes) -> int:
+    """Return the first central record's compressed size."""
+    central = _central_record(archive_bytes)
+    return int.from_bytes(archive_bytes[central + 20 : central + 24], "little")
+
+
+def _extend_compressed_size_past_region(archive_bytes: bytes) -> bytes:
+    """Declare a compressed size that runs past the central directory."""
+    central = _central_record(archive_bytes)
+    local = _local_header_offset(archive_bytes, central)
+    data_start = _member_data_start(archive_bytes, local)
     return _patch(
         archive_bytes,
-        offset=extra_start + _EXTRA_FIELD_HEADER_BYTES + _ZIP64_VALUE_BYTES,
-        value=compressed,
-        width=_ZIP64_VALUE_BYTES,
+        offset=central + 20,
+        value=central - data_start + 1,
+        width=4,
     )
 
 

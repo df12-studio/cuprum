@@ -4795,11 +4795,12 @@ concurrent path containment are tracked as follow-up work in
   [repository layout](repository-layout.md).
 - `benchmarks/_archive_preflight.py` — end- and central-directory parsing,
   member counting before `ZipFile` allocates records, and the `ArchiveLayout`
-  shared with member bounds. It rejects archive-level ZIP64, validates a ZIP64
-  end record and locator structurally, and neutralizes a verified
-  locator-shaped file comment before `ZipFile` sees it.
-- `benchmarks/_archive_zip64.py` — resolves a member's ZIP64 local sizes
-  through the local extra field and validates the extra-field payload.
+  shared with member bounds. It rejects archive-level ZIP64 layouts.
+- `benchmarks/_archive_zip64.py` — resolves a member's ZIP64 local sizes and
+  validates the extra-field payload. It also recognizes genuine archive-level
+  ZIP64 end records and locators, and classifies locator-shaped comment
+  content, including a verified comment signature that must be neutralized for
+  `ZipFile`.
 - `benchmarks/_archive_paths.py` — member-path containment, lock-path
   reservation, and the `OutputTarget` value naming the resolved root and its
   reservation.

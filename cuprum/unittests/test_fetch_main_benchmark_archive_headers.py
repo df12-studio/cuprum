@@ -14,6 +14,8 @@ import pytest
 
 from benchmarks._artefact_archive import extract_artefact_archive
 from cuprum.unittests._artefact_archive_header_support import (
+    _central_compressed_size,
+    _extend_compressed_size_past_region,
     _patch_central_descriptor_flag,
     _patch_descriptor_field,
     _patch_local_crc,
@@ -21,6 +23,7 @@ from cuprum.unittests._artefact_archive_header_support import (
     _patch_local_name_length,
     _patch_local_size,
     _patch_second_local_crc,
+    _patch_zip64_extra_id,
     _patch_zip64_extra_size,
     _patch_zip64_local_extra,
     _remove_descriptor,
@@ -38,6 +41,7 @@ from cuprum.unittests._artefact_archive_support import (
 )
 from cuprum.unittests._artefact_archive_support import zip_bytes as _zip_bytes
 from cuprum.unittests._artefact_archive_zip64_support import (
+    signature_crc_descriptor_archive,
     streamed_directory_archive,
     streamed_stored_archive,
     unsigned_descriptor_archive,
@@ -103,6 +107,20 @@ def test_extract_accepts_valid_member_headers(
     )
     assert extracted[0].read_bytes() == expected_bytes, (
         "the accepted member should hold the archived bytes"
+    )
+
+
+def test_extract_accepts_an_unsigned_descriptor_using_the_signature_crc(
+    tmp_path: pth.Path,
+) -> None:
+    """An unsigned descriptor whose CRC equals the signature is accepted."""
+    extracted = _extract(tmp_path, signature_crc_descriptor_archive())
+
+    assert [path.name for path in extracted] == ["collision.bin"], (
+        "the collision member should be published"
+    )
+    assert extracted[0].read_bytes() == b"\xac\x0a\x7a\xd5", (
+        "the collision member should hold the archived bytes"
     )
 
 
@@ -195,6 +213,47 @@ def _broken_descriptor(
             "truncated ZIP64 extra field",
             id="truncated-extra-field",
         ),
+        pytest.param(
+            _patch_zip64_extra_size(zip64_local_header_archive(), 0xFFFF),
+            "truncated local extra field",
+            id="truncated-local-extra",
+        ),
+        pytest.param(
+            _patch_zip64_extra_id(
+                _patch_zip64_extra_size(zip64_local_header_archive(), 10),
+                0x0002,
+            ),
+            "malformed local extra field",
+            id="malformed-local-extra",
+        ),
+        pytest.param(
+            _extend_compressed_size_past_region(_zip_bytes({"a.json": b"aaaa"})),
+            "extends past its member region",
+            id="compressed-size-past-region",
+        ),
+        pytest.param(
+            _patch_descriptor_field(
+                zip64_descriptor_archive(),
+                field="compressed",
+                value=1,
+                zip64=True,
+            ),
+            "disagrees with its central record",
+            id="zip64-descriptor-mismatch",
+        ),
+        pytest.param(
+            _patch_zip64_extra_id(zip64_descriptor_archive(), 0x0002),
+            "without a ZIP64 extra field",
+            id="wrong-zip64-extra-id",
+        ),
+        pytest.param(
+            _patch_zip64_local_extra(
+                zip64_local_header_archive(),
+                uncompressed=1,
+            ),
+            "mismatched ZIP64 local sizes",
+            id="uncompressed-local-size-mismatch",
+        ),
     ],
 )
 def test_extract_rejects_inconsistent_members(
@@ -270,20 +329,34 @@ def test_extract_accepts_a_streamed_stored_member(tmp_path: pth.Path) -> None:
     )
 
 
-def test_extract_accepts_a_local_zip64_compressed_size_only(
+@pytest.mark.parametrize(
+    "archive_bytes",
+    [
+        pytest.param(
+            _patch_local_size(
+                zip64_local_header_archive(),
+                uncompressed=len(b'{"local": true}'),
+            ),
+            id="compressed-sentinel",
+        ),
+        pytest.param(
+            _patch_local_size(
+                zip64_local_header_archive(),
+                compressed=_central_compressed_size(zip64_local_header_archive()),
+            ),
+            id="uncompressed-sentinel",
+        ),
+    ],
+)
+def test_extract_accepts_a_local_zip64_single_sentinel(
     tmp_path: pth.Path,
+    archive_bytes: bytes,
 ) -> None:
-    """A ZIP64 extra supplies the compressed size when only it is a sentinel."""
-    content = b'{"local": true}'
-    archive_bytes = _patch_local_size(
-        zip64_local_header_archive(),
-        uncompressed=len(content),
-    )
-
+    """A ZIP64 extra supplies the one sentinel local size."""
     extracted = _extract(tmp_path, archive_bytes)
 
-    assert extracted[0].read_bytes() == content, (
-        "the member should keep its local uncompressed size and ZIP64 compressed size"
+    assert extracted[0].read_bytes() == b'{"local": true}', (
+        "the member should hold the archived bytes"
     )
 
 

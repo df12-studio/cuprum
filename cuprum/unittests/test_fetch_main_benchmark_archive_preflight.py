@@ -7,12 +7,14 @@ before ``ZipFile`` constructs its central directory.
 from __future__ import annotations
 
 import io
+import struct
 import typing as typ
 import zipfile
 
 import pytest
 
 from benchmarks import _artefact_archive
+from benchmarks._archive_zip64 import ClassicDirectory, _zip64_record_matches
 from benchmarks._artefact_archive import extract_artefact_archive
 from cuprum.unittests._artefact_archive_support import (
     _PreflightRejection,
@@ -27,9 +29,10 @@ from cuprum.unittests._artefact_archive_support import (
 )
 from cuprum.unittests._artefact_archive_zip64_support import (
     fake_complete_directory_comment_archive,
-    fake_negative_shift_comment_archive,
+    fake_decoy_start_comment_archive,
     fake_zip64_record_comment_archive,
     locator_like_comment_archive,
+    locator_outside_comment_archive,
     prepended_zip64_layout_archive,
     zip64_layout_archive,
 )
@@ -45,30 +48,6 @@ def _zip64_sentinel_archive() -> bytes:
     assert eocd_offset >= 0, "fixture should contain an end record"
     archive_bytes[eocd_offset + 16 : eocd_offset + 20] = b"\xff\xff\xff\xff"
     return bytes(archive_bytes)
-
-
-@pytest.mark.parametrize(
-    "archive_bytes",
-    [
-        pytest.param(_zip64_sentinel_archive(), id="sentinel-fields"),
-        pytest.param(zip64_layout_archive(), id="end-record-and-locator"),
-    ],
-)
-def test_extract_rejects_zip64_layouts_before_construction(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: pth.Path,
-    archive_bytes: bytes,
-) -> None:
-    """A ZIP64 layout is rejected before the reader parses it."""
-    assert_rejected_before_zip(
-        monkeypatch,
-        tmp_path,
-        case=_PreflightRejection(
-            archive_bytes=archive_bytes,
-            limits=_limits(),
-            match="ZIP64 archives are not supported",
-        ),
-    )
 
 
 def test_zip64_layout_fixture_is_readable() -> None:
@@ -138,10 +117,10 @@ def test_extract_accepts_a_locator_like_comment(
             id="fake-complete-directory",
         ),
         pytest.param(
-            fake_negative_shift_comment_archive(),
+            fake_decoy_start_comment_archive(),
             "baseline.json",
             b"{}",
-            id="fake-negative-shift",
+            id="fake-decoy-start",
         ),
     ],
 )
@@ -166,20 +145,104 @@ def test_extract_accepts_fake_zip64_content_inside_a_comment(
     )
 
 
-def test_extract_rejects_a_prepended_zip64_layout(
+def test_zip64_record_matches_rejects_a_negative_shift() -> None:
+    """A record before the classic directory end is not a genuine locator."""
+    buffer = bytearray(256)
+    name = b"decoy.json"
+    central = (
+        struct.pack(
+            "<IHHHHHHIIIHHHHHII",
+            0x02014B50,
+            20,
+            20,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            len(name),
+            0,
+            0,
+            0,
+            0,
+            0,
+            100,
+        )
+        + name
+    )
+    assert len(central) == 56, "fixture central record should fill its region"
+    buffer[100:156] = central
+    zip64 = struct.pack(
+        "<IQHHIIQQQQ",
+        0x06064B50,
+        44,
+        45,
+        45,
+        0,
+        0,
+        0,
+        0,
+        56,
+        100,
+    )
+    buffer[44:100] = zip64
+    classic = ClassicDirectory(end=156, size=56)
+
+    assert not _zip64_record_matches(
+        bytes(buffer),
+        44,
+        locator_offset=100,
+        classic=classic,
+    ), "a negative prefix shift must be rejected even with a valid directory"
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param(
+            _PreflightRejection(
+                archive_bytes=_zip64_sentinel_archive(),
+                limits=_limits(),
+                match="ZIP64 archives are not supported",
+            ),
+            id="sentinel-fields",
+        ),
+        pytest.param(
+            _PreflightRejection(
+                archive_bytes=zip64_layout_archive(),
+                limits=_limits(),
+                match="ZIP64 archives are not supported",
+            ),
+            id="end-record-and-locator",
+        ),
+        pytest.param(
+            _PreflightRejection(
+                archive_bytes=prepended_zip64_layout_archive(),
+                limits=_limits(),
+                match="ZIP64 archives are not supported",
+            ),
+            id="prepended-layout",
+        ),
+        pytest.param(
+            _PreflightRejection(
+                archive_bytes=locator_outside_comment_archive(),
+                limits=_limits(),
+                match="outside the final file comment",
+                error=zipfile.BadZipFile,
+            ),
+            id="locator-outside-comment",
+        ),
+    ],
+)
+def test_extract_rejects_invalid_layouts_before_construction(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: pth.Path,
+    case: _PreflightRejection,
 ) -> None:
-    """A genuine ZIP64 layout behind a data prefix is still rejected."""
-    assert_rejected_before_zip(
-        monkeypatch,
-        tmp_path,
-        case=_PreflightRejection(
-            archive_bytes=prepended_zip64_layout_archive(),
-            limits=_limits(),
-            match="ZIP64 archives are not supported",
-        ),
-    )
+    """Invalid ZIP64 layouts and unclassified locators fail before parsing."""
+    assert_rejected_before_zip(monkeypatch, tmp_path, case=case)
 
 
 def test_extract_rejects_ambiguous_end_records_before_construction(

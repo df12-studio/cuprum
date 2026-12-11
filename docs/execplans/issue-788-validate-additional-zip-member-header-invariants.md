@@ -5,8 +5,8 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Outcomes & retrospective`, `Conformance basis`, and `Verification plan` must
 be kept up to date as work proceeds.
 
-Status: COMPLETE — implementation, assessments, and required CI checks are
-clear; the PR is ready for the authorized squash merge.
+Status: IN PROGRESS — the work is restacked onto main after PR #786; the formal
+CodeRabbit review findings are addressed and the final CI run is pending.
 
 Branch: `issue-788-validate-additional-zip-member-header-invariants`
 
@@ -160,6 +160,14 @@ excluded from every size count.
   `coverage`, `benchmark-ratchet`, the extension-gated tests, every wheel build,
   `verify-wheel-install`, and the Python 3.13-3.15 suites. Loom is
   schedule-only and skipped by design.
+- [x] (2026-12-11) PR #786 merged and advanced main to `7c3d607f8`; the
+  exclusive diff was restacked onto that commit and resolved with the new
+  output-directory lock.
+- [x] (2026-12-11) The CodeRabbit formal review on `572d4b40e` requested
+  changes. Its locator, fixture, documentation, and test-coverage findings are
+  addressed, and the property suite covers descriptor agreement, local ZIP64
+  resolution, and locator-shaped comments.
+- [ ] Final CI and the authorized squash merge.
 - [ ] Commit each milestone and obtain a clean CodeRabbit assessment after the
   gates pass.
 
@@ -286,6 +294,18 @@ excluded from every size count.
   main automatically but reported conflicting; replaying only the commits after
   `1661aed4a` preserved this work without reintroducing the parent's squashed
   changes. Date/Author: 2026-12-11, implementation agent.
+- D17. Decision: restack onto main `7c3d607f8` after PR #786 merged, resolving
+  the orchestrator against the new `OutputTarget` and output-directory lock.
+  Rationale: the PR conflicted after the base advanced, and the lock must wrap
+  the preflight layout and comment sanitization rather than be bypassed.
+  Date/Author: 2026-12-11, implementation agent.
+- D18. Decision: move structural ZIP64 end-record and locator classification
+  back into `benchmarks/_archive_zip64.py`, and add Hypothesis properties for
+  descriptor agreement, local ZIP64 resolution, and locator-shaped comments.
+  Rationale: `_archive_preflight.py` reached the 400-line cap after the review
+  fixes, and ZIP64 structures share one cohesive module; the properties cover
+  the relations behind the named regression tables. Date/Author: 2026-12-11,
+  implementation agent.
 
 ## Context and orientation
 
@@ -302,14 +322,16 @@ The extraction path introduced by PR #766 is:
 - `benchmarks/_archive_preflight.py` owns end-record lookup, archive-level
   ZIP64 rejection, the central-directory walk, and the `ArchiveLayout` value
   shared by parser construction and member bounds. PR #766 introduced this
-  module; this work adds the layout result and structural locator validation.
+  module; this work adds the layout result and delegates structural locator
+  classification to the ZIP64 module.
 - `benchmarks/_archive_members.py` owns local-header validation, ZIP64 local
   size resolution, and the bounded member range. Its `member_data` function
   returns a `memoryview` of the compressed bytes.
 - `benchmarks/_archive_descriptor.py` owns data-descriptor validation for
   members whose local header sets general-purpose bit 3.
-- `benchmarks/_archive_zip64.py` owns ZIP64 local-size resolution and
-  extra-field validation.
+- `benchmarks/_archive_zip64.py` owns ZIP64 local-size resolution,
+  extra-field validation, and the structural end-record, locator, and
+  comment-classification checks.
 - `benchmarks/_archive_paths.py` owns member-path containment. PR #766
   introduced this module; this work leaves it unchanged.
 - `benchmarks/_archive_stream.py` owns bounded STORED and DEFLATE
@@ -667,3 +689,5 @@ not foreseen.
 - 2026-12-11: restacked onto main `dcb1af0c2` after the PR #766 squash merge,
   recorded in D16.
 - 2026-12-11: EP-M3 closed with the required CI evidence; outcomes recorded.
+- 2026-12-11: restacked onto main `7c3d607f8` after PR #786, addressed the
+  CodeRabbit formal review findings, and added the property suite (D17, D18).

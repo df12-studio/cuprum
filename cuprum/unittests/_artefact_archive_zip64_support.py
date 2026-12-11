@@ -296,6 +296,28 @@ def streamed_directory_archive() -> bytes:
     return sink.getvalue()
 
 
+def _zip64_end_record(directory_size: int, directory_offset: int) -> bytes:
+    """Build a ZIP64 end-of-central-directory record."""
+    return struct.pack(
+        "<IQHHIIQQQQ",
+        _ZIP64_END_SIGNATURE,
+        44,
+        45,
+        45,
+        0,
+        0,
+        1,
+        1,
+        directory_size,
+        directory_offset,
+    )
+
+
+def _zip64_locator(record_offset: int) -> bytes:
+    """Build a single-disk ZIP64 locator."""
+    return struct.pack("<IIQI", _ZIP64_LOCATOR_SIGNATURE, 0, record_offset, 1)
+
+
 def zip64_layout_archive() -> bytes:
     """Build a non-sentinel archive carrying a genuine ZIP64 end record.
 
@@ -309,20 +331,8 @@ def zip64_layout_archive() -> bytes:
     eocd = _eocd(archive_bytes)
     central_size = int.from_bytes(archive_bytes[eocd + 12 : eocd + 16], "little")
     central_offset = int.from_bytes(archive_bytes[eocd + 16 : eocd + 20], "little")
-    record = struct.pack(
-        "<IQHHIIQQQQ",
-        _ZIP64_END_SIGNATURE,
-        _ZIP64_END_RECORD_BYTES - 12,
-        45,
-        45,
-        0,
-        0,
-        1,
-        1,
-        central_size,
-        central_offset,
-    )
-    locator = struct.pack("<IIQI", _ZIP64_LOCATOR_SIGNATURE, 0, eocd, 1)
+    record = _zip64_end_record(central_size, central_offset)
+    locator = _zip64_locator(eocd)
     assert len(record) == _ZIP64_END_RECORD_BYTES, "fixture record should be 56 bytes"
     assert len(locator) == _ZIP64_LOCATOR_BYTES, "fixture locator should be 20 bytes"
     return bytes(archive_bytes[:eocd]) + record + locator + bytes(archive_bytes[eocd:])
@@ -347,49 +357,12 @@ def fake_zip64_record_comment_archive() -> bytes:
     central = _central_record(archive_bytes)
     comment_start = central + 46 + len(b"fake-record.json")
     locator = eocd - 20
-    archive_bytes[comment_start:locator] = struct.pack(
-        "<IQHHIIQQQQ",
-        0x06064B50,
-        44,
-        45,
-        45,
-        0,
-        0,
-        1,
-        1,
+    archive_bytes[comment_start:locator] = _zip64_end_record(
         comment_start - central,
         central,
     )
-    archive_bytes[locator:eocd] = struct.pack(
-        "<IIQI",
-        0x07064B50,
-        0,
-        comment_start,
-        1,
-    )
+    archive_bytes[locator:eocd] = _zip64_locator(comment_start)
     return bytes(archive_bytes)
-
-
-def _zip64_end_record(directory_size: int, directory_offset: int) -> bytes:
-    """Build a ZIP64 end-of-central-directory record."""
-    return struct.pack(
-        "<IQHHIIQQQQ",
-        0x06064B50,
-        44,
-        45,
-        45,
-        0,
-        0,
-        1,
-        1,
-        directory_size,
-        directory_offset,
-    )
-
-
-def _zip64_locator(record_offset: int) -> bytes:
-    """Build a single-disk ZIP64 locator."""
-    return struct.pack("<IIQI", 0x07064B50, 0, record_offset, 1)
 
 
 def _decoy_directory() -> bytes:
@@ -438,15 +411,16 @@ def fake_complete_directory_comment_archive() -> bytes:
     return bytes(archive_bytes)
 
 
-def fake_negative_shift_comment_archive() -> bytes:
-    """Build a comment whose forged record relies on a negative shift.
+def fake_decoy_start_comment_archive() -> bytes:
+    """Build a comment whose forged record declares a decoy directory start.
 
     Returns
     -------
     bytes
         A valid legacy archive whose final comment holds a decoy directory, a
         forged ZIP64 record at ``eocd - 76``, and a forged locator whose record
-        offset equals the end-record offset.
+        offset equals the end-record offset. The forged directory start differs
+        from the classic directory start, so the start check rejects it.
     """
     fake_directory = _decoy_directory()
     buffer = io.BytesIO()
@@ -488,22 +462,46 @@ def prepended_zip64_layout_archive() -> bytes:
     eocd = _eocd(archive_bytes)
     directory_size = int.from_bytes(archive_bytes[eocd + 12 : eocd + 16], "little")
     directory_offset = int.from_bytes(archive_bytes[eocd + 16 : eocd + 20], "little")
-    record = struct.pack(
-        "<IQHHIIQQQQ",
-        0x06064B50,
-        44,
-        45,
-        45,
-        0,
-        0,
-        1,
-        1,
-        directory_size,
-        directory_offset,
-    )
-    locator = struct.pack("<IIQI", 0x07064B50, 0, eocd, 1)
+    record = _zip64_end_record(directory_size, directory_offset)
+    locator = _zip64_locator(eocd)
     archive_bytes[eocd:eocd] = record + locator
     return b"prefix-data-" + bytes(archive_bytes)
+
+
+_SIGNATURE_CRC_CONTENT = b"\xac\x0a\x7a\xd5"
+
+
+def signature_crc_descriptor_archive() -> bytes:
+    """Build an unsigned descriptor whose CRC equals the signature value.
+
+    Returns
+    -------
+    bytes
+        A complete ZIP archive whose unsigned descriptor's first four bytes
+        are both the CRC-32 and the optional signature value ``0x08074B50``.
+    """
+    assert zlib.crc32(_SIGNATURE_CRC_CONTENT) == 0x08074B50, (
+        "fixture content must carry the descriptor signature as its CRC"
+    )
+    return unsigned_descriptor_archive(
+        name=b"collision.bin",
+        content=_SIGNATURE_CRC_CONTENT,
+    )
+
+
+def locator_outside_comment_archive() -> bytes:
+    """Build an archive with a locator signature outside any file comment.
+
+    Returns
+    -------
+    bytes
+        A complete legacy archive whose final record has no comment, with a
+        locator signature planted in the bytes before the end record.
+    """
+    archive_bytes = bytearray(_zip_bytes({"baseline.json": b"{}"}))
+    eocd = _eocd(archive_bytes)
+    archive_bytes[eocd - _ZIP64_LOCATOR_BYTES : eocd - 16] = b"PK\x06\x07"
+    return bytes(archive_bytes)
 
 
 def locator_like_comment_archive() -> bytes:
@@ -519,7 +517,7 @@ def locator_like_comment_archive() -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         info = zipfile.ZipInfo("baseline.json")
-        info.comment = struct.pack("<IIQI", _ZIP64_LOCATOR_SIGNATURE, 0, 0, 1)
+        info.comment = _zip64_locator(0)
         archive.writestr(info, b"{}")
     archive_bytes = buffer.getvalue()
     eocd = _eocd(archive_bytes)

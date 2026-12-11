@@ -1,0 +1,259 @@
+"""Property coverage for ZIP header, descriptor, and locator invariants.
+
+The finite regression tables pin named cases. These properties check the
+relations those cases share: descriptors agree with the central record, local
+ZIP64 sizes resolve only sentinel fields, and locator-shaped comment content is
+not mistaken for an archive-level layout.
+"""
+
+from __future__ import annotations
+
+import dataclasses as dc
+import io
+import struct
+import zipfile
+
+import pytest
+from hypothesis import assume, example, given, settings
+from hypothesis import strategies as st
+
+from benchmarks._archive_descriptor import (
+    DescriptorRegion,
+    require_matching_descriptor,
+)
+from benchmarks._archive_preflight import preflight_archive
+from benchmarks._archive_zip64 import (
+    ZIP64_SENTINEL_32,
+    LocalSizeFields,
+    resolve_local_sizes,
+)
+
+_DESCRIPTOR_SIGNATURE = 0x08074B50
+_MAX_DESCRIPTOR_VALUE = 0xFFFF
+_ZIP64_LOCATOR_SIGNATURE = 0x07064B50
+
+
+@dc.dataclass(frozen=True, slots=True)
+class _DescriptorCase:
+    """One generated descriptor comparison."""
+
+    crc: int
+    compressed: int
+    uncompressed: int
+    zip64: bool
+    signed: bool
+    field: str
+
+
+_DESCRIPTOR_CASES = st.builds(
+    _DescriptorCase,
+    crc=st.integers(min_value=0, max_value=0xFFFFFFFF),
+    compressed=st.integers(min_value=0, max_value=_MAX_DESCRIPTOR_VALUE),
+    uncompressed=st.integers(min_value=0, max_value=_MAX_DESCRIPTOR_VALUE),
+    zip64=st.booleans(),
+    signed=st.booleans(),
+    field=st.sampled_from(("none", "crc", "compressed", "uncompressed")),
+)
+
+
+def _descriptor_body(
+    *,
+    crc: int,
+    compressed: int,
+    uncompressed: int,
+    zip64: bool,
+) -> bytes:
+    """Return a descriptor body with the supplied values."""
+    if zip64:
+        return struct.pack("<IQQ", crc, compressed, uncompressed)
+    return struct.pack("<III", crc, compressed, uncompressed)
+
+
+@given(case=_DESCRIPTOR_CASES)
+@settings(max_examples=40, deadline=None)
+def test_descriptor_values_must_match_the_central_record(
+    case: _DescriptorCase,
+) -> None:
+    """A descriptor is accepted exactly when its values match the record."""
+    assume(case.signed or case.crc != _DESCRIPTOR_SIGNATURE)
+    values = [case.crc, case.compressed, case.uncompressed]
+    if case.field == "crc":
+        values[0] ^= 1
+    elif case.field == "compressed":
+        values[1] ^= 1
+    elif case.field == "uncompressed":
+        values[2] ^= 1
+    descriptor = (
+        struct.pack("<I", _DESCRIPTOR_SIGNATURE) if case.signed else b""
+    ) + _descriptor_body(
+        crc=values[0],
+        compressed=values[1],
+        uncompressed=values[2],
+        zip64=case.zip64,
+    )
+    assume(values[0] != _DESCRIPTOR_SIGNATURE or case.signed)
+    member = zipfile.ZipInfo("member.bin")
+    member.CRC = case.crc
+    member.compress_size = case.compressed
+    member.file_size = case.uncompressed
+    region = DescriptorRegion(
+        start=0,
+        data_end=len(descriptor),
+        zip64=case.zip64,
+    )
+
+    if case.field == "none":
+        require_matching_descriptor(descriptor, member, region)
+        return
+    with pytest.raises(zipfile.BadZipFile):
+        require_matching_descriptor(descriptor, member, region)
+
+
+def _local_extra(*, uncompressed: int, compressed: int) -> bytes:
+    """Return a complete local ZIP64 extra field."""
+    return struct.pack("<HHQQ", 1, 16, uncompressed, compressed)
+
+
+@dc.dataclass(frozen=True, slots=True)
+class _LocalSizeCase:
+    """One generated local ZIP64 resolution."""
+
+    local_compressed: int
+    local_uncompressed: int
+    extra_compressed: int
+    extra_uncompressed: int
+    compressed_sentinel: bool
+    uncompressed_sentinel: bool
+    extra_state: str
+
+
+_LOCAL_SIZE_CASES = st.builds(
+    _LocalSizeCase,
+    local_compressed=st.integers(min_value=0, max_value=_MAX_DESCRIPTOR_VALUE),
+    local_uncompressed=st.integers(min_value=0, max_value=_MAX_DESCRIPTOR_VALUE),
+    extra_compressed=st.integers(min_value=0, max_value=_MAX_DESCRIPTOR_VALUE),
+    extra_uncompressed=st.integers(min_value=0, max_value=_MAX_DESCRIPTOR_VALUE),
+    compressed_sentinel=st.booleans(),
+    uncompressed_sentinel=st.booleans(),
+    extra_state=st.sampled_from(("valid", "truncated", "missing")),
+)
+
+
+@given(case=_LOCAL_SIZE_CASES)
+@settings(max_examples=40, deadline=None)
+def test_local_zip64_sizes_resolve_only_sentinel_fields(
+    case: _LocalSizeCase,
+) -> None:
+    """Only sentinel local sizes take their value from the ZIP64 extra."""
+    if case.extra_state == "valid":
+        extra = _local_extra(
+            uncompressed=case.extra_uncompressed,
+            compressed=case.extra_compressed,
+        )
+    elif case.extra_state == "truncated":
+        extra = struct.pack("<HHQ", 1, 8, case.extra_uncompressed)
+    else:
+        extra = b""
+    fields = LocalSizeFields(
+        compressed=(
+            ZIP64_SENTINEL_32 if case.compressed_sentinel else case.local_compressed
+        ),
+        uncompressed=(
+            ZIP64_SENTINEL_32 if case.uncompressed_sentinel else case.local_uncompressed
+        ),
+        extra_start=0,
+        extra_end=len(extra),
+    )
+    member = zipfile.ZipInfo("member.bin")
+
+    if not (case.compressed_sentinel or case.uncompressed_sentinel):
+        assert resolve_local_sizes(extra, member, fields) == (
+            case.local_compressed,
+            case.local_uncompressed,
+        ), "non-sentinel fields must come from the local header"
+        return
+    if case.extra_state != "valid":
+        with pytest.raises(zipfile.BadZipFile):
+            resolve_local_sizes(extra, member, fields)
+        return
+    expected = (
+        case.extra_compressed if case.compressed_sentinel else case.local_compressed,
+        case.extra_uncompressed
+        if case.uncompressed_sentinel
+        else case.local_uncompressed,
+    )
+    assert resolve_local_sizes(extra, member, fields) == expected, (
+        "sentinel fields must come from the ZIP64 extra"
+    )
+
+
+def _locator(record_offset: int) -> bytes:
+    """Return a locator-shaped 20-byte sequence."""
+    return struct.pack("<IIQI", _ZIP64_LOCATOR_SIGNATURE, 0, record_offset, 1)
+
+
+def _archive_with_comment(*, prefix: bytes, record_offset: int) -> bytes:
+    """Build a one-member archive whose final comment ends with a locator."""
+    info = zipfile.ZipInfo("baseline.json")
+    info.comment = prefix + _locator(record_offset)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr(info, b"{}")
+    return buffer.getvalue()
+
+
+@dc.dataclass(frozen=True, slots=True)
+class _CommentCase:
+    """One generated locator-shaped final comment."""
+
+    prefix: str
+    record_offset: int
+    use_classic_end: bool
+
+
+_COMMENT_CASES = st.builds(
+    _CommentCase,
+    prefix=st.text(alphabet="abcdefghijklmnopqrstuvwxyz0123456789", max_size=64),
+    record_offset=st.integers(min_value=0, max_value=0xFFFF),
+    use_classic_end=st.booleans(),
+)
+
+
+@given(case=_COMMENT_CASES)
+@example(case=_CommentCase(prefix="", record_offset=0, use_classic_end=False))
+@example(case=_CommentCase(prefix="comment", record_offset=0, use_classic_end=True))
+@settings(max_examples=30, deadline=None)
+def test_locator_shaped_comments_are_not_archive_level_zip64(
+    case: _CommentCase,
+) -> None:
+    """A locator-shaped final comment is treated as a comment, not ZIP64."""
+    trial = _archive_with_comment(prefix=case.prefix.encode(), record_offset=0)
+    classic_end = trial.rfind(b"PK\x05\x06")
+    chosen_offset = classic_end if case.use_classic_end else case.record_offset
+    archive_bytes = _archive_with_comment(
+        prefix=case.prefix.encode(),
+        record_offset=chosen_offset,
+    )
+
+    layout = preflight_archive(archive_bytes, max_members=10)
+
+    assert layout.parser_comment_offset is not None, (
+        "the verified locator-shaped comment should be neutralized for ZipFile"
+    )
+
+
+def test_property_helpers_keep_their_shapes() -> None:
+    """The generated fixture pieces stay structurally meaningful."""
+    assert len(_locator(0)) == 20, "a locator should be 20 bytes"
+    assert len(_local_extra(uncompressed=1, compressed=2)) == 20, (
+        "a local ZIP64 extra should be a 20-byte field"
+    )
+    member = zipfile.ZipInfo("member.bin")
+    member.CRC = 1
+    member.compress_size = 2
+    member.file_size = 3
+    require_matching_descriptor(
+        _descriptor_body(crc=1, compressed=2, uncompressed=3, zip64=False),
+        member,
+        DescriptorRegion(start=0, data_end=12, zip64=False),
+    )

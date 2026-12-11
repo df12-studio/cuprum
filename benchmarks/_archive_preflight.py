@@ -16,14 +16,15 @@ from __future__ import annotations
 import dataclasses as dc
 import zipfile
 
-from benchmarks._archive_zip64 import ZIP64_SENTINEL_32
+from benchmarks._archive_zip64 import (
+    ZIP64_SENTINEL_32,
+    has_locator,
+    locator_comment_offset,
+    require_locator_classified,
+)
 
 _EOCD_SIGNATURE = b"PK\x05\x06"
 _CENTRAL_DIRECTORY_SIGNATURE = b"PK\x01\x02"
-_ZIP64_END_SIGNATURE = b"PK\x06\x06"
-ZIP64_LOCATOR_SIGNATURE = b"PK\x06\x07"
-ZIP64_LOCATOR_BYTES = 20
-_ZIP64_END_RECORD_BYTES = 56
 _EOCD_MIN_BYTES = 22
 _EOCD_MAX_COMMENT_BYTES = 0xFFFF
 _CENTRAL_DIRECTORY_RECORD_BYTES = 46
@@ -85,148 +86,6 @@ def _locate_eocd(archive_bytes: bytes) -> int:
     return offset
 
 
-def _next_record_end(
-    archive_bytes: bytes,
-    cursor: int,
-    end: int,
-) -> int | None:
-    """Return the next record end when it fits, or ``None``."""
-    if archive_bytes[cursor : cursor + 4] != _CENTRAL_DIRECTORY_SIGNATURE:
-        return None
-    if cursor + _CENTRAL_DIRECTORY_RECORD_BYTES > end:
-        return None
-    _, comment_end = _record_comment_range(archive_bytes, cursor)
-    if comment_end > end:
-        return None
-    return comment_end
-
-
-def _directory_region_is_valid(
-    archive_bytes: bytes,
-    start: int,
-    size: int,
-) -> bool:
-    """Return whether the declared directory holds complete records."""
-    if start < 0 or size < 0:
-        return False
-    end = start + size
-    if end > len(archive_bytes):
-        return False
-    cursor = start
-    while cursor < end:
-        next_end = _next_record_end(archive_bytes, cursor, end)
-        if next_end is None:
-            return False
-        cursor = next_end
-    return cursor == end
-
-
-def _zip64_record_bounds(
-    archive_bytes: bytes,
-    offset: int,
-    *,
-    locator_offset: int,
-) -> tuple[int, int] | None:
-    """Return a ZIP64 record's directory size and offset when it fits."""
-    if offset < 0 or offset + _ZIP64_END_RECORD_BYTES > locator_offset:
-        return None
-    fixed = archive_bytes[offset : offset + _ZIP64_END_RECORD_BYTES]
-    if fixed[:4] != _ZIP64_END_SIGNATURE:
-        return None
-    record_size = int.from_bytes(fixed[4:12], "little")
-    if offset + 12 + record_size != locator_offset:
-        return None
-    directory_size = int.from_bytes(fixed[40:48], "little")
-    directory_offset = int.from_bytes(fixed[48:56], "little")
-    return directory_size, directory_offset
-
-
-@dc.dataclass(frozen=True, slots=True)
-class _ClassicDirectory:
-    """Declared central-directory end and size from the classic EOCD."""
-
-    end: int
-    size: int
-
-
-def _zip64_record_matches(
-    archive_bytes: bytes,
-    offset: int,
-    *,
-    locator_offset: int,
-    classic: _ClassicDirectory,
-) -> bool:
-    """Return whether *offset* holds a genuine ZIP64 end record."""
-    bounds = _zip64_record_bounds(
-        archive_bytes,
-        offset,
-        locator_offset=locator_offset,
-    )
-    if bounds is None:
-        return False
-    directory_size, directory_offset = bounds
-    if directory_offset + directory_size != classic.end:
-        return False
-    if directory_offset != classic.end - classic.size:
-        return False
-    # Prepended data shifts the record and its directory by a non-negative
-    # prefix. A negative shift means the record sits inside the classic
-    # directory, which is only possible for comment content.
-    shift = offset - classic.end
-    if shift < 0:
-        return False
-    return _directory_region_is_valid(
-        archive_bytes,
-        directory_offset + shift,
-        directory_size,
-    )
-
-
-def _has_zip64_locator(archive_bytes: bytes, eocd_offset: int) -> bool:
-    """Return whether a genuine ZIP64 locator precedes the end record."""
-    locator_offset = eocd_offset - ZIP64_LOCATOR_BYTES
-    if locator_offset < 0:
-        return False
-    if archive_bytes[locator_offset : locator_offset + 4] != ZIP64_LOCATOR_SIGNATURE:
-        return False
-    record_offset = int.from_bytes(
-        archive_bytes[locator_offset + 8 : locator_offset + 16],
-        "little",
-    )
-    directory_size = int.from_bytes(
-        archive_bytes[eocd_offset + 12 : eocd_offset + 16],
-        "little",
-    )
-    directory_offset = int.from_bytes(
-        archive_bytes[eocd_offset + 16 : eocd_offset + 20],
-        "little",
-    )
-    classic = _ClassicDirectory(
-        end=directory_offset + directory_size,
-        size=directory_size,
-    )
-    # A genuine record's declared directory ends where the classic directory
-    # ends. A forged record inside a file comment cannot satisfy this without
-    # moving out of the comment.
-    if record_offset != classic.end:
-        return False
-    if _zip64_record_matches(
-        archive_bytes,
-        record_offset,
-        locator_offset=locator_offset,
-        classic=classic,
-    ):
-        return True
-    # Prepended data shifts the record's position while its internal
-    # directory coordinates still use the declared offset.
-    return _zip64_record_matches(
-        archive_bytes,
-        locator_offset - _ZIP64_END_RECORD_BYTES,
-        locator_offset=locator_offset,
-        classic=classic,
-    )
-
-
 def _require_supported_directory_layout(
     archive_bytes: bytes,
     eocd_offset: int,
@@ -235,7 +94,7 @@ def _require_supported_directory_layout(
     directory_offset: int,
 ) -> None:
     """Reject an archive-level ZIP64 directory layout."""
-    if ZIP64_SENTINEL_32 in {directory_size, directory_offset} or _has_zip64_locator(
+    if ZIP64_SENTINEL_32 in {directory_size, directory_offset} or has_locator(
         archive_bytes, eocd_offset
     ):
         msg = "ZIP64 archives are not supported"
@@ -331,26 +190,6 @@ def _in_comment(
     return offset >= comment_start and offset + length <= comment_end
 
 
-def _locator_comment_offset(
-    archive_bytes: bytes,
-    eocd_offset: int,
-    comment_range: tuple[int, int],
-) -> int | None:
-    """Return a locator-shaped signature offset that lies inside a comment."""
-    locator_offset = eocd_offset - ZIP64_LOCATOR_BYTES
-    if locator_offset < 0:
-        return None
-    if archive_bytes[locator_offset : locator_offset + 4] != ZIP64_LOCATOR_SIGNATURE:
-        return None
-    if _in_comment(
-        locator_offset,
-        comment_range=comment_range,
-        length=ZIP64_LOCATOR_BYTES,
-    ):
-        return locator_offset
-    return None
-
-
 def preflight_archive(archive_bytes: bytes, *, max_members: int) -> ArchiveLayout:
     """Return the central-directory bounds after ZIP64 and count checks.
 
@@ -386,9 +225,10 @@ def preflight_archive(archive_bytes: bytes, *, max_members: int) -> ArchiveLayou
         layout,
         max_members=max_members,
     )
-    parser_comment_offset = _locator_comment_offset(
+    parser_comment_offset = locator_comment_offset(
         archive_bytes,
         eocd_offset,
         comment_range,
     )
+    require_locator_classified(archive_bytes, eocd_offset, parser_comment_offset)
     return dc.replace(layout, parser_comment_offset=parser_comment_offset)

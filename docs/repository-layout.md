@@ -35,10 +35,10 @@ _Figure 1: Simplified repository tree for contributor orientation._
 | `benchmarks/_archive_stream.py`      | Bounded STORED/DEFLATE member decompression, declared-size and CRC validation, and zlib-error translation.                                    |
 | `benchmarks/_archive_descriptor.py`  | Data-descriptor presence, truncation, signature, and central-record consistency checks for streamed members.                                  |
 | `benchmarks/_archive_members.py`     | Local-header, metadata, ZIP64 local-size, and bounded member-range validation.                                                                |
-| `benchmarks/_archive_zip64.py`       | ZIP64 local-size resolution and local extra-field payload validation.                                                                         |
+| `benchmarks/_archive_zip64.py`       | ZIP64 local-size resolution, local extra-field validation, and structural end-record and locator classification.                              |
 | `benchmarks/_archive_paths.py`       | Member-path containment, lock-path reservation, and `OutputTarget` (resolved root plus its reservation).                                      |
 | `benchmarks/_archive_publication.py` | Staged-member publication; transactional backups and rollback are tracked in [#785](https://github.com/leynos/cuprum/issues/785).             |
-| `benchmarks/_archive_preflight.py`   | End- and central-directory parsing, member counting, the shared `ArchiveLayout`, and structural ZIP64 locator validation.                     |
+| `benchmarks/_archive_preflight.py`   | End- and central-directory parsing, member counting, and the shared `ArchiveLayout`.                                                          |
 | `benchmarks/_artefact_archive.py`    | Bounded member staging and extraction orchestration; composes preflight, paths, streaming, publication, and the output lock.                  |
 | `benchmarks/_artefact_lock.py`       | POSIX `flock` and Windows `LockFileEx` locking, reserved lock-filename matching, and reparse-point rejection at the persistent lock file.     |
 | `cuprum/`                            | Python package source for the command catalogue, safe command builders, execution runtime, streams, and Rust backend adapter.                 |
