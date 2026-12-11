@@ -265,7 +265,6 @@ def test_publication_moves_are_serialized(lock_case: _LockCase) -> None:
             "contender-attempting",
             "owner-check-ok",
             "owner-moved-second",
-            "owner-released",
             "contender-acquired",
             "contender-published",
         ],

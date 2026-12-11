@@ -135,9 +135,10 @@ def _root_component(name: str, *, windows: bool) -> str:
     normalizer = ntpath if windows else posixpath
     normalized = normalizer.normpath(name)
     _, tail = normalizer.splitdrive(normalized)
-    parts = [
-        part for part in tail.replace("\\", "/").split("/") if part and part != "."
-    ]
+    # A backslash is a separator only on Windows; elsewhere it is a literal
+    # filename character.
+    separated = tail.replace("\\", "/") if windows else tail
+    parts = [part for part in separated.split("/") if part and part != "."]
     return parts[0] if parts else ""
 
 

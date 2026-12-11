@@ -21,7 +21,6 @@ from benchmarks._artefact_lock import (
     output_directory_lock,
     require_lock_path_unclaimed,
 )
-from cuprum.unittests._artefact_lock_support import payload_names
 
 if typ.TYPE_CHECKING:
     import pathlib as pth
@@ -122,7 +121,10 @@ def test_require_lock_path_unclaimed_rejects_a_resolved_alias(
     output_root = tmp_path / "output"
     output_root.mkdir()
     alias = output_root / "alias"
-    alias.symlink_to(output_root / LOCK_FILENAME)
+    try:
+        alias.symlink_to(output_root / LOCK_FILENAME)
+    except OSError as exc:
+        pytest.skip(f"this host cannot create a symlink: {exc}")
 
     with pytest.raises(ValueError, match="reserved artefact lock path"):
         require_lock_path_unclaimed(
@@ -146,6 +148,24 @@ def test_require_lock_path_unclaimed_allows_a_nested_basename(
         output_root=output_root,
         archive_name=f"nested/{LOCK_FILENAME}",
         destination=nested / LOCK_FILENAME,
+        reservation=posix_reservation,
+    )
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX filename semantics")
+def test_require_lock_path_unclaimed_preserves_posix_backslashes(
+    tmp_path: pth.Path,
+    posix_reservation: LockReservation,
+) -> None:
+    """A backslash is an ordinary POSIX filename character."""
+    output_root = tmp_path / "output"
+    output_root.mkdir()
+    member = f"{LOCK_FILENAME}\\report.json"
+
+    require_lock_path_unclaimed(
+        output_root=output_root,
+        archive_name=member,
+        destination=output_root / member,
         reservation=posix_reservation,
     )
 
@@ -174,11 +194,11 @@ def test_posix_lock_creates_no_output_entry(tmp_path: pth.Path) -> None:
     output_root.mkdir()
 
     with output_directory_lock(output_root):
-        assert payload_names(output_root) == [], (
+        assert not list(output_root.iterdir()), (
             "the POSIX lock must not create an output entry"
         )
 
-    assert payload_names(output_root) == [], "the POSIX lock must leave no entry behind"
+    assert not list(output_root.iterdir()), "the POSIX lock must leave no entry behind"
 
 
 def _assert_lock_reacquired_after(
@@ -209,6 +229,8 @@ def _assert_lock_reacquired_after(
     worker.start()
 
     assert acquired.wait(timeout=10), "the lock must be released by the context exit"
+    worker.join(timeout=10)
+    assert not worker.is_alive(), "the reacquiring worker must leave its lock context"
 
 
 def test_lock_reacquires_after_normal_release(tmp_path: pth.Path) -> None:

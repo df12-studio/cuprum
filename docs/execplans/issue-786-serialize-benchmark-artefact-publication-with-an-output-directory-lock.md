@@ -30,7 +30,8 @@ final directory can mix files from two different artefacts.
 After this change, every extraction of a given output directory holds an
 exclusive operating-system lock from before staging until after publication and
 staging cleanup. A second cooperating extractor blocks until the first
-finishes, then publishes its own complete set. On POSIX the lock is an advisory
+finishes, then publishes its own members without interleaving; earlier files
+the later archive does not publish remain. On POSIX the lock is an advisory
 `flock(LOCK_EX)` on the output directory itself, so it needs no extra file. On
 Windows it is a blocking exclusive `LockFileEx` byte-range lock on a persistent
 file named `.cuprum-benchmark-artefact.lock` in the output root; Windows
@@ -46,14 +47,16 @@ readers or writers of the same directory.
 
 A user can observe the result with two concurrent runs of the fetcher that
 target the same output directory. Before the change, the directory can contain
-a mixture of both artefacts. After the change, the directory contains exactly
-the files published by whichever extraction acquired the lock last.
+an interleaved mixture of both artefacts' moves. After the change, the last
+extraction to acquire the lock publishes its members without interleaving;
+files from an earlier extraction that the later archive does not publish remain
+in place, because publication replaces per-destination entries and does not
+remove stale ones.
 
 ## Constraints
 
-- Work builds on the staged extractor introduced by PR #766. Until that PR
-  merges, this branch is stacked on its head and carries its commits; the final
-  pull request must be rebased onto `main` once #766 lands.
+- Work builds on the staged extractor introduced by PR #766, which merged into
+  `main` as `dcb1af0c2`; this branch is rebased directly onto that head.
 - Do not change the command-line interface in
   `benchmarks/fetch_main_benchmark_baseline.py`, the signature or return value
   of `extract_artefact_archive`, or any public Cuprum API.
@@ -235,13 +238,6 @@ in one does not offset another.
   conflict on every #766 update. `OutputTarget` keeps the extractor within
   Ruff's four-argument limit after the reservation parameter was added.
   Date/Author: 2026-12-10, implementation agent.
-- D10. Decision: after #766 squash-merged as `dcb1af0c2`, replay only this
-  branch's own commits onto `origin/main` with
-  `git rebase --onto origin/main 9f49d4585`, rather than a plain rebase.
-  Rationale: the branch's ancestry still contained #766's pre-squash commits,
-  which a plain rebase would have replayed against their own squashed
-  equivalent. The `--onto` base names the first commit of this branch's work.
-  Date/Author: 2026-12-11, implementation agent.
 - D9. Decision: give the classic Pylint subprocess contracts the same
   180-second bound the file already gives its DF12 cases. Rationale:
   `make lint` runs those contracts through `uv tool run`; on a host under heavy
@@ -250,6 +246,23 @@ in one does not offset another.
   subprocess cases must state their own bound, and the classic cases were the
   remaining exception. Rejected option: retry the gate until host load falls,
   which would leave a known flake in place. Date/Author: 2026-12-10,
+  implementation agent.
+- D10. Decision: after #766 squash-merged as `dcb1af0c2`, replay only this
+  branch's own commits onto `origin/main` with
+  `git rebase --onto origin/main 9f49d4585`, rather than a plain rebase.
+  Rationale: the branch's ancestry still contained #766's pre-squash commits,
+  which a plain rebase would have replayed against their own squashed
+  equivalent. The `--onto` base names the first commit of this branch's work.
+  Date/Author: 2026-12-11, implementation agent.
+- D11. Decision: keep the Windows boundary on `ctypes` rather than
+  `msvcrt.locking` or a third-party package. Rationale: the issue requires
+  `CreateFileW` with `FILE_FLAG_OPEN_REPARSE_POINT`, inspection of the opened
+  handle's attributes before locking, and a blocking exclusive `LockFileEx` on
+  byte zero. `msvcrt.locking` operates on a CRT descriptor, cannot open the
+  reparse point itself, and its `LK_LOCK` mode is a bounded retry rather than a
+  blocking wait. `ctypes` is the Standard Library's FFI and adds no dependency;
+  the repository defines no prohibition on it. Rejected option: weaken the
+  required Windows semantics to fit `msvcrt`. Date/Author: 2026-12-11,
   implementation agent.
 
 ## Outcomes & retrospective
@@ -372,7 +385,8 @@ when either component names the lock file under the host's filename equivalence.
   still held.
 - `L-serialization`: if `A` is paused after its first publication move and `B`
   is attempting the lock, `B` publishes nothing until `A` releases; then `B`
-  publishes its complete set. Follows from `INV-exclusion` plus the extractor
+  publishes all of its own members without interleaving. Earlier files that `B`
+  does not publish remain. Follows from `INV-exclusion` plus the extractor
   holding the lock across every move.
 - `L-termination`: after an owner is forcibly terminated, a later extractor
   acquires the same lock. Follows from OS lock lifetime semantics; the
@@ -421,7 +435,8 @@ when either component names the lock file under the host's filename equivalence.
   staged file, signals, waits, then publishes its second; a contender blocked
   on the lock publishes afterwards. Expected: while the owner is paused the
   directory contains exactly the owner's first file; after both finish it
-  contains exactly the contender's files.
+  contains the contender's replacements for both names (the contender publishes
+  the same two names, so no stale owner-only file remains in this fixture).
 - Windows native: reparse-point rejection for live and dangling symlinks,
   different `TEMP`/`TMP` values across contending children, and the persistent
   lock file's presence. Expected: `OSError` with `ELOOP`; symlink targets are

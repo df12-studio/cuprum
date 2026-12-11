@@ -4780,18 +4780,6 @@ work in issues #785, #787, and #788.
   [#785](https://github.com/leynos/cuprum/issues/785).
 - `benchmarks/_archive_preflight.py` — central-directory walking and member
   counting before `ZipFile` allocates records; ZIP64 layouts are rejected.
-- `benchmarks/_archive_paths.py` — member-path containment and lock-path
-  reservation: file members must resolve strictly inside the output root,
-  directory members may name the root itself, and neither may claim the
-  reserved lock entry. It owns `OutputTarget`, the resolved root plus its
-  reservation.
-- `benchmarks/_artefact_lock.py` — acquires the platform lock for an output
-  root and yields the root filenames reserved for it. POSIX opens the directory
-  and blocks on `flock(LOCK_EX)`; Windows opens the persistent lock file with
-  `FILE_FLAG_OPEN_REPARSE_POINT`, rejects a reparse point through the handle,
-  blocks on `LockFileEx` for byte zero, and adds the file's actual short name
-  to the reservation. `require_lock_path_unclaimed` compares a member's
-  normalized root component and its resolved destination with the reservation.
 - `benchmarks/_github_http.py` — authenticated GitHub request construction,
   bounded response reads, retries, and cross-origin redirect policy for
   benchmark baseline discovery and downloads. `_load_bounded_response_bytes`
