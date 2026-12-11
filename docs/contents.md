@@ -185,6 +185,10 @@ and the content boundary.
   keep nextest's default ordering, grouping, and concurrency, closing #606 as
   superseded because ADR-027 removed the `compile_tests` binaries it proposed
   to re-order.
+- [ADR-033: Bound an owned handle's lifetime independently of wait][adr-033] -
+  accepted decision to compose a caller-owned, spawn-inclusive watchdog from
+  `RunningCommand.wait(timeout=...)`, preserving the wait-relative timeout
+  contract and adding no runtime API.
 
 ## Requests for comments
 
@@ -276,6 +280,7 @@ and the content boundary.
 [adr-030]: adrs/adr-0030-pytest-session-layout-is-deferred.md
 [adr-031]: adrs/adr-0031-retain-default-nextest-scheduling.md
 [adr-032]: adrs/adr-0032-owned-live-byte-streams.md
+[adr-033]: adrs/adr-0033-owned-handle-lifetime-budget.md
 [execplan-777]: execplans/issue-777-audition-validated-integer-crates-at-the-buffersize-boundary.md
 [local-validation]: local-validation-of-github-actions-with-act-and-pytest.md
 [migration-020]: v0-2-0-migration-guide.md

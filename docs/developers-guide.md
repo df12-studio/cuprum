@@ -11137,10 +11137,83 @@ command: `_build_handle_result` calls `resource_usage_for(run.process, None)`
 with no before-spawn snapshot, which selects the child's own figure and leaves
 the aggregate fallback unreachable rather than measuring it late.
 
-See [Cuprum design](cuprum-design.md) §13.10 for the accepted rationale, and
+**The published lifetime-budget recipe depends on four handle guarantees.** The
+recipe is a caller-owned watchdog that calls `wait(timeout=remaining)` against
+a deadline sampled before `start()`; it is stated in
+[ADR-033](adrs/adr-0033-owned-handle-lifetime-budget.md) and tested in
+`cuprum/unittests/test_running_command_lifetime_budget.py`. Because it adds no
+runtime API, changing any of the four below can break a documented contract
+without changing a public signature:
+
+1. **One settlement serves every waiter.** The watchdog must share the same
+   settlement as a foreground or later `wait()`, so the two observe one
+   `CommandResult` rather than two outcomes.
+2. **A deadline belongs to the caller that named it.** The watchdog's expiry
+   must stop the child and raise only to the watchdog task; a concurrent
+   unbounded `wait()` must receive the recorded result. Moving the deadline
+   into the shared settlement would impose it on every waiter.
+3. **A cancelled waiter must not cancel the settlement.** The recipe joins
+   the watchdog after the ownership context exits, so the settlement has to
+   survive both the watchdog's own cancellation and any cancellation that
+   reaches the joining caller. This is the shield in `_Settlement`, not a
+   property of the watchdog.
+4. **Expiry leaves a readable result and an idempotent teardown.** The
+   recorded `CommandResult` must remain readable after `TimeoutExpired`, and
+   `__aexit__` after expiry must report that result rather than signalling
+   again or raising. The expiry's captured output depends on capture being
+   forced on for every handle.
+
+The recipe's tests are split by responsibility; the
+[repository layout](repository-layout.md#owned-handle-lifetime-budget-recipe-modules)
+maps each support module and case file. The process-level guard requires
+identity-safe pidfds: it refuses to start without them, and it fails while
+recording a live child whose handle cannot be opened, so the started child is
+settled through its ownership context rather than left to a body that may never
+reach a context exit. The real-child cases skip where pidfds are absent. A
+parent whose descendant can be reclaimed only through the guard is recorded with
+`reclaim_ack=...`, so an expiry waits for that acknowledgement and refuses to
+signal a parent whose reclaim is still unconfirmed. A run that leaves a reader,
+writer, or watchdog task pending, or an unretrieved task failure, fails
+owned-cleanup assertion.
+
+`tests/helpers/pipe_holding_child_support.py` owns the fixture sources that
+make the reclaim barriers real: `PIPE_HOLDING_PARENT_SOURCE` spawns
+`PIPE_HOLDING_GRANDCHILD_SOURCE`, which inherits the run's pipes and ignores
+`SIGTERM`. The parent reclaims through `SIGUSR1` or by polling
+`<pid_file>.reclaim`, waits `CUPRUM_RECLAIM_DELAY` seconds when set, kills and
+reaps the grandchild, and only then writes `<pid_file>.reclaimed`; that
+acknowledgement is what `reclaim_ack=...` waits for before the guard may signal
+the parent. `pipe_holding_child_argv` in `tests/helpers/timeouts.py` assembles
+this argv for the cases that need a descendant holding the pipes.
+
+The launch boundary samples two things before anything can observe it.
+`_run_bounded` reads the spawn-inclusive deadline before `start()`, so
+admission, spawn, the start event, and task attachment all spend the budget.
+`_start_launch_with_baseline` reads `Task.cancelling()` after `start()` returns
+and before the start observer runs, so a cancellation the observer requests is
+recognized as the caller's rather than mistaken for history. If the observer
+raises, `_settle_observer_failure` settles the started handle through
+`__aexit__` and joins that teardown through cancellation with the same
+baseline; a cancellation delivered during teardown outranks the observer's
+failure.
+
+The composition's properties are tested at two levels. `_raise_for_outcome` is
+enumerated with Hypothesis over cancellation, expiry, block, teardown, and
+watchdog outcomes; `_select_teardown_error` and
+`_select_independent_cancellation` have their own property module. A stateful
+machine draws the orderings of arming, completion, failure, self-cancellation,
+watchdog expiry, and caller cancellation, and checks the ranked outcome, a
+single composition cancellation, a settled child, and no pending tasks. The
+case files are listed in the
+[repository layout](repository-layout.md#owned-handle-lifetime-budget-recipe-modules).
+
+See [Cuprum design](cuprum-design.md) §13.10, including §13.10.8 for the
+composition, and
 [ADR-007](adrs/adr-0007-subprocess-execution-module-boundaries.md) — including
 its addenda of 2026-10-11 and 2026-10-13 — for the module boundaries and the
 private-import compatibility rules the handle's split preserves.
+
+See [Cuprum design](cuprum-design.md) §8.1.3 for the accepted rationale.
 
 ## Subprocess timeout observability
 
