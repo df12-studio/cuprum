@@ -40,6 +40,7 @@ from cuprum.unittests.test_running_command_lifetime_budget_descendants import (
 from tests.helpers.lifetime_cleanup import (
     ExternalCleanupUnavailableError,
     ExternalWatchdog,
+    ReclaimUnconfirmedError,
     pidfds_available,
 )
 from tests.helpers.live_byte_support import has_ended, wait_ended
@@ -377,33 +378,43 @@ def test_a_refused_signal_still_waits_for_the_control_file(
 ) -> None:
     """A refused SIGUSR1 still waits for the control-file acknowledgement."""
     pid_file = tmp_path / "refused-signal.pid"
-    with subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv runs the fixture
-        [
-            sys.executable,
-            "-c",
-            PIPE_HOLDING_PARENT_SOURCE,
-            PIPE_HOLDING_GRANDCHILD_SOURCE,
-            str(pid_file),
-        ],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    ) as child:
+    with (
+        ExternalWatchdog(30.0, context="refused signal") as guard,
+        subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv runs the fixture
+            [
+                sys.executable,
+                "-c",
+                PIPE_HOLDING_PARENT_SOURCE,
+                PIPE_HOLDING_GRANDCHILD_SOURCE,
+                str(pid_file),
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ) as child,
+    ):
         try:
             descendant = wait_for_pid_file(
                 pid_file,
                 seconds=10,
                 context="refused signal",
             )
+            guard.record(child.pid)
+            guard.record(descendant, owned=False)
             watch = _DescendantWatch(
                 pid_file=pid_file,
-                guard=ExternalWatchdog(30.0, context="refused signal"),
+                guard=guard,
                 context="refused signal",
                 handles=[typ.cast("RunningCommand", _PermissionDeniedHandle())],
                 descendants=[descendant],
                 descendant_starts=[descendant_support._process_start_time(descendant)],
                 reclaim=True,
             )
-            asyncio.run(descendant_support._reclaim_descendant(watch))
+            try:
+                asyncio.run(descendant_support._reclaim_descendant(watch))
+            except ReclaimUnconfirmedError:
+                guard.kill(descendant)
+                guard.kill(child.pid)
+                raise
             assert _reclaim_marker(pid_file).exists(), (
                 "the control file must still produce an acknowledgement"
             )

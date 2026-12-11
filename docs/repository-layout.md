@@ -90,7 +90,7 @@ The cases are split the same way: `test_running_command_lifetime_budget.py`
 (real-child recipe and compatibility), `..._doubles.py` (deterministic race
 outcomes), `..._cancellation.py` (cancellation orderings), `..._failures.py`
 (injected stop and settlement failures), `..._clock.py` (deadline origin),
-`..._descendants.py` and `..._registration.py` (INHERIT and OWN_GROUP
+`..._descendants.py` and `..._registration.py` (`INHERIT` and `OWN_GROUP`
 descendants), `..._reclaim_cancellation.py` (reclaim barriers),
 `..._precedence.py` and `..._selection.py` (Hypothesis properties), and
 `..._stateful.py` (the composition's orderings). `test_lifetime_cleanup.py`
