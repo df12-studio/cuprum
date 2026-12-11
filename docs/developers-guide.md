@@ -4771,39 +4771,30 @@ concurrent path containment are tracked as follow-up work in
 [#785](https://github.com/leynos/cuprum/issues/785) and
 [#787](https://github.com/leynos/cuprum/issues/787).
 
-- `benchmarks/_artefact_archive.py` — the single extraction orchestration
-  point: expanded-size policy, the staging lifecycle, locking, and publication.
-  `extract_artefact_archive` runs the central-directory preflight, holds the
-  output lock, stages every member, and publishes only after all members
-  validate.
-- `benchmarks/_archive_limits.py` — `ArchiveLimits` per-member, whole-archive,
-  and member-count ceilings, plus the `ExpansionBudget` counters charged by the
-  streaming reader.
-- `benchmarks/_archive_stream.py` — bounded STORED/DEFLATE decompression into a
-  sink, declared-size and CRC validation, and zlib-error translation. Each
-  decompression call requests at most one 64 KiB output chunk.
-- `benchmarks/_archive_members.py` — per-member local-header validation of the
-  name, method, flags, CRC, and sizes, including ZIP64 local sizes resolved
-  through the local extra field, and the bounded compressed-data view.
-  Descriptor validation lives in `benchmarks/_archive_descriptor.py`.
-- `benchmarks/_archive_publication.py` — moves validated staged members to
-  their destinations. Transactional backups and rollback are tracked in
+The [repository layout](repository-layout.md) records module ownership and path
+responsibilities for these components. The behavioural contracts that matter
+when changing extraction are:
+
+- `ArchiveLimits` bounds each member, the whole archive, and the member count;
+  `ExpansionBudget` charges those counters while the streaming reader runs.
+- Decompression reads at most one 64 KiB output chunk per zlib call and
+  validates declared sizes and CRCs against the bytes produced.
+- Data descriptors are validated for presence, truncation, signature, and
+  agreement with the central record, including the eight-byte ZIP64 form.
+- A member's local header must agree with its central record, and a ZIP64 local
+  size is resolved through the local extra field.
+- `ArchiveLayout` is the single preflight result shared by parser construction
+  and member-region bounds. The preflight counts records before `ZipFile`
+  allocates them, enforces the member ceiling, and rejects archive-level ZIP64
+  layouts.
+- A genuine archive-level ZIP64 end record and locator are distinguished from
+  locator-shaped central file comments. A verified locator signature inside a
+  comment is neutralized before `ZipFile` reads the archive.
+- Member paths are contained under the output root, and the lock filename is
+  reserved on every platform.
+- Staged members are published only after every member validates.
+  Transactional backups and rollback are tracked in
   [#785](https://github.com/leynos/cuprum/issues/785).
-- `benchmarks/_archive_descriptor.py` — data-descriptor validation contract for
-  streamed members: presence, truncation, signature, and central-record
-  consistency. Its path responsibility is recorded in the
-  [repository layout](repository-layout.md).
-- `benchmarks/_archive_preflight.py` — end- and central-directory parsing,
-  member counting before `ZipFile` allocates records, and the `ArchiveLayout`
-  shared with member bounds. It rejects archive-level ZIP64 layouts.
-- `benchmarks/_archive_zip64.py` — resolves a member's ZIP64 local sizes and
-  validates the extra-field payload. It also recognizes genuine archive-level
-  ZIP64 end records and locators, and classifies locator-shaped comment
-  content, including a verified comment signature that must be neutralized for
-  `ZipFile`.
-- `benchmarks/_archive_paths.py` — member-path containment, lock-path
-  reservation, and the `OutputTarget` value naming the resolved root and its
-  reservation.
 - `benchmarks/_github_http.py` — authenticated GitHub request construction,
   bounded response reads, retries, and cross-origin redirect policy for
   benchmark baseline discovery and downloads. `_load_bounded_response_bytes`

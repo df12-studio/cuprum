@@ -33,6 +33,7 @@ from cuprum.unittests._artefact_archive_zip64_support import (
     fake_zip64_record_comment_archive,
     locator_like_comment_archive,
     locator_outside_comment_archive,
+    prefixed_forged_comment_archive,
     prepended_zip64_layout_archive,
     zip64_layout_archive,
 )
@@ -145,6 +146,29 @@ def test_extract_accepts_fake_zip64_content_inside_a_comment(
     )
 
 
+def test_extract_accepts_a_prefixed_forged_locator_comment(
+    tmp_path: pth.Path,
+) -> None:
+    """A forged locator in a prefixed archive's comment is not archive ZIP64."""
+    archive_bytes, payload = prefixed_forged_comment_archive()
+
+    extracted = extract_artefact_archive(
+        archive_bytes=archive_bytes,
+        output_dir=tmp_path / "output",
+        limits=_limits(),
+    )
+
+    assert [path.name for path in extracted] == ["baseline.json"], (
+        "the member should be published despite the forged comment"
+    )
+    assert extracted[0].read_bytes() == payload, (
+        "the member should hold the archived payload"
+    )
+    assert published_names(tmp_path / "output") == ["baseline.json"], (
+        "only the member should be published"
+    )
+
+
 def test_zip64_record_matches_rejects_a_negative_shift() -> None:
     """A record before the classic directory end is not a genuine locator."""
     buffer = bytearray(256)
@@ -173,11 +197,11 @@ def test_zip64_record_matches_rejects_a_negative_shift() -> None:
         + name
     )
     assert len(central) == 56, "fixture central record should fill its region"
-    buffer[100:156] = central
+    buffer[0:56] = central
     zip64 = struct.pack(
         "<IQHHIIQQQQ",
         0x06064B50,
-        44,
+        52,
         45,
         45,
         0,
@@ -187,13 +211,13 @@ def test_zip64_record_matches_rejects_a_negative_shift() -> None:
         56,
         100,
     )
-    buffer[44:100] = zip64
+    buffer[56:120] = zip64
     classic = ClassicDirectory(end=156, size=56)
 
     assert not _zip64_record_matches(
         bytes(buffer),
-        44,
-        locator_offset=100,
+        56,
+        locator_offset=120,
         classic=classic,
     ), "a negative prefix shift must be rejected even with a valid directory"
 

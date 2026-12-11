@@ -1,8 +1,13 @@
-"""Resolve ZIP64 local sizes for artefact archive members.
+"""Resolve ZIP64 local sizes and classify archive-level ZIP64 layouts.
 
 A member may encode its local sizes with the ZIP64 sentinel inside an
 otherwise legacy archive. Extraction accepts that encoding within the existing
 size limits and resolves both values through the local ZIP64 extra field.
+
+This module also owns the central-record walking used to classify a ZIP64 end
+record and locator. It distinguishes a genuine archive-level layout from a
+forged record and locator inside a central-directory file comment, so preflight
+can reject only the former and neutralize the latter for ``ZipFile``.
 """
 
 from __future__ import annotations
@@ -11,7 +16,9 @@ import dataclasses as dc
 import zipfile
 
 ZIP64_SENTINEL_32 = 0xFFFFFFFF
-_ZIP64_VALUE_BYTES = 8
+ZIP64_VALUE_BYTES = 8
+CENTRAL_DIRECTORY_SIGNATURE = b"PK\x01\x02"
+CENTRAL_DIRECTORY_RECORD_BYTES = 46
 _ZIP64_EXTRA_FIELD_ID = 0x0001
 _EXTRA_FIELD_HEADER_BYTES = 4
 
@@ -40,16 +47,16 @@ class LocalSizeFields:
 
 def _read_value(field: bytes, cursor: int, member: zipfile.ZipInfo) -> int:
     """Return one eight-byte ZIP64 value or reject a truncated field."""
-    if cursor + _ZIP64_VALUE_BYTES > len(field):
+    if cursor + ZIP64_VALUE_BYTES > len(field):
         msg = f"archive member {member.filename!r} has a truncated ZIP64 extra field"
         raise zipfile.BadZipFile(msg)
-    return int.from_bytes(field[cursor : cursor + _ZIP64_VALUE_BYTES], "little")
+    return int.from_bytes(field[cursor : cursor + ZIP64_VALUE_BYTES], "little")
 
 
 def _parse_values(field: bytes, member: zipfile.ZipInfo) -> tuple[int, int]:
     """Parse the local ZIP64 original and compressed sizes in order."""
     uncompressed = _read_value(field, 0, member)
-    compressed = _read_value(field, _ZIP64_VALUE_BYTES, member)
+    compressed = _read_value(field, ZIP64_VALUE_BYTES, member)
     return uncompressed, compressed
 
 
@@ -154,8 +161,6 @@ def require_local_zip64_field(
     _parse_values(field, member)
 
 
-_CENTRAL_DIRECTORY_SIGNATURE = b"PK\x01\x02"
-_CENTRAL_DIRECTORY_RECORD_BYTES = 46
 ZIP64_END_SIGNATURE = b"PK\x06\x06"
 ZIP64_LOCATOR_SIGNATURE = b"PK\x06\x07"
 ZIP64_LOCATOR_BYTES = 20
@@ -170,22 +175,29 @@ class ClassicDirectory:
     size: int
 
 
+def central_record_comment_range(
+    archive_bytes: bytes,
+    cursor: int,
+) -> tuple[int, int]:
+    """Return the comment start and end of the central record at *cursor*."""
+    name_length = int.from_bytes(archive_bytes[cursor + 28 : cursor + 30], "little")
+    extra_length = int.from_bytes(archive_bytes[cursor + 30 : cursor + 32], "little")
+    comment_length = int.from_bytes(archive_bytes[cursor + 32 : cursor + 34], "little")
+    start = cursor + CENTRAL_DIRECTORY_RECORD_BYTES + name_length + extra_length
+    return start, start + comment_length
+
+
 def _next_record_end(
     archive_bytes: bytes,
     cursor: int,
     end: int,
 ) -> int | None:
     """Return the next central record's end when it fits, or ``None``."""
-    if archive_bytes[cursor : cursor + 4] != _CENTRAL_DIRECTORY_SIGNATURE:
+    if archive_bytes[cursor : cursor + 4] != CENTRAL_DIRECTORY_SIGNATURE:
         return None
-    if cursor + _CENTRAL_DIRECTORY_RECORD_BYTES > end:
+    if cursor + CENTRAL_DIRECTORY_RECORD_BYTES > end:
         return None
-    name_length = int.from_bytes(archive_bytes[cursor + 28 : cursor + 30], "little")
-    extra_length = int.from_bytes(archive_bytes[cursor + 30 : cursor + 32], "little")
-    comment_length = int.from_bytes(archive_bytes[cursor + 32 : cursor + 34], "little")
-    record_end = (
-        cursor + _CENTRAL_DIRECTORY_RECORD_BYTES + name_length + extra_length
-    ) + comment_length
+    _, record_end = central_record_comment_range(archive_bytes, cursor)
     return record_end if record_end <= end else None
 
 

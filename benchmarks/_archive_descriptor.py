@@ -11,8 +11,9 @@ from __future__ import annotations
 import dataclasses as dc
 import zipfile
 
+from benchmarks._archive_zip64 import ZIP64_VALUE_BYTES
+
 _DATA_DESCRIPTOR_SIGNATURE = b"PK\x07\x08"
-_ZIP64_VALUE_BYTES = 8
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -129,7 +130,7 @@ def require_matching_descriptor(
     if start + 4 > region.data_end:
         msg = f"archive member {member.filename!r} is missing its data descriptor"
         raise zipfile.BadZipFile(msg)
-    width = _ZIP64_VALUE_BYTES if region.zip64 else 4
+    width = ZIP64_VALUE_BYTES if region.zip64 else 4
     field_bytes = 4 + 2 * width
     expected = _expected(member)
     # Check the unsigned reading first. An unsigned descriptor whose CRC equals

@@ -14,20 +14,22 @@ sentinel and a local extra field.
 from __future__ import annotations
 
 import dataclasses as dc
+import typing as typ
 import zipfile
 
 from benchmarks._archive_zip64 import (
+    CENTRAL_DIRECTORY_RECORD_BYTES,
+    CENTRAL_DIRECTORY_SIGNATURE,
     ZIP64_SENTINEL_32,
+    central_record_comment_range,
     has_locator,
     locator_comment_offset,
     require_locator_classified,
 )
 
 _EOCD_SIGNATURE = b"PK\x05\x06"
-_CENTRAL_DIRECTORY_SIGNATURE = b"PK\x01\x02"
 _EOCD_MIN_BYTES = 22
 _EOCD_MAX_COMMENT_BYTES = 0xFFFF
-_CENTRAL_DIRECTORY_RECORD_BYTES = 46
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -86,19 +88,16 @@ def _locate_eocd(archive_bytes: bytes) -> int:
     return offset
 
 
-def _require_supported_directory_layout(
-    archive_bytes: bytes,
-    eocd_offset: int,
-    *,
-    directory_size: int,
-    directory_offset: int,
-) -> None:
-    """Reject an archive-level ZIP64 directory layout."""
-    if ZIP64_SENTINEL_32 in {directory_size, directory_offset} or has_locator(
-        archive_bytes, eocd_offset
-    ):
-        msg = "ZIP64 archives are not supported"
-        raise ValueError(msg)
+def _reject_archive_level_zip64() -> typ.NoReturn:
+    """Raise the unsupported archive-level ZIP64 error."""
+    msg = "ZIP64 archives are not supported"
+    raise ValueError(msg)
+
+
+def _require_no_zip64_sentinels(directory_size: int, directory_offset: int) -> None:
+    """Reject end-record directory fields that use the ZIP64 sentinel."""
+    if ZIP64_SENTINEL_32 in {directory_size, directory_offset}:
+        _reject_archive_level_zip64()
 
 
 def _directory_bounds(archive_bytes: bytes, eocd_offset: int) -> tuple[int, int]:
@@ -111,12 +110,7 @@ def _directory_bounds(archive_bytes: bytes, eocd_offset: int) -> tuple[int, int]
         archive_bytes[eocd_offset + 16 : eocd_offset + 20],
         "little",
     )
-    _require_supported_directory_layout(
-        archive_bytes,
-        eocd_offset,
-        directory_size=directory_size,
-        directory_offset=directory_offset,
-    )
+    _require_no_zip64_sentinels(directory_size, directory_offset)
     # ZipFile tolerates data prepended before an otherwise valid archive by
     # shifting the recorded directory offset; mirror that layout adjustment.
     concat = eocd_offset - directory_size - directory_offset
@@ -128,10 +122,10 @@ def _directory_bounds(archive_bytes: bytes, eocd_offset: int) -> tuple[int, int]
 
 def _require_directory_record(archive_bytes: bytes, cursor: int, end: int) -> None:
     """Reject a truncated or malformed central-directory record."""
-    if archive_bytes[cursor : cursor + 4] != _CENTRAL_DIRECTORY_SIGNATURE:
+    if archive_bytes[cursor : cursor + 4] != CENTRAL_DIRECTORY_SIGNATURE:
         msg = "archive central directory is malformed"
         raise zipfile.BadZipFile(msg)
-    if cursor + _CENTRAL_DIRECTORY_RECORD_BYTES > end:
+    if cursor + CENTRAL_DIRECTORY_RECORD_BYTES > end:
         msg = "archive central directory is truncated"
         raise zipfile.BadZipFile(msg)
 
@@ -141,18 +135,6 @@ def _require_member_count(count: int, *, max_members: int) -> None:
     if count > max_members:
         msg = f"archive declares {count} members, exceeding the limit of {max_members}"
         raise ValueError(msg)
-
-
-def _record_comment_range(
-    archive_bytes: bytes,
-    cursor: int,
-) -> tuple[int, int]:
-    """Return the comment start and end of the central record at *cursor*."""
-    name_length = int.from_bytes(archive_bytes[cursor + 28 : cursor + 30], "little")
-    extra_length = int.from_bytes(archive_bytes[cursor + 30 : cursor + 32], "little")
-    comment_length = int.from_bytes(archive_bytes[cursor + 32 : cursor + 34], "little")
-    start = cursor + _CENTRAL_DIRECTORY_RECORD_BYTES + name_length + extra_length
-    return start, start + comment_length
 
 
 def _require_directory_entry_count(
@@ -171,23 +153,15 @@ def _require_directory_entry_count(
         _require_directory_record(archive_bytes, cursor, end)
         count += 1
         _require_member_count(count, max_members=max_members)
-        comment_start, comment_end = _record_comment_range(archive_bytes, cursor)
+        comment_start, comment_end = central_record_comment_range(
+            archive_bytes,
+            cursor,
+        )
         cursor = comment_end
     if cursor != end:
         msg = "archive central directory is malformed"
         raise zipfile.BadZipFile(msg)
     return comment_start, comment_end
-
-
-def _in_comment(
-    offset: int,
-    *,
-    comment_range: tuple[int, int],
-    length: int,
-) -> bool:
-    """Return whether *length* bytes at *offset* lie inside the comment."""
-    comment_start, comment_end = comment_range
-    return offset >= comment_start and offset + length <= comment_end
 
 
 def preflight_archive(archive_bytes: bytes, *, max_members: int) -> ArchiveLayout:
@@ -220,15 +194,25 @@ def preflight_archive(archive_bytes: bytes, *, max_members: int) -> ArchiveLayou
         directory_start=directory_start,
         directory_size=directory_size,
     )
-    comment_range = _require_directory_entry_count(
-        archive_bytes,
-        layout,
-        max_members=max_members,
-    )
+    try:
+        comment_range = _require_directory_entry_count(
+            archive_bytes,
+            layout,
+            max_members=max_members,
+        )
+    except zipfile.BadZipFile:
+        # Genuine archive-level ZIP64 bytes do not form the legacy directory
+        # this preflight walks. Classify that layout before reporting the
+        # directory as malformed; comment content never reaches this branch.
+        if has_locator(archive_bytes, eocd_offset):
+            _reject_archive_level_zip64()
+        raise
     parser_comment_offset = locator_comment_offset(
         archive_bytes,
         eocd_offset,
         comment_range,
     )
+    if parser_comment_offset is None and has_locator(archive_bytes, eocd_offset):
+        _reject_archive_level_zip64()
     require_locator_classified(archive_bytes, eocd_offset, parser_comment_offset)
     return dc.replace(layout, parser_comment_offset=parser_comment_offset)

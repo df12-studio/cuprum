@@ -504,6 +504,80 @@ def locator_outside_comment_archive() -> bytes:
     return bytes(archive_bytes)
 
 
+def _forged_comment_decoy_payload(directory_size: int) -> bytes:
+    """Return member bytes holding a decoy central record."""
+    decoy_header = struct.pack(
+        "<IHHHHHHIIIHHHHHII",
+        0x02014B50,
+        20,
+        20,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        directory_size - 46,
+        0,
+        0,
+        0,
+        0,
+    )
+    return b"A" * 40 + decoy_header + b"B" * 30
+
+
+def _prefixed_archive_bytes(
+    payload: bytes,
+    *,
+    name: str,
+    comment_length: int,
+) -> bytes:
+    """Return a one-member legacy archive with the supplied comment length."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_STORED) as archive:
+        info = zipfile.ZipInfo(name)
+        info.comment = bytes(comment_length)
+        archive.writestr(info, payload)
+    return buffer.getvalue()
+
+
+def prefixed_forged_comment_archive() -> tuple[bytes, bytes]:
+    """Build a prefixed legacy archive with a forged locator in its comment.
+
+    The decoy central record starts in member data and ends where the real
+    directory ends, so its shifted bounds satisfy the locator arithmetic while
+    the forged end record and locator remain inside the final file comment.
+
+    Returns
+    -------
+    tuple[bytes, bytes]
+        The prefixed archive and the payload stored in its member.
+    """
+    name = b"baseline.json"
+    comment_length = 76
+    directory_size = 46 + len(name) + comment_length
+    payload = _forged_comment_decoy_payload(directory_size)
+    archive_bytes = bytearray(
+        _prefixed_archive_bytes(
+            payload,
+            name=name.decode(),
+            comment_length=comment_length,
+        )
+    )
+    eocd = _eocd(archive_bytes)
+    size = int.from_bytes(archive_bytes[eocd + 12 : eocd + 16], "little")
+    offset = int.from_bytes(archive_bytes[eocd + 16 : eocd + 20], "little")
+    assert size == directory_size, "fixture directory should hold one record"
+    record = eocd - 76
+    locator = eocd - 20
+    archive_bytes[record:locator] = _zip64_end_record(size, offset)
+    archive_bytes[locator:eocd] = _zip64_locator(eocd)
+    return b"P" * 128 + bytes(archive_bytes), payload
+
+
 def locator_like_comment_archive() -> bytes:
     """Build an archive whose central file comment ends with a locator.
 
