@@ -1,4 +1,4 @@
-# Architectural decision record (ADR) 033: Serialize worktree project-environment access
+# Architectural decision record (ADR) 034: Serialize worktree project-environment access
 
 ## Status
 
