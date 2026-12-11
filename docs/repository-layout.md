@@ -34,10 +34,11 @@ _Figure 1: Simplified repository tree for contributor orientation._
 | `benchmarks/_archive_limits.py`      | Expanded-size and member-count ceilings shared by the streaming reader and the extraction preflight.                                             |
 | `benchmarks/_archive_stream.py`      | Bounded STORED/DEFLATE member decompression, declared-size and CRC validation, and zlib-error translation.                                       |
 | `benchmarks/_archive_members.py`     | Local-header and bounded member-range validation; extended header invariants are tracked in [#788](https://github.com/leynos/cuprum/issues/788). |
+| `benchmarks/_archive_paths.py`       | Member-path containment, lock-path reservation, and `OutputTarget` (resolved root plus its reservation).                                         |
 | `benchmarks/_archive_publication.py` | Staged-member publication; transactional backups and rollback are tracked in [#785](https://github.com/leynos/cuprum/issues/785).                |
-| `benchmarks/_artefact_archive.py`    | Bounded member staging and extraction orchestration; composes preflight, paths, streaming, and publication.                                      |
 | `benchmarks/_archive_preflight.py`   | End- and central-directory parsing and member counting; rejects ZIP64 and oversized directories before `ZipFile`.                                |
-| `benchmarks/_archive_paths.py`       | Member-path containment checks against the resolved output root.                                                                                 |
+| `benchmarks/_artefact_archive.py`    | Bounded member staging and extraction orchestration; composes preflight, paths, streaming, publication, and the output lock.                     |
+| `benchmarks/_artefact_lock.py`       | POSIX `flock` and Windows `LockFileEx` locking, reserved lock-filename matching, and reparse-point rejection at the persistent lock file.        |
 | `cuprum/`                            | Python package source for the command catalogue, safe command builders, execution runtime, streams, and Rust backend adapter.                    |
 | `docs/`                              | User, maintainer, design, decision, roadmap, and reference documentation.                                                                        |
 | `docs/execplans/`                    | Durable execution plans for non-trivial implementation work.                                                                                     |
