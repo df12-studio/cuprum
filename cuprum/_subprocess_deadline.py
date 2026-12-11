@@ -30,7 +30,7 @@ import typing as typ
 from cuprum._process_exit import _await_process_exit
 from cuprum._process_lifecycle import _terminate_all_shielded
 from cuprum._subprocess_timeout import _require_timeout
-from cuprum._teardown_policy import _TeardownPolicy
+from cuprum._teardown_policy import _OwnershipFacts, teardown_policy_for
 from cuprum._timeout_reporting import _report_timeout_expiry
 
 if typ.TYPE_CHECKING:
@@ -43,7 +43,7 @@ async def _wait_for_exit_code(
     process: asyncio.subprocess.Process,
     ctx: ExecutionContext,
     *,
-    owns_group: bool,
+    ownership: _OwnershipFacts,
     observation: _StageObservation | None = None,
 ) -> tuple[int, float]:
     """Wait for a subprocess exit code, terminating it on expiry or cancel.
@@ -96,7 +96,7 @@ async def _wait_for_exit_code(
         # unwinding from.
         await _terminate_all_shielded(
             (process,),
-            _TeardownPolicy(ctx.cancel_grace, owns_group=owns_group),
+            teardown_policy_for(ctx, ownership=ownership),
             observations=(observation,) if observation is not None else (),
         )
         raise
@@ -104,69 +104,80 @@ async def _wait_for_exit_code(
     return exit_code, exited_at
 
 
+def _remaining_deadline(execution: _SubprocessExecution) -> float | None:
+    """Return the seconds left for a supervised exit wait, or the full timeout.
+
+    Only the supervised policy shares its pre-spawn budget with startup;
+    INHERIT and OWN_GROUP keep their previous full wait.
+
+    Returns
+    -------
+    float | None
+        The seconds left, or ``None`` when no timeout is configured.
+    """
+    timeout = execution.timeout
+    if timeout is None or not execution.supervises_descendants:
+        return timeout
+    started_at = getattr(execution, "started_at", 0.0)
+    elapsed = 0.0
+    if started_at > 0:
+        clock = getattr(
+            execution.observation,
+            "monotonic_clock",
+            time.monotonic,
+        )
+        elapsed = clock() - started_at
+    return timeout - elapsed
+
+
 async def _wait_for_exit_code_within_timeout(
     process: asyncio.subprocess.Process,
     execution: _SubprocessExecution,
 ) -> tuple[int, float]:
-    """Await the exit code under ``execution.timeout``, or unbounded when ``None``.
+    """Await the exit code under the run's remaining deadline.
 
-    A non-positive timeout denotes an already-elapsed deadline. ``asyncio.timeout``
-    would only schedule its cancellation for the next event-loop iteration, so a
-    fast, already-exited process whose ``wait()`` never suspends would race past
-    it and return successfully. To keep ``run(timeout=0)`` deterministic — and to
-    preserve the behaviour of the ``asyncio.wait_for`` implementation this
-    replaced — a non-positive deadline expires immediately: the deadline wait
-    is skipped, so the process is never given the chance to exit on its own,
-    but terminating it still awaits its actual exit before
-    :class:`TimeoutError` is raised.
-
-    Stream consumers belong to the caller, which drains them exactly once via
-    :func:`cuprum._subprocess_wait._reconcile_run_tasks`; terminating the
-    process here lets those consumers reach EOF during that drain.
-
-    Both expiry routes emit a structured ``cuprum.timeout`` log record and a
-    best-effort ``timeout`` observe event tagged with the timeout mode
-    (``"non_positive_immediate"`` versus ``"elapsed_deadline"``) before the
-    :class:`TimeoutError` propagates; both are best-effort and cannot mask the
-    timeout.
+    The configured timeout is measured from the run's pre-spawn start, so time
+    spent in startup is deducted here rather than granted again. A non-positive
+    remainder expires immediately. Stream consumers belong to the caller, which
+    drains them exactly once when this wait fails.
 
     Returns
     -------
     tuple[int, float]
-        The process exit code and the ``perf_counter`` timestamp of exit,
-        as produced by :func:`_wait_for_exit_code`.
+        The process exit code and the ``perf_counter`` timestamp of exit.
 
     Raises
     ------
     TimeoutError
-        If ``execution.timeout`` is non-positive, denoting an
-        already-elapsed deadline; the process is terminated first.
+        If the remaining deadline is non-positive or expires.
     """
     timeout = execution.timeout
-    if timeout is not None and timeout <= 0:
+    remaining = _remaining_deadline(execution)
+    ownership = _OwnershipFacts(
+        owns_group=execution.owns_process_group,
+        supervised=execution.supervises_descendants,
+    )
+    if remaining is not None and remaining <= 0:
         # Shielded for the same reason as the cancellation branch above: a
         # caller cancelling here would otherwise skip the reap.
         await _terminate_all_shielded(
             (process,),
-            _TeardownPolicy(
-                execution.ctx.cancel_grace,
-                owns_group=execution.owns_process_group,
-            ),
+            teardown_policy_for(execution.ctx, ownership=ownership),
             observations=(execution.observation,),
         )
         _report_timeout_expiry(
             execution.observation,
             pid=process.pid,
-            configured_timeout=timeout,
+            configured_timeout=typ.cast("float", timeout),
             mode="non_positive_immediate",
         )
         raise TimeoutError
     try:
-        async with asyncio.timeout(timeout):
+        async with asyncio.timeout(remaining):
             return await _wait_for_exit_code(
                 process,
                 execution.ctx,
-                owns_group=execution.owns_process_group,
+                ownership=ownership,
                 observation=execution.observation,
             )
     except TimeoutError as exc:

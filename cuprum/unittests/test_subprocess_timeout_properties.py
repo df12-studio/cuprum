@@ -136,6 +136,7 @@ class _Execution:
     timeout: float | None
     observation: _NullObservation = dc.field(default_factory=_NullObservation)
     owns_process_group: bool = False
+    supervises_descendants: bool = False
 
 
 def _execution(configured: float | None, grace: float) -> _SubprocessExecution:

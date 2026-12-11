@@ -57,17 +57,31 @@ class ProcessGroupPolicy(enum.StrEnum):
     Ownership is bounded. A descendant that leaves the group deliberately —
     with ``setsid()`` or ``setpgid()`` — is outside it and outside the
     guarantee, as are the run's ancestors, its siblings, and any process that
-    predates the spawn. Callers needing containment for a descendant that
-    detaches its own session require a supervisor, a control group, or a
-    container.
+    predates the spawn.
+
+    ``SUPERVISE_DESCENDANTS`` gives the run a dedicated Linux supervisor that
+    is the child subreaper of the command it starts. When a descendant's parent
+    exits, the supervisor adopts it even if it changed its session or process
+    group, so teardown on a timeout or cancellation stops and reaps the whole
+    descendant subtree, including a worker that called ``setsid()``.
+    The guarantee applies on ordinary exit too: surviving descendants are
+    stopped before the run returns, so a process that must outlive its
+    launcher belongs on ``launch_detached()`` rather than under this policy.
+    The supervisor signals only its own unreaped children, so a recycled
+    process identifier cannot be signalled. It is not a sandbox: a process
+    outside the descendant subtree is out of reach. The policy is available
+    only on Linux and only through ``run()`` / ``run_sync()`` and their byte
+    counterparts; the other entry points reject it.
 
     ``OWN_GROUP`` is rejected with a :class:`ValueError` at spawn on Windows,
     which has no POSIX process group and no way to assign a Job Object
-    atomically with process creation.
+    atomically with process creation. ``SUPERVISE_DESCENDANTS`` is rejected
+    with a :class:`ValueError` before a child exists on every other platform.
     """
 
     INHERIT = "inherit"
     OWN_GROUP = "own_group"
+    SUPERVISE_DESCENDANTS = "supervise_descendants"
 
 
 def _parse_process_group_policy(

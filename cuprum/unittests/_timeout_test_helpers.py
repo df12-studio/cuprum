@@ -89,6 +89,11 @@ class _RecordingObservation:
     """Observation double recording emitted ``(phase, _EventDetails)`` pairs."""
 
     events: list[tuple[str, _EventDetails]] = dc.field(default_factory=list)
+    monotonic: float = 0.0
+
+    def monotonic_clock(self) -> float:
+        """Return the fixed reading a deadline is a remainder from."""
+        return self.monotonic
 
     def emit(self, phase: str, details: _EventDetails) -> None:
         """Record an emitted observe event."""
@@ -147,6 +152,7 @@ class _DeadlineExecution:
     timeout: float | None
     observation: _Observation = dc.field(default_factory=_RecordingObservation)
     owns_process_group: bool = False
+    supervises_descendants: bool = False
     started_at: float = 0.0
 
 

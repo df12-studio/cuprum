@@ -2487,6 +2487,18 @@ sequenceDiagram
   configuration, process identifier, and per-stream collectors into the
   consumer tasks; `_RunTaskOwnership` retains those consumers and collectors
   until the one success or teardown reconciliation point.
+- `cuprum/_subprocess_stream_deadline.py` owns the post-exit drain state
+  machine: it waits on the work and EOF windows, waking on line-activity and
+  stdin-writer idle events, and re-evaluates the windows after every expiry so
+  late work is judged against the run deadline. The bounded reconciliation that
+  follows an expiry lives in `cuprum/_subprocess_stream_settlement.py`, which
+  cancels a settlement that outlives its window, absorbs repeated caller
+  cancellations while the shielded settlement finishes, and decodes the
+  consumers that did settle. Capture finalization and the fragment-callback
+  guard live in `cuprum/_subprocess_stream_post_exit.py` beside the other
+  post-exit helpers. An expired reconciliation therefore reports a stream that
+  already completed with its captured text, and a cancelled stream keeps its
+  own empty position.
 - `cuprum/_subprocess_streams.py` owns single-command stream-consumer
   *construction* and *routing*: `_create_stream_callback` composes the per-line
   callback, `_prepare_stream_spawn` resolves the config pair before any
@@ -2785,6 +2797,55 @@ and stdin lifecycles independently testable without altering observable
 execution, cancellation, timeout, or event semantics. The accepted rationale
 and alternatives are recorded in
 [ADR-007](adrs/adr-0007-subprocess-execution-module-boundaries.md).
+
+#### Supervised descendants
+
+`ProcessGroupPolicy.SUPERVISE_DESCENDANTS` adds one process to the run's
+lifecycle without changing its public shape. The host's direct child is a
+dedicated supervisor; the command is that supervisor's child. The supervisor
+sets `PR_SET_CHILD_SUBREAPER` on itself, so an orphaned descendant that left
+the command's session or process group is adopted by it. The host keeps reaping
+its direct child through `_Wait4Process`; the pids, exit status, and `wait4`
+usage it reports are the command's, sent by the supervisor on a private control
+channel.
+
+`cuprum/_supervisor_spawn.py` owns the host-side spawn: it writes the request
+(argv, resolved environment, working directory, and grace) into a memfd,
+creates an `AF_UNIX` socket pair, and starts `cuprum/_supervise.py` with both
+descriptors. `cuprum/_supervise.py` is a shim that registers a stub `cuprum`
+package and imports `cuprum/_supervisor_runtime.py`, so the supervisor loads
+two stdlib-only modules rather than the whole library.
+`cuprum/_supervisor_protocol.py` owns the framed records both sides share;
+`cuprum/_supervisor_channel.py` owns the host's incremental reader and the
+terminate request; `cuprum/_supervisor_pipes.py` owns the host-side stdio
+helpers; `cuprum/_supervisor_process.py` wraps the supervisor as an
+`asyncio.subprocess.Process` and performs the teardown request and allowance;
+`cuprum/_supervisor_failures.py` maps a failure record to the host's exception;
+`cuprum/_supervisor_cleanup.py` owns the subtree scan, signalling, and reaping
+primitives; and `cuprum/_supervisor_cleanup_round.py` owns the round loop,
+deadline, and escalation decisions built on them.
+
+Cleanup signals only the supervisor's live direct children, read fresh each
+round from the kernel's per-task `children` lists
+(`/proc/<pid>/task/<tid>/children`). Reading only those lists avoids touching
+unrelated processes, so a `hidepid` mount cannot hide or deny an owned child; a
+kernel without the list is refused before the command is created. A pid cannot
+be recycled while its process is waitable, and the supervisor is the only
+reaper of its children, so a listed child cannot have become a stranger before
+the signal. Killing a child makes its children the supervisor's, so a worker
+that started its own session is reached one level after the parent that
+orphaned it. Process groups are never signalled, which is why the group-name
+reuse window ADR-021 records does not apply. Termination of the command itself,
+on timeout or cancellation, is a request on the supervisor's control channel;
+only a supervisor that exhausts its allowance is signalled directly.
+
+An ordinary command exit starts the same cleanup, so a managed run under this
+policy does not leave descendants behind; a process that must outlive its
+launcher belongs on `launch_detached()`. The policy is Linux-only and is
+refused on `lines()`, pipelines, owned handles, and detached launch before a
+child exists. The accepted rationale, the rejected alternatives, and the
+residual limits are recorded in
+[ADR-033](adrs/adr-0033-opt-in-supervised-descendants.md).
 
 ### 8.1.6 Detached command launch
 

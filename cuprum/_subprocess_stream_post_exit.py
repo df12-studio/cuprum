@@ -34,18 +34,24 @@ it, so the re-export direction is one-way and no cycle is introduced.
 from __future__ import annotations
 
 import asyncio
+import dataclasses as dc
+import time
 import typing as typ
 
-from cuprum._process_lifecycle import _terminate_all_shielded
+from cuprum._capture_cleanup import _finalize_capture_handles
+from cuprum._process_lifecycle import _shielded_cleanup, _terminate_all_shielded
 from cuprum._subprocess_stdin_reclaim import (
-    _await_task_to_completion,
-    _settle_stdin_writer,
+    _await_stdin_writer as _await_stdin_writer,
 )
+from cuprum._subprocess_timeout import _handle_stream_timeout
 from cuprum._teardown_policy import _TeardownPolicy
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+    from cuprum._capture_types import CaptureSink
     from cuprum._subprocess_execution import _SubprocessExecution
-    from cuprum._subprocess_wait_types import _RunTaskOwnership
+    from cuprum._subprocess_wait_types import _DrainPair, _RunTaskOwnership
 
 
 async def _settle_owned_group_before_draining(
@@ -102,61 +108,172 @@ async def _settle_owned_group_before_draining(
     )
 
 
-async def _await_stdin_writer(tasks: _RunTaskOwnership) -> None:
-    """Await the stdin writer, letting a failure reach the run's cleanup.
+# With no run deadline, active callback or producer work gets this long to
+# settle before the EOF window applies. It is deliberately longer than the EOF
+# window so a normal callback is not cancelled by the pipe guard.
+_INCOMPLETE_WORK_SETTLE_S = 5.0
 
-    The writer must finish before the consumers are gathered: it is what closes
-    the child's stdin, and a consumer waiting on a child still blocked reading
-    is a consumer waiting for a write that has not happened. A failure or
-    cancellation here propagates to the caller's post-exit boundary, which owns
-    the whole cleanup — group teardown included. Cleaning up here instead would
-    be the narrower repair that leaves the group unsettled.
 
-    The wait is shielded. Awaiting the writer task makes it this await's
-    ``_fut_waiter``, and ``Task.cancel()`` forwards — so without the shield the
-    boundary is woken only after the writer has finished dying, including the
-    close grace it bounds. The shield returns the cancellation at once instead.
-    It is a latency improvement and *not* what makes the run terminate: the
-    writer's own bounded settle does that (ADR 021 records the measurements).
+@dc.dataclass(slots=True)
+class _WriterCompletion:
+    """When the stdin writer finished, if it finished after the watch began."""
 
-    The shielded await is a *settle* rather than a bare await of the task, and
-    that is what supplies the bound the shield only protects. The writer's
-    ``_close_stdin`` grace bounds a write already in flight, but it is reached
-    only once the producer has finished producing; a producer parked in
-    ``anext`` never gets there, so a bare await would sit on this line with the
-    child already reaped and outlast the run's own deadline. The settle window
-    plus the cancel it falls back to is what makes the wait terminate in that
-    case, and it reclaims the task rather than leaving it parked.
+    finished_at: float | None = None
+    cancelled: bool = False
+    idle: asyncio.Event | None = None
 
-    The settle is wrapped in a task this frame keeps, rather than handed to
-    ``asyncio.shield`` as a bare coroutine, and the wrapper is what keeps a
-    late failure from being reported against no one. A bare
-    ``asyncio.shield(coro)`` creates the task itself and holds no reference to
-    it, and once the outer future is cancelled ``shield``'s done callback is
-    removed from the inner task — CPython does that deliberately, so that a
-    cancelled shield stops propagating the inner result. A settle that then
-    finishes with a failure, which is exactly what happens when the writer
-    fails inside the grace window, is left with nothing to retrieve it, and the
-    loop reports ``Task exception was never retrieved`` against a run that has
-    already ended.
 
-    The await itself therefore goes through
-    :func:`~cuprum._subprocess_stdin_reclaim._await_task_to_completion` rather
-    than ``asyncio.shield``, which retrieves the outcome whichever side of the
-    cancellation it lands on. That is not merely tidier than retaining the
-    settle and shielding it: from Python 3.14 ``shield`` re-registers its own
-    reporter on a still-pending inner task when the awaiting future is
-    cancelled, and the report it produces cannot be prevented by retrieving the
-    outcome first. A failure that arrives *before* the cancellation still
-    propagates as before.
+def _reported_timeout(execution: _SubprocessExecution) -> float:
+    """Return the timeout to report for a work-window expiry."""
+    if execution.timeout is not None:
+        return execution.timeout
+    return _INCOMPLETE_WORK_SETTLE_S
+
+
+def _watch_writer_completion(
+    tasks: _RunTaskOwnership,
+    execution: _SubprocessExecution,
+) -> _WriterCompletion:
+    """Record when the stdin writer finishes, from now on."""
+    idle = asyncio.Event()
+    completion = _WriterCompletion(idle=idle)
+    writer = tasks.stdin_task
+    if writer is None or writer.done():
+        # No writer, or one that finished before the watch began, so nothing
+        # it did can be late relative to a deadline checked after this point.
+        completion.finished_at = 0.0
+        idle.set()
+        return completion
+    clock: cabc.Callable[[], float] = getattr(
+        getattr(execution, "observation", None),
+        "monotonic_clock",
+        time.monotonic,
+    )
+
+    def record(task: asyncio.Future[typ.Any]) -> None:
+        """Record the writer's completion or cancellation."""
+        completion.cancelled = task.cancelled()
+        completion.finished_at = clock()
+        idle.set()
+
+    writer.add_done_callback(record)
+    return completion
+
+
+def _line_work_finished_late(execution: _SubprocessExecution) -> bool:
+    """Return whether caller line work finished after the run's deadline.
+
+    The consumer task's completion is not evidence either way: a descendant can
+    hold the pipe open after every callback has run, so the task can finish late
+    merely because cleanup released the pipe. Only the callback record shows
+    whether line work itself overran. Echo is synchronous and cannot still be
+    running once its chunk has been written.
+
+    Returns
+    -------
+    bool
+        ``True`` when a callback is running, cancelled, or finished late.
     """
-    if tasks.stdin_task is None:
+    if getattr(execution, "on_line", None) is None:
+        return False
+    activity = execution.line_activity
+    if activity.cancelled or activity.in_flight:
+        return True
+    if execution.timeout is None:
+        return False
+    last = activity.last_completed
+    if last is None:
+        return False
+    return last > execution.started_at + execution.timeout
+
+
+def _writer_finished_late(
+    execution: _SubprocessExecution,
+    writer: _WriterCompletion,
+) -> bool:
+    """Return whether the stdin writer was still running at the deadline.
+
+    Returns
+    -------
+    bool
+        ``True`` when the writer is pending, cancelled, or finished late.
+    """
+    if writer.cancelled:
+        return True
+    if writer.finished_at is None:
+        return True
+    if execution.timeout is None:
+        return False
+    return writer.finished_at > execution.started_at + execution.timeout
+
+
+def _io_finished_late(
+    execution: _SubprocessExecution,
+    writer: _WriterCompletion,
+) -> bool:
+    """Return whether line or stdin work finished after the run deadline."""
+    return _line_work_finished_late(execution) or _writer_finished_late(
+        execution,
+        writer,
+    )
+
+
+def _late_io_after_drain(
+    execution: _SubprocessExecution,
+    writer: _WriterCompletion,
+) -> bool:
+    """Return whether line or stdin work finished after the run deadline.
+
+    The pre-drain check cannot see a callback for an unterminated line that
+    only runs when the reader reaches end-of-file, so it is repeated after the
+    drain while the allowance for a reader released by cleanup still applies
+    to the settle window.
+
+    Returns
+    -------
+    bool
+        ``True`` when supervised line or stdin work finished late.
+    """
+    if not execution.supervises_descendants:
+        return False
+    return _io_finished_late(execution, writer)
+
+
+async def _raise_if_io_finished_late(
+    execution: _SubprocessExecution,
+    writer: _WriterCompletion,
+    drains: _DrainPair,
+    captures: tuple[CaptureSink | None, CaptureSink | None],
+) -> None:
+    """Raise the run timeout for late I/O after finalizing capture handles.
+
+    A capture spill must be finalized before the timeout leaves this frame:
+    the normal finalization after a completed drain is unreachable once the
+    late-I/O check raises.
+    """
+    if not _late_io_after_drain(execution, writer):
         return
-    settle = asyncio.ensure_future(_settle_stdin_writer(tasks.stdin_task))
-    await _await_task_to_completion(settle)
+    await _shielded_cleanup(_finalize_capture_handles(drains, captures))
+    _handle_stream_timeout(
+        TimeoutError(),
+        stdout_text=drains[0].payload,
+        stderr_text=drains[1].payload,
+        timeout=_reported_timeout(execution),
+    )
+
+
+# A run with no configured timeout is unbounded, so settled cleanup bounds its
+# wait for a survivor-held pipe; the window keeps a stuck pipe from hanging it.
+_INCOMPLETE_CLEANUP_DRAIN_S = 2.0
 
 
 __all__ = [
+    "_WriterCompletion",
     "_await_stdin_writer",
+    "_io_finished_late",
+    "_late_io_after_drain",
+    "_raise_if_io_finished_late",
+    "_reported_timeout",
     "_settle_owned_group_before_draining",
+    "_watch_writer_completion",
 ]

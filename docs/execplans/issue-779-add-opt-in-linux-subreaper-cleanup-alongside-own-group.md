@@ -1,0 +1,759 @@
+# ExecPlan: Opt-in Linux supervised-descendant cleanup
+
+## Status
+
+ACTIVE. Implementation is complete and published as draft PR #794 on branch
+`issue-779-add-opt-in-linux-subreaper-cleanup-alongside-own-group`. Delivery is
+waiting on hosted CI, the ExecPlan and original-issue assessments, and the
+formal review/merge loop.
+
+## Conformance basis
+
+- Issue [#779](https://github.com/leynos/cuprum/issues/779): add an opt-in
+  Linux supervised-descendant policy at the `ExecutionContext` boundary.
+- [ADR-021](../adrs/adr-0021-process-group-ownership.md): opt-in process-group
+  ownership, its two-phase teardown, and its documented limits.
+- [ADR-007](../adrs/adr-0007-subprocess-execution-module-boundaries.md):
+  subprocess execution is split by lifecycle concern.
+- [ADR-009](../adrs/adr-0009-enforce-oxford-spelling-in-source.md): en-GB
+  oxendict spelling in source and documentation.
+- `AGENTS.md` and the
+  [documentation style guide](../documentation-style-guide.md).
+- The documented limit in the [users' guide](../users-guide.md) that a
+  descendant which calls `setsid()` escapes `OWN_GROUP`.
+
+## Purpose and observable outcome
+
+Cuprum's `ProcessGroupPolicy.OWN_GROUP` gives a run bounded termination and
+reaping of the process group its child leads. A worker that starts a separate
+POSIX session leaves that group, so it outlives the group leader and is outside
+the guarantee. The concrete adopter is Shared Actions' coverage command, whose
+Linux watchdog subreaps orphaned workers so a timed-out command cannot leave
+work running.
+
+After this change a caller can write:
+
+```python
+ExecutionContext(process_group=ProcessGroupPolicy.SUPERVISE_DESCENDANTS)
+```
+
+and observe, on Linux:
+
+- command output, exit status, and resource usage are unchanged;
+- on timeout, async cancellation, and ordinary command exit, every descendant
+  of the command (including a worker in its own session) is stopped and reaped
+  within a documented cleanup allowance;
+- an unrelated process, and the wait status of any other child of Cuprum's
+  host process, are untouched;
+- clean-up signals are delivered only to processes that are provably still
+  this run's unreaped children, so a recycled process identifier cannot be
+  signalled;
+- a platform or setup failure before command creation is reported without
+  creating a command, and a startup failure after creation attempts reclamation
+  and reports the failure;
+- `INHERIT`, `OWN_GROUP`, and detached-launch semantics are byte-for-byte
+  unchanged.
+
+`lines()`, `Pipeline`, `start()`, `start_bytes()`, and `launch_detached()`
+reject the new policy with a clear `ValueError`; the issue scopes the policy to
+`run()` / `run_sync()` and their byte counterparts.
+
+## Context and orientation
+
+The policy rides on `cuprum/sh/execution.py::ProcessGroupPolicy` and
+`ExecutionContext.process_group`. Spawn decisions live in
+`cuprum/_subprocess_context.py` (`_ownership_spawn_kwargs`) and the spawn seam
+in `cuprum/_subprocess_spawn.py` / `cuprum/_wait4_spawn.py`. Teardown decisions
+live in `cuprum/_process_lifecycle.py`, `cuprum/_process_signal.py`,
+`cuprum/_teardown_policy.py`, and `cuprum/_group_teardown.py`. Direct runs are
+orchestrated by `cuprum/_subprocess_execution.py`,
+`cuprum/_subprocess_direct_run.py`, and `cuprum/_subprocess_stream_run.py`;
+results and events read `process.pid`.
+
+The clean-up guarantee requires a process that is an ancestor of the command
+and is a child subreaper, because only a subreaper adopts orphaned descendants
+that have left the command's session or group. Cuprum's host process must not
+change its own process-wide `PR_SET_CHILD_SUBREAPER` state, so each supervised
+run gets a dedicated supervisor process.
+
+The supervisor is a stdlib-only Python script at `cuprum/_supervise.py`,
+launched as `sys.executable -I -S <path> --descriptor-fd N --control-fd M`. It
+sets `PR_SET_CHILD_SUBREAPER` through `ctypes` (the only standard-library route
+to `prctl`), spawns the real command as its child in the caller's session, and
+supervises the subtree. The command inherits the run's standard streams, so
+capture, echo, inherited output, and result assembly are unchanged.
+
+## Design
+
+### Public surface
+
+Add one member, `SUPERVISE_DESCENDANTS = "supervise_descendants"`, to
+`ProcessGroupPolicy`. Its docstring states the Linux-only boundary, the
+ordinary-exit behaviour, the identity guarantee, and what remains out of reach.
+`INHERIT` and `OWN_GROUP` keep their current meaning.
+
+### Supervisor lifecycle
+
+1. The library creates a memfd containing a JSON `_SpawnRequest` (argv, resolved
+   environment or `null`, cwd or `null`, grace) and an `AF_UNIX`/`SOCK_STREAM`
+   socket pair.
+2. It spawns the supervisor with the run's stdin/stdout/stderr, no environment
+   overlay, and the host working directory, passing both descriptors.
+3. The supervisor sets the subreaper attribute, reads the request, spawns the
+   command with the request's argv, environment, and cwd (default
+   `Popen`/`posix_spawn`; no shell, no `preexec_fn`), sends
+   `{"type": "started", "pid": <command pid>}`, and closes its own copies of
+   file descriptors 0, 1, and 2 so inherited pipes reach EOF with the command
+   subtree.
+4. The library reads the started record, builds a process wrapper whose public
+   `pid`, `returncode`, and resource usage are the command's, and returns it.
+   The supervisor process itself remains the library's direct child and is
+   reaped by the existing `_Wait4Process`.
+5. The supervisor reaps its children with `wait4(-1, WNOHANG)` while the
+   command runs, remembering the command's status and resource usage. Control
+   EOF (the host went away) or a `terminate` request starts cleanup.
+6. On command exit or a terminate request, cleanup repeatedly:
+   - reads the kernel's per-task `children` list, which names exactly the
+     supervisor's children;
+   - signals only those direct children, which are unreaped children and whose
+     identifiers therefore cannot be recycled;
+   - reaps them, which makes their children the supervisor's children;
+   - repeats until no children remain;
+   with a single graceful `SIGTERM` window (`cancel_grace`) followed by a
+   bounded forced window (`SIGKILL`). The supervisor then sends a `final`
+   record with the command's raw wait status, exit code, resource usage, and
+   bounded cleanup diagnostics, and exits.
+
+The supervisor never signals a process group, never signals a non-child, and
+never reaps anything but its own children.
+
+### Library integration
+
+- `_SubprocessExecution` gains `supervises_descendants`.
+- `_TeardownPolicy` gains a keyword-only `supervised` flag (scalar; pipelines
+  reject the policy), copied by `for_index`.
+- `_terminate_process_with_wait` gains one narrow supervised branch: send the
+  terminate request through `process.terminate()` (the wrapper), wait for the
+  supervisor's final record and exit within `cancel_grace` plus a fixed
+  allowance, and on expiry send a real `SIGKILL` to the supervisor and report
+  incomplete cleanup. The existing shielded cleanup and timeout translation are
+  reused unchanged.
+- `_spawn_subprocess` routes the policy to
+  `cuprum/_supervisor_process.py::spawn_supervised_process`.
+- `_wait4_spawn.resource_usage_for` reads a `resource_usage` attribute from the
+  wrapper, preserving command-attributed usage.
+- Unsupported entry points reject the policy before any spawn:
+  `_pipeline_spawn`, `_line_stream/spawn`, `_process_handle/tasks`, and
+  `_detached_launch`.
+
+### Diagnostics
+
+A new logger channel records:
+
+- `cuprum.supervisor_unavailable` when the policy is requested where the
+  platform or setup cannot honour it (raised as a clear error before the
+  command exists);
+- `cuprum.supervised_cleanup_incomplete` when the supervisor's own budget
+  expires, a signal is refused, or a child cannot be reaped, naming bounded
+  counts and the survivor identifiers;
+- `cuprum.supervised_cleanup_allowance_expired` when the library's wait for the
+  supervisor expires and the supervisor is force-killed.
+
+## Milestones
+
+Each milestone ends in a committed, testable repository state.
+
+1. M1: policy member, parsing, Linux-only validation, and rejection on
+   unsupported entry points. Acceptance: policy tests pass.
+2. M2: `cuprum/_supervise.py` protocol and supervisor, with unit tests for
+   descriptors, child scanning, identity-safe signalling, reaping, and error
+   records.
+3. M3: `cuprum/_supervisor_process.py` spawn handshake and process wrapper;
+   `run()` reports the command's pid, status, and resource usage.
+4. M4: teardown integration and diagnostics, including timeout and async
+   cancellation paths.
+5. M5: real lifecycle tests: sessioned worker outliving its parent; a
+   `SIGTERM`-immune worker; a leader that exits before its workers; ordinary
+   exit cleanup; unrelated child and concurrent supervised run untouched;
+   unsupported platform/setup failure; Shared Actions-like coverage contract.
+6. M6: documentation, ADR, changelog, and the design document.
+7. M7: full gates, CodeRabbit review, draft pull request, merge once
+   equilibrium is reached.
+
+## Verification plan
+
+Invariants:
+
+- I1: A `SUPERVISE_DESCENDANTS` run reports the command's own pid, exit status,
+  and `wait4` resource usage, not the supervisor's.
+- I2: Every signal cleanup sends targets an unreaped direct child of the
+  supervisor, so identity reuse cannot redirect it.
+- I3: The supervisor reaps every child it kills and never reaps a non-child.
+- I4: An ordinary command exit stops surviving descendants before the run
+  returns; inherited pipes reach EOF.
+- I5: Timeout and cancellation still raise `TimeoutExpired` / `CancelledError`
+  after shielded cleanup completes.
+- I6: `INHERIT`, `OWN_GROUP`, and detached launch are unchanged.
+- I7: Platform and setup failures before command creation are raised without
+  creating a command; post-creation startup failures attempt reclamation and
+  raise.
+
+Obligations and methods:
+
+- I1 and I4: real subprocess lifecycle tests with pid files and readiness
+  signals, asserting from outside the run.
+- I2 and I3: deterministic tests of `_supervise` helpers with injected
+  children-probe, kill, and reap doubles, including a recycled-identifier
+  negative control; plus a real test proving an unrelated sibling survives and
+  its status is not consumed.
+- I5: timeout and `asyncio.wait_for` cancellation tests, with captured output
+  and elapsed bounds.
+- I6: the existing ownership and detached-launch suites, unchanged.
+- I7: monkeypatched platform tests and a supervisor setup-failure record.
+
+Non-vacuity: every lifecycle test asserts a descendant was alive before the
+event; negative controls assert the `INHERIT`/`OWN_GROUP` behaviour still
+differs; injected-double tests assert the double was actually called.
+
+## Tolerances (exception triggers)
+
+- Code change budget: 1,200 net lines across production and tests. If exceeded
+  by more than 20%, stop and record a decision.
+- Documentation budget: 500 net lines, including the ADR and changelog.
+- Recorded deviation: the implementation is about 2,600 added lines rather than
+  the 1,200-line code budget. The overrun is the supervisor/protocol module
+  split required by the 400-line ceiling, the deterministic cleanup and
+  protocol tests, and the lifecycle support. Every production module remains at
+  or below 400 lines. The user's instruction to complete the feature takes
+  precedence over the plan's size tolerance.
+- If the supervisor approach cannot keep the command's exit status and resource
+  usage attributable, stop before M4 and record alternatives.
+- If a platform other than Linux is required, stop: the issue scopes Linux.
+
+## Risks
+
+- A dedicated Python supervisor adds interpreter startup to every supervised
+  spawn. Mitigation: a stdlib-only script invoked by path, no package import.
+- The per-task `children` list is Linux-specific; that matches the policy's
+  scope, and a kernel without it is refused before the command starts.
+- A descendant that is ptraced by an external tracer can be reparented outside
+  the supervisor. Documented as out of reach.
+- Deeply nested detached chains need several kill/reap rounds. The forced
+  budget bounds them and reports survivors.
+
+## Progress
+
+- [x] Reconnaissance: policy, spawn, teardown, result, and test seams.
+- [x] Prototype: subreaper adoption, detached session worker killed and reaped.
+- [x] M1 policy and validation.
+- [x] M2 supervisor and protocol.
+- [x] M3 spawn and wrapper.
+- [x] M4 teardown and diagnostics.
+- [x] M5 lifecycle tests.
+- [x] M6 documentation: ADR-033, users' guide, design, contents, changelog.
+- [ ] M7 gates, CodeRabbit review, draft pull request #794, merge.
+
+## Surprises & discoveries
+
+- The supervisor must close its own stdin/stdout/stderr after spawning the
+  command, or inherited pipes never reach EOF.
+- Reaping is what makes the next level of descendants adoptable: `do_exit`
+  reparents children before the process becomes a waitable zombie, so a
+  kill-then-reap-then-re-read loop converges.
+- Direct-child-only signalling removes the process-group identifier reuse
+  window that ADR-021 documents, at the cost of level-by-level cleanup.
+- The supervisor loop initially treated a control request as data to record
+  rather than as a reason to stop waiting for the command; the first real
+  timeout test exposed it when the host force-killed the supervisor two seconds
+  later. A ``terminate`` record must set the loop's termination flag.
+- The shim's stub-package trick keeps the supervisor to interpreter startup plus
+  two stdlib-only modules. Loading the real package costs about half a second
+  per spawn, which is not acceptable on a command-runner hot path.
+- Scripts in ``/tmp`` pick up a huge ``sys.path[0]``; tests and probes run with
+  ``-P`` or from a small directory.
+- The third review round found that a forced request arriving after cleanup
+  started was never read, so the hook existed but did not shorten the remaining
+  grace. The hook is now consulted each round, and the test asserts the
+  escalation time rather than only the signal list, which passed either way.
+- The ordinary-exit test's leader could exit before the sessioned worker had
+  written its pid file, letting cleanup stop the unarmed worker first. A pipe
+  acknowledgement now holds the leader until the worker is armed.
+- The fourth review round found that the final record's `budget_expired` and
+  `elapsed_s` fields bypassed strict validation, so a malformed record raised a
+  raw `ValueError` or `TypeError` out of `wait()` and lost the command's
+  status. Both fields now use the same strict helpers as the usage record.
+- The stat-based scan read unrelated processes, which a `hidepid` mount can
+  deny. Cleanup now reads only the kernel's per-task `children` lists, which
+  name this supervisor's children directly and cannot be hidden by `hidepid`; a
+  kernel that does not expose the list is refused before the command starts.
+- The process wrapper mapped every signal except `SIGKILL` onto graceful
+  termination, so a caller asking for another signal got cleanup instead. The
+  wrapper now refuses signals the control protocol cannot carry.
+- The one-signal-per-child history was keyed only by pid, so a child reaped and
+  a newly adopted descendant that reused the pid could inherit the old entry
+  and be skipped. Entries are now retired as soon as `wait4` reaps the child.
+- `_reclaim_supervisor` returned `None` silently when a supervisor survived
+  `SIGKILL`; it now logs `cuprum.supervised_reclaim_failed` with the pid.
+- The spawn request's `grace` accepted booleans and non-finite values, and a
+  huge JSON integer raised `OverflowError` past the protocol boundary. It now
+  uses the strict seconds validator and still clamps a negative value to zero.
+- A child-list read failure during cleanup escaped before signalling, and the
+  failure handler's second cleanup attempt failed the same way, leaving the
+  command running. The scan helper now signals an unreaped command before the
+  error escapes, and the handler kills and reaps the command as a last resort.
+- `communicate()` left a piped stdin open when no input was given, could block
+  writing a large input before reading output, and let an early stdin close
+  replace the command's result. It now closes stdin in every case, feeds it
+  concurrently with the output reads, and reports an early close as a warning.
+  The pipe helpers moved to `cuprum/_supervisor_pipes.py` to keep the wrapper
+  inside the module-size ceiling.
+- The supervised teardown reported `escalated=False` whenever the supervisor
+  settled within its host allowance, even when the supervisor's own cleanup had
+  compelled the command with `SIGKILL`. The final record now carries an
+  `escalated` flag, and the teardown combines it with the host-side allowance
+  result. The ADR also now says the startup-reclamation diagnostic names the
+  supervisor rather than the command.
+- A persistent child-list failure during cleanup could still abandon an adopted
+  worker: the command fallback reached only the original child. Discovery now
+  retries until the forced deadline, signals an unreaped command each attempt,
+  and reports an expired budget with incomplete cleanup instead of a bare
+  supervision failure. A scan failure alone therefore no longer returns status
+  70 while the subtree is unaccounted for.
+- The supervisor inherited the host's interpreter settings, so a variable such
+  as `PYTHONPROFILEIMPORTTIME` could print startup timings into the command's
+  stderr. It now launches with `-I -S`, which ignores `PYTHON*` settings and
+  site hooks before the command exists.
+- The unframed spawn request had no size bound, and JSON `true`/`1.0` passed
+  the version check. The request is now capped at 8 MiB on both sides, and the
+  version must be an integer. JSON parser `ValueError` (including the integer
+  conversion limit) is translated to a protocol error.
+- The second issue assessment noted that the kernel's children list can omit a
+  living child while it exits concurrently, so an empty scan is now proof of
+  settlement only when the preceding `wait4` round also reports no children;
+  otherwise cleanup retries until the forced deadline and reports expiry.
+- The second ExecPlan assessment tightened five seams: PID-namespace
+  identity is now proved from `/proc/self/status`'s `NSpid` chain rather than
+  numeric equality; teardown awaits cleanup settlement after a missing status;
+  the run's remaining deadline is measured from its pre-spawn start at both the
+  handshake and exit wait; the supervised post-exit drain is classified as a
+  synthetic bound that preserves the result; and setup failure records now emit
+  `cuprum.supervisor_unavailable`.
+- The issue assessment found that procfs could be mounted from a different
+  PID namespace, that the supervisor published only a post-cleanup final
+  record, and that a late-adopted child could miss its own graceful signal.
+  Startup now refuses a mismatched `/proc/self` namespace, the command's exit
+  is published before cleanup and awaited under the run deadline, and a child
+  first seen after the shared grace receives one `SIGTERM` before escalation.
+- The third assessment round found cancellation windows around cleanup
+  settlement: the non-stream path awaited it unshielded, and the stream path
+  shielded it outside the reconciliation scope. Both now settle under one
+  cancellation-safe sequence. The synthetic drain bound is now used only for
+  incomplete cleanup, the normal collection deadline is measured from command
+  exit, the startup deduction applies only to the supervised policy, the
+  supervisor spawn phase is bounded by the remaining budget, and host-side
+  memfd/socketpair failures emit `cuprum.supervisor_unavailable`. Separate
+  regressions cover the settled and incomplete collection branches and the
+  direct policies' unchanged exit wait.
+- The first ExecPlan assessment found that supervisor startup was outside the
+  run's deadline, that an incomplete-cleanup drain could hang without a run
+  timeout, that discovery failure was not cleared after a successful rescan,
+  and that the planned `cuprum.supervisor_unavailable` record was never
+  emitted. Startup now carries the remaining run budget and raises
+  `TimeoutExpired`, the drain is bounded after incomplete cleanup, recovery
+  clears the failure flag, and the refusal path logs the record.
+- The fourth assessment round found shutdown gaps the earlier shields did not
+  cover. A cancellation during the post-exit idle-monitor stop, or while a
+  post-exit stdin writer was still parked, could return before the supervisor
+  settled; the watchdog stop and supervisor settlement now share one shield on
+  every exit path, with public `run()` cancellation cases for both windows. A
+  missing final record, or a settlement that exhausted its allowance, now marks
+  cleanup unproven so the drain stays bounded without a configured timeout. The
+  original-issue assessment also found that settlement was awaited before the
+  collection deadline started, so a slow consumer received the remainder
+  measured from command exit and could finish after the run's deadline; the
+  drain is now bounded by what remains of the run's own deadline, while I/O
+  that already finished is returned even if cleanup outlasted it. A
+  `close-stdio` tree mode lets the tests end the captured streams while cleanup
+  continues. The macOS lifecycle leg failed because the new Linux-only
+  setup-failure case skipped under its required-outcomes guard; the case is now
+  a reasoned deselection.
+- The fifth assessment round found that checking only whether line tasks were
+  done could not tell I/O that finished in time from I/O that finished during
+  cleanup after the deadline, that the synthetic incomplete-cleanup bound hid a
+  configured timeout, and that the 0.25-second settle window also applied to
+  `INHERIT` and `OWN_GROUP`. The synthetic bound now yields to an earlier run
+  deadline, line I/O is judged by its own record rather than the consumer task,
+  and the accommodation is scoped to the supervised policy. An unproven cleanup
+  with an exhausted configured deadline now raises rather than returning the
+  result. The lost-final-record regression now kills the supervisor through the
+  public `run()` boundary so a survivor really holds the pipes, the coverage
+  fixture exercises `GC_COVERAGE_FORMAT` reports, staleness, absence, and
+  signal-status mapping, and the structural split keeps every production module
+  under 400 lines. CodeScene reports 10.0 for the stream modules.
+- The sixth assessment round found two remaining timing edges: an incomplete
+  cleanup with a positive remainder shorter than a second still chose the
+  synthetic bound, and consumer-task completion could not distinguish line work
+  that had finished from a reader waiting for a descendant to release the pipe.
+  Each run now carries a shared line-activity record updated by the callback
+  itself, so an in-time callback is returned even when a TERM-immune worker
+  holds the pipe until cleanup ends, while a late or in-flight callback raises.
+  Incomplete cleanup uses the earlier of the run deadline and the synthetic
+  bound, and the duplication gate's import-declaration family now names the
+  post-exit module with a reasoned entry; a second reasoned entry records the
+  post-exit teardown prose overlap. The original-issue reply added a third
+  edge: a streaming stdin producer that finished after the deadline could be
+  treated as settled work. The writer now has its own completion stamp, a late
+  or pending producer raises, and a public `run()` case exercises a producer
+  that outlives the deadline while cleanup continues. The stdin writer's await
+  moved beside the stdin reclaim policy, and the line-work lifecycle cases are
+  one parameterized case so CodeScene no longer reports duplicated test bodies;
+  the startup and line-emission doubles gained the activity record they now
+  need.
+- The seventh assessment round found two follow-on edges: a callback for an
+  unterminated line could run only at end-of-file inside the settle window, and
+  an expired run deadline from an unproven cleanup could be softened by the
+  later drain decision. Line and stdin activity are now rechecked after the
+  drain, the unterminated-line case is a public regression with a worker
+  holding the pipe, and an expired unproven deadline is returned unchanged. The
+  fixture caller also exercises removing a stale report before a writing run
+  and rejecting missing or empty reports.
+- The eighth assessment round found three remaining gaps: a synthetic-expiry
+  reconciliation could return before the late-I/O check, forcing a zero bound
+  for unproven cleanup could fail work that finished on time, and a post-drain
+  timeout skipped capture finalization. The late check and finalization now run
+  on both the natural-success and synthetic-expiry return paths, unproven
+  cleanup always uses the preserving synthetic bound while the activity records
+  decide lateness, and the timing tests assert that the callback or producer
+  actually reached its window. The wheel jobs also run an allowlisted bash
+  coverage command with inherited streams and ordinary-exit cleanup.
+- The ninth assessment round found that the synthetic drain bound could cancel
+  a callback that still had run budget, and that `_record_line_outcome` counted
+  that cancellation as completion. Cancellation is now recorded separately and
+  treated as incomplete work, and unproven cleanup with active callback or
+  producer work bounds the drain by the run's own deadline instead of the
+  synthetic second, preserving the result while active work keeps its budget.
+  The lost-final on-time case now uses a two-second callback under a
+  four-second deadline and asserts it finished; the spill regression exercises
+  a real file-backed capture; and the unterminated case asserts the callback
+  ran.
+- The tenth assessment round found two remaining drain edges: with
+  `timeout=None` an active callback could still be cancelled by the synthetic
+  one-second bound, and with a long configured timeout a settled callback could
+  hold the run for its whole budget because a survivor kept the pipe open.
+  Unproven cleanup now separates a work-settlement window (the run's remaining
+  deadline, or five seconds when no timeout exists) from a one-second EOF
+  window once the line and stdin work has settled. Cancellation is recorded as
+  incomplete work even without a timeout. New public cases cover a no-timeout
+  lost-final run whose callback starts and finishes, and an hour-long deadline
+  whose no-op callback does not hold the run open; the spill regression also
+  proves the callback ran and a spill file existed before removal.
+- The eleventh assessment round found that sampling the work state once could
+  either hold a settled run for its whole budget or cancel a callback that
+  started during the EOF window, and that a no-timeout work-window expiry
+  reported an invariant error. The drain now re-evaluates the work and EOF
+  windows after every wait: active work keeps its budget, settled work gets the
+  one-second pipe window, and work starting during that window returns to the
+  work budget. A no-timeout work-window expiry reports the synthetic
+  five-second window instead of raising an invariant error. Public regressions
+  cover both transitions, the no-timeout work-window timeout, and a callback
+  lasting longer than the former one-second bound. The lifecycle test module
+  carries an exact-file CodeScene file-length exception alongside its
+  real-process coverage.
+- The twelfth assessment round found two more drain edges: the wait did not
+  wake when active work settled, and reconciliation after the pipe window could
+  start a fragment callback with no work bound. An idle event from the line
+  activity and the stdin writer now wakes the wait, so a settled callback
+  switches to the pipe window promptly; reconciliation is raced against the
+  work window, cancels the consumers again, and reports a timeout instead of
+  waiting on a parked fragment callback. The pipe window widens to two seconds.
+  A late-line tree mode exercises a callback starting during the pipe window;
+  the no-timeout parked-callback regression asserts the synthetic timeout.
+- The thirteenth assessment round found that cancellation during the bounded
+  reconciliation left it running behind its shield, and that an expired
+  settlement timer discarded already-settled output. Cancellation now cancels
+  the settlement and consumers and awaits their cleanup before propagating, and
+  an expired timer gives the shielded settlement a short grace so its drains
+  are still reported. The long-deadline case uses an active callback and
+  asserts a prompt return; a lost-final unterminated case parks a fragment
+  callback and asserts the timeout with no run-owned tasks left; and the
+  late-line fixture now prints from the surviving worker after the leader
+  exits, so the callback is coordinated with the pipe window.
+- The tenth round removed a quadratic membership rebuild in each cleanup round,
+  retained refused signals from the discovery fallback, chained the channel or
+  decoding cause when the command status is missing, and made `communicate()`
+  return `None` for an uncaptured stream. It also corrected the ADR's `-I -S`
+  flags and reclamation diagnostic, and made the exited-sibling test use a
+  `Popen` child that asyncio does not watch.
+
+## Decision log
+
+- 2026-12-07: Use `SUPERVISE_DESCENDANTS` as the public member name. It names
+  the guarantee (a supervised descendant subtree), not a sandbox.
+- 2026-12-07: Use a dedicated supervisor process rather than changing the
+  host's process-wide subreaper state.
+- 2026-12-07: Signal direct children only, not the command's process group.
+  This is what makes "cannot signal a recycled identity" demonstrable.
+- 2026-12-07: Stop surviving descendants on ordinary exit. Detached work must
+  use `launch_detached()` instead; this is documented.
+- 2026-12-07: Reject the policy on pipelines, line streams, owned handles, and
+  detached launch. `run()`/`run_sync()` are the scoped surface.
+- 2026-12-07: Split the supervisor into a stdlib-only executable shim, a
+  protocol codec, a process runtime, a cleanup core, a host channel, a spawn
+  module, and a process wrapper. The split is forced by the Pylint 400-line
+  ceiling and keeps the shim from importing the Cuprum package initializer.
+- 2026-12-07: Install the supervisor's signal handlers before spawning the
+  command, so a signal during startup still requests cleanup instead of killing
+  the supervisor and orphaning the command.
+- 2026-12-07: The host sends a terminate request on the control channel for the
+  graceful phase, then a forced request; only a supervisor that exhausts the
+  allowance is SIGKILLed directly.
+- 2026-12-08: Split the supervisor records from the wire codec, the spawn
+  config from the spawn call, and the control-wait loop from the supervisor's
+  main flow. The split is driven by CodeScene's complexity findings and keeps
+  every production module inside the 400-line cap.
+- 2026-12-08: Record the remaining parallel record shapes (result-construction
+  payload and final supervision record; result fields and spawn config) as
+  reasoned duplication exceptions rather than forcing a shared base across
+  unrelated lifetimes.
+- 2026-12-08: Report a supervisor that never recorded the command's status as a
+  supervision failure instead of substituting the supervisor's own zero exit.
+  Incomplete cleanup of a command whose status *was* recorded remains a
+  documented diagnostic rather than an invented result, matching the issue's
+  acceptance wording; the command's real status stays on the result.
+- 2026-12-08: Split the payload validators (environment and usage) from the
+  scalar validators after CodeScene's mean-complexity threshold, and split the
+  control wait from the runtime after the module-size ceiling.
+- 2026-12-07: The duplication gate paired the new validators, record shapes,
+  and fd-close loop with existing families. Two were extracted (one typed-list
+  validator and one ownership-facts/teardown-policy helper); four were recorded
+  as reasoned location-keyed exceptions because they are the same idiom over
+  different wire shapes or lifetimes.
+- 2026-12-08: Honour a forced cleanup request on every round, not only before
+  the loop opens. A forced request forfeits the remaining grace but never moves
+  the overall forced deadline, so the total budget is unchanged.
+- 2026-12-08: The startup-failure documentation now matches ADR-033: a
+  supervisor can create the command before announcing it, so only failures
+  before command creation promise that no command exists. The users' guide
+  states that an early supervisor exit may have started the command.
+- 2026-12-08: The `group_teardown` event and metric promise is scoped to the
+  group-teardown records that actually publish it; the `cuprum.supervised_*`
+  records are log-only.
+- 2026-12-08: Close each descriptor acquired during supervisor startup as soon
+  as its acquisition fails, including a socket `detach()` whose relocation
+  raises, so a resource-exhaustion failure does not leak the memfd or socket.
+  `above_standard` now takes ownership of its input in every outcome: it closes
+  the descriptor when relocation fails as well as when it succeeds.
+- 2026-12-08: Build the terminate request in one place, `encode_terminate`, and
+  send it through one helper, `send_terminate_request`, rather than repeating
+  the frame, timeout, and blocking-mode sequence in the spawn and process
+  modules.
+- 2026-12-08: Refuse a signal the control protocol cannot carry instead of
+  mapping it onto termination. Forwarding arbitrary signals would widen the
+  protocol for a caller the supervised policy does not expose.
+- 2026-12-08: A failed supervised startup closes the delegate's stdin writer and
+  output transports before propagating, so repeated startup failures cannot
+  accumulate descriptors.
+- 2026-12-08: Discover children from the kernel's per-task `children` list
+  rather than by reading every `/proc/<pid>/stat` and comparing parents. The
+  list names exactly this supervisor's children, works under `hidepid`, and
+  removes the unrelated-process read and its `ESRCH` race. Availability is
+  checked before the command is created; a kernel without the list is refused.
+- 2026-12-08: Implement `_SupervisedProcess.communicate()` directly. The
+  inherited asyncio method assumes the wrapper owns a transport, but the
+  delegate does; the override reads the streams and settles through `wait()`,
+  so captured handles cannot raise `AttributeError`.
+- 2026-12-08: Retire a child's signal history when `wait4` reaps it. A live
+  pid is not proof that it is the same child that was signalled; only an
+  unreaped child's identifier is guaranteed not to have been recycled.
+- 2026-12-08: Treat `OverflowError` from `float()` as `_ProtocolError` in the
+  seconds validator, and validate the spawn request's `grace` through the same
+  finite-number rule while keeping its historical zero clamp for negatives.
+- 2026-12-08: When the child list cannot be read during cleanup, signal the
+  command if it is still unreaped before propagating the failure. The
+  supervision-failure handler then kills and reaps the command as a last
+  resort, so a scan failure cannot leave it running unsupervised.
+- 2026-12-08: Close piped stdin in `communicate()` in every case, feed it
+  concurrently with the output reads, and report an early close as
+  `cuprum.supervised_stdin_closed` instead of replacing the command's result.
+- 2026-12-08: Move the host-side pipe helpers to
+  `cuprum/_supervisor_pipes.py`; the added `communicate()` and release paths
+  would otherwise push the wrapper past the 400-line module cap.
+- 2026-12-08: Shield cleanup settlement in both the non-stream and stream
+  paths, and keep settlement plus task reconciliation in one cancellation-safe
+  scope so a cancellation cannot skip the writer, consumer, capture, or
+  transport release.
+- 2026-12-08: Apply the synthetic drain bound only when cleanup is incomplete;
+  a complete cleanup keeps the normal collection deadline measured from the
+  command's exit record. Non-supervised policies keep their previous full exit
+  wait, and only supervised exit waits deduct startup time.
+- 2026-12-08: Bound the interruptible supervisor spawn phase by the remaining
+  run budget, leaving the synchronous OS spawn as the documented limit, and log
+  host-side memfd/socketpair failures as `cuprum.supervisor_unavailable`.
+- 2026-12-08: Treat an empty child scan as settlement only when `wait4` also
+  reports no children; an omitted child keeps the cleanup retrying to its
+  deadline and reports incomplete cleanup rather than success.
+- 2026-12-08: Compare PID namespaces through the `NSpid` chain, because a
+  numeric PID can coincide across nested namespaces; refuse any mount that
+  reports more than one level.
+- 2026-12-08: Measure the exit wait from the run's pre-spawn start and carry an
+  absolute deadline into the handshake, so startup and execution share one
+  budget; the fixed ten-second handshake cap remains a startup failure rather
+  than a run timeout.
+- 2026-12-08: Classify a supervised post-exit drain as a synthetic bound: its
+  expiry preserves the command's result instead of raising `TimeoutExpired`.
+- 2026-12-08: Emit `cuprum.supervisor_unavailable` for subreaper, procfs, and
+  descriptor setup failures as well as the pre-spawn refusals.
+- 2026-12-08: Publish an `exited` record before cleanup. The host awaits it
+  under the execution deadline and settles cleanup afterwards, so a cleanup
+  grace cannot displace a command that already finished.
+- 2026-12-08: Compare `/proc/self` with `os.getpid()` before spawning and refuse
+  a procfs mount rendered in another PID namespace, because its child numbers
+  could name unrelated processes under `os.kill`.
+- 2026-12-08: Give a child first discovered after the shared grace its own
+  `SIGTERM` before `SIGKILL`, so late adoption does not deny a worker its
+  graceful handler.
+- 2026-12-08: Carry the run's remaining deadline through supervisor startup.
+  A handshake that exhausts it is translated to the run's `TimeoutExpired`
+  after reclaiming the supervisor, so startup cannot extend a short timeout.
+- 2026-12-08: Bound the post-exit capture drain when the supervisor reports
+  incomplete cleanup and the run has no configured timeout; keep the command's
+  recorded result rather than waiting forever on a pipe a survivor holds.
+- 2026-12-08: Clear `discovery_failed` after a successful scan, and retry
+  discovery even when `wait4` reports no children, so a transient failure can
+  recover instead of waiting out the forced deadline.
+- 2026-12-08: Emit `cuprum.supervisor_unavailable` from the refusal path for
+  unsupported platforms, missing memfd support, and unsupported entry points.
+- 2026-12-08: Carry `escalated` in the supervisor's final record and expose it
+  through `_SupervisedProcess.cleanup_escalated`. The teardown outcome combines
+  that fact with the host-side allowance result, because settlement within the
+  allowance does not imply that the command was not SIGKILLed during the
+  supervisor's own graceful phase.
+- 2026-12-08: Retry child-list discovery on failure until the forced deadline
+  instead of propagating the error. An unreaped command is signalled on every
+  failed attempt; if discovery never recovers, the final record reports an
+  expired budget rather than a bare supervision failure.
+- 2026-12-08: Launch the supervisor with `-I -S`. It needs no environment or
+  site configuration, and isolation keeps interpreter startup output out of the
+  command's inherited stderr.
+- 2026-12-08: Bound the unframed spawn request at 8 MiB on both the host and
+  supervisor sides, and require an integer protocol version.
+- 2026-12-08: Split the cleanup round loop into
+  `cuprum/_supervisor_cleanup_round.py` and the failure-record mapping into
+  `cuprum/_supervisor_failures.py`; the added validation and isolation pushed
+  the original modules past the 400-line cap. The structural docstrings on the
+  private validators are retained because the DOC lint rules require the
+  Returns and Raises sections even for private helpers.
+- 2026-12-10: Cancel the reconciliation settlement and its consumers and await
+  the settlement before propagating a caller's cancellation, so run-owned
+  readers, capture files, and transports cannot outlive the hand-off. A
+  settlement that was cancelled on its own is treated as an expired window
+  rather than as caller cancellation.
+- 2026-12-10: When the reconciliation window expires, decode the settled
+  consumer results before reporting the timeout. A stream that already
+  completed keeps its captured text, and a cancelled stream contributes the
+  empty capture its policy owed, so the completed neighbour keeps its stream
+  position.
+- 2026-12-10: Keep the bounded reconciliation in
+  `cuprum/_subprocess_stream_settlement.py`. Its first wait and its expiry path
+  both absorb repeated caller cancellations until the shielded settlement
+  finishes, so a second cancellation cannot return to the caller while
+  run-owned readers, capture files, or transports remain active.
+- 2026-12-10: Dispose the reconciliation timer with an await that re-raises a
+  caller cancellation arriving during disposal. The timer's own cancellation is
+  still swallowed, but a cancellation from the caller is never silently
+  converted into a returned result.
+- 2026-12-11: Classify a timer-disposal cancellation by the increase in the
+  task's cancellation count across the await, so a previously handled
+  cancellation cannot make the timer's own cancellation look like a new
+  request. The production reconciliation case now uses a real pipe-holding
+  child, real readers, a primed file-backed capture, and real transports.
+- 2026-12-11: Split both added test suites into per-concern modules below the
+  400-line rule. The real-process lifecycle cases now live in five
+  `test_supervised_descendants_*` modules, and the review contracts in seven
+  `test_*_contracts` modules. The shared doubles live in
+  `_supervisor_review_support.py` and `_stream_contract_support.py`, and the
+  socket-pair fixture moved to the unit-test conftest. The CodeScene overrides
+  scoped to the former files were removed with them.
+
+## Outcomes & retrospective
+
+Implementation and documentation are complete. The deterministic gates
+(`check-fmt`, `markdownlint` including spelling, `python-lint` with Ruff,
+interrogate, both Pylint passes, DF12 Pylint, Ambrleaks, Skylos and nose
+duplication, and `typecheck`) pass for the published candidate, the targeted
+policy/spawn/supervisor/lifecycle/teardown/review-contract suites pass, and the
+CodeScene delta reports no issues. Ten CodeRabbit review rounds were
+reconciled: the lifecycle, protocol, descriptor, and documentation defects they
+found are repaired with regression tests. Two findings in the third round were
+already fixed by the Linux-safe import changes (the guarded `fcntl` import and
+the `os.wait4` shim), and the attachment-failure grace finding did not apply
+because the supervised route already passes a two-second failure grace. The
+fourth round tightened final-record validation, `/proc` scan failures, signal
+semantics, terminate-frame construction, startup pipe release, descriptor
+ownership, test portability, and the plan's startup-failure wording. The fifth
+round replaced the stat scan with the kernel's per-task children list,
+implemented `communicate()` for the wrapper, added the asyncio output fallback
+after a failed startup, removed the timeout test's post-readiness liveness
+race, guarded the Windows-incompatible test modules, and qualified the
+ordinary-exit guarantee. The sixth round retired a reaped child's signal
+history, reported an unreapable supervisor, validated the spawn request's grace
+strictly, converted `OverflowError` to a protocol error, and asserted the
+teardown's full escalation path in its test. The seventh round made a failed
+scan stop the command before escaping, reworked `communicate()` to close and
+feed stdin concurrently, and moved the pipe helpers into their own module. The
+eighth round carried the supervisor's escalation fact into the teardown
+outcome, qualified the ADR's pid attribution for the startup-reclamation log,
+and moved the review-contract tests onto a socket-pair fixture. The ninth round
+retried discovery after a scan failure, isolated the supervisor interpreter with
+`-I -S`, bounded the spawn request, required an integer protocol version,
+translated JSON parser limits, and split the round loop and failure mapping
+into their own modules. The tenth round removed a quadratic membership rebuild,
+retained fallback signal failures, chained the missing-status cause, corrected
+the ADR's flags and diagnostic name, and moved the exited-sibling test onto an
+unwatched `Popen` child. The ExecPlan assessment's first round added the
+startup deadline, the incomplete-cleanup drain bound, discovery recovery, the
+`cuprum.supervisor_unavailable` record, and byte/`wait_for` verification tests.
+Its later rounds tightened PID-namespace identity, cancellation-safe settlement
+and reconciliation, drain classification, policy-scoped deadlines, bounded
+supervisor startup, host-side setup diagnostics, and installed-wheel evidence.
+The third round's findings are repaired with tests for the settled collection
+deadline and for the direct policies retaining their full exit wait, and the
+users' guide now names the synchronous startup calls that cannot be interrupted
+mid-call. The fourth round's cancellation, unproven-cleanup, and run-deadline
+gaps are repaired with public-boundary and wrapper-level regressions, and the
+macOS lifecycle deselection keeps that leg's guard intact. The fifth round's
+timing-sensitive drain rules are covered by callback-activity regressions, the
+public lost-final-record case, and the extended installed-wheel fixture. The
+sixth round's timing edges, including the late stdin producer, are repaired and
+pinned, and the duplication gate records the post-exit module in its reasoned
+import-declaration family. The seventh round's post-drain recheck and expired
+unproven-deadline case are covered by a public unterminated-line regression and
+a unit case, and the fixture caller now exercises stale removal and
+missing/empty rejection. The eighth round's synthetic-expiry ordering,
+on-time-unproven result, and capture-finalization cases are repaired and
+pinned, and the wheel jobs run an allowlisted bash coverage command. The ninth
+round's cancellation and active-callback-budget cases are repaired and pinned.
+The tenth round's no-timeout settlement and EOF-bound split are repaired with
+public regressions, and the eleventh round's dynamic work/EOF transitions and
+synthetic work-window reporting are repaired and pinned. The twelfth round's
+idle-wake and bounded-reconciliation cases are repaired with public
+regressions. The thirteenth round's cancellation-finalization and
+drain-preservation cases are repaired and pinned: a cancellation while
+reconciliation is parked finalizes its settlement and consumers before it
+propagates, and an expired reconciliation reports the text of a stream that
+already settled rather than discarding it. The fourteenth round's
+repeated-cancellation gap is repaired with a coordinated double-cancel test
+against a real shielded settlement, the bounded reconciliation now lives in its
+own module, and the review-contract suite records an exact-file override for
+its function count. The fifteenth round's timer-disposal suppression is
+repaired and pinned with a coordinated disposal test, and the production
+reconciliation is exercised directly: a twice-cancelled run settles its readers
+and releases its transports before the cancellation returns. The late-line case
+records the drain's first pipe-window selection and asserts the callback starts
+after it. The sixteenth round's timer classification is repaired and pinned,
+and the production reconciliation case checks real readers, a real capture
+spill, and real transports at return. The seventeenth round's file-size
+requirement is met by splitting both added test suites into per-concern
+modules, each below 400 lines, with the shared doubles and conftest fixture
+carried alongside. An eighteenth assessment request is pending. Hosted CI, the
+original-issue assessment, the formal review loop, and the merge remain.

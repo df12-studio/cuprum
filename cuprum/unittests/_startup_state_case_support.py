@@ -27,6 +27,7 @@ from unittest import mock
 from cuprum import _subprocess_startup_abandon as reclaim
 from cuprum import _subprocess_stdin as stdin
 from cuprum import _subprocess_streams as streams
+from cuprum._line_callbacks import _LineActivity
 from cuprum._subprocess_stream_run import _run_subprocess_with_streams
 
 if typ.TYPE_CHECKING:
@@ -172,6 +173,8 @@ def _execution() -> _SubprocessExecution:
             on_line=None,
             started_at=0.0,
             owns_process_group=False,
+            supervises_descendants=False,
+            line_activity=_LineActivity(),
         ),
     )
 

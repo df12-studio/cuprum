@@ -40,7 +40,7 @@ from cuprum import _wait4_spawn
 # the bundle's own default values, so the names must resolve when the class body
 # executes.
 from cuprum._constants import DEFAULT_MAX_LINE_CHARS
-from cuprum._context_policy import _merge_env
+from cuprum._line_callbacks import _LineActivity
 from cuprum._pipeline_types import _EventDetails
 from cuprum._stdio_ownership import (
     # Re-exported under this module's name as well as imported for use here.
@@ -53,8 +53,12 @@ from cuprum._stdio_ownership import (
     _output_stdio,
     _stdin_stdio,
 )
-from cuprum._subprocess_context import _cwd_arg, _ownership_spawn_kwargs
+from cuprum._subprocess_spawn_config import (
+    direct_spawn_config,
+    supervised_spawn_config,
+)
 from cuprum._subprocess_startup_abandon import _abandon_started_process
+from cuprum._supervisor_spawn import spawn_supervised_process
 from cuprum.echo_events import BrokenPipePolicy
 from cuprum.sh.execution import ProcessGroupPolicy
 
@@ -139,6 +143,9 @@ class _SubprocessExecution:
     delivery_worker: _DeliveryWorker | None = None
     delivery_grace_s: float | None = None
     relay_diagnostics: tuple[_RelayDiagnostics, _RelayDiagnostics] | None = None
+    # Shared per-line activity record, so the post-exit collection can tell a
+    # reader waiting for end-of-file from a callback still running.
+    line_activity: _LineActivity = dc.field(default_factory=_LineActivity)
 
     @property
     def owns_process_group(self) -> bool:
@@ -151,6 +158,17 @@ class _SubprocessExecution:
         was rejected before any child existed.
         """
         return self.process_group is ProcessGroupPolicy.OWN_GROUP
+
+    @property
+    def supervises_descendants(self) -> bool:
+        """Whether this run's child is supervised by a dedicated subreaper.
+
+        Derived from ``process_group`` for the same reason
+        :attr:`owns_process_group` is: the spawn and the teardown must read one
+        field, so a policy cannot reach one and miss the other. False for every
+        run that did not ask for the supervised policy.
+        """
+        return self.process_group is ProcessGroupPolicy.SUPERVISE_DESCENDANTS
 
     @property
     def consumes_stdout(self) -> bool:
@@ -306,28 +324,12 @@ async def _spawn_subprocess(
     opened = _open_owned_stdio(execution)
     try:
         _flush_borrowed_stdio(execution)
-        return await _wait4_spawn.spawn_direct_process(
-            _wait4_spawn.DirectProcessConfig(
-                argv=(execution.observation.argv0, *execution.cmd.argv),
-                stdin=_stdin_stdio(execution.stdio.stdin),
-                stdout=_output_stdio(
-                    execution.stdio.stdout,
-                    opened.get(execution.stdio.stdout.stream),
-                    consumes=execution.consumes_stdout,
-                ),
-                stderr=_output_stdio(
-                    execution.stdio.stderr,
-                    opened.get(execution.stdio.stderr.stream),
-                    consumes=execution.consumes_stderr,
-                ),
-                pipes=execution.pipes,
-                env=_merge_env(execution.ctx.env, execution.ctx.env_mode),
-                cwd=_cwd_arg(execution.ctx.cwd),
-                # Raises before spawning when the platform cannot honour the
-                # policy, so the failure names the option rather than arriving as
-                # a run that quietly contained nothing.
-                **_ownership_spawn_kwargs(execution.process_group),
+        if execution.supervises_descendants:
+            return await spawn_supervised_process(
+                supervised_spawn_config(execution, opened)
             )
+        return await _wait4_spawn.spawn_direct_process(
+            direct_spawn_config(execution, opened)
         )
     finally:
         _close_owned_stdio(opened)

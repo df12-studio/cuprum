@@ -23,6 +23,40 @@ import typing as typ
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from cuprum.sh import ExecutionContext
+
+
+@dc.dataclass(frozen=True, slots=True)
+class _OwnershipFacts:
+    """The two ownership facts a teardown policy derives from a spawn."""
+
+    owns_group: bool
+    supervised: bool = False
+
+
+def teardown_policy_for(
+    ctx: ExecutionContext,
+    *,
+    ownership: _OwnershipFacts,
+) -> _TeardownPolicy:
+    """Return the teardown policy an execution context and its facts imply.
+
+    Every route that tears a run down needs the same pairing: the run's
+    ``cancel_grace`` and the ownership facts recorded at its spawn. Constructing
+    the value here keeps those facts from drifting between the deadline,
+    startup-abandon, and ordinary teardown sites.
+
+    Returns
+    -------
+    _TeardownPolicy
+        The policy those facts describe.
+    """
+    return _TeardownPolicy(
+        ctx.cancel_grace,
+        owns_group=ownership.owns_group,
+        supervised=ownership.supervised,
+    )
+
 
 @dc.dataclass(frozen=True, slots=True)
 class _TeardownPolicy:
@@ -42,6 +76,11 @@ class _TeardownPolicy:
     # grace period at a call site, and so the flag's meaning is stated where it
     # is set.
     owns_group: cabc.Sequence[bool] | bool = dc.field(default=False, kw_only=True)
+    # Whether the process handle is a supervisor whose cleanup is requested
+    # rather than signalled. Scalars rather than a sequence because the
+    # supervised policy is refused on pipelines, which are the only multi-target
+    # teardown route.
+    supervised: bool = dc.field(default=False, kw_only=True)
 
     def owns_group_for(self, index: int) -> bool:
         """Return the ownership flag recorded for the process at ``index``."""
@@ -70,4 +109,5 @@ class _TeardownPolicy:
         return _TeardownPolicy(
             self.grace_period,
             owns_group=self.owns_group_for(index),
+            supervised=self.supervised,
         )
