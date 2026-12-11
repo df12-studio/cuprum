@@ -79,6 +79,32 @@ async def _settle_observer_failure(
         raise cancellation
 
 
+async def _settle_failed_start(
+    launch: _Launch,
+    handle: RunningCommand,
+    *,
+    baseline: int,
+) -> None:
+    """Reclaim through the owner, then settle the started handle.
+
+    An unconfirmed reclaim propagates and leaves the child running. A
+    confirmed reclaim that re-raises the caller's cancellation still settles
+    the handle before the cancellation surfaces.
+
+    Raises
+    ------
+    asyncio.CancelledError
+        If the reclaim re-raised the caller's cancellation after settling.
+    """
+    if launch.on_failed_start is not None:
+        try:
+            await launch.on_failed_start(handle)
+        except asyncio.CancelledError:
+            await _settle_observer_failure(handle, baseline=baseline)
+            raise
+    await _settle_observer_failure(handle, baseline=baseline)
+
+
 async def _start_launch_with_baseline(
     launch: _Launch,
 ) -> tuple[RunningCommand, int]:
@@ -99,12 +125,7 @@ async def _start_launch_with_baseline(
         try:
             launch.on_started(handle)
         except BaseException:
-            # The child is live and nobody else holds it yet. Let the owner
-            # reclaim anything it spawned before the context settles it; an
-            # unconfirmed reclaim propagates and leaves the child running.
-            if launch.on_failed_start is not None:
-                await launch.on_failed_start(handle)
-            await _settle_observer_failure(handle, baseline=baseline)
+            await _settle_failed_start(launch, handle, baseline=baseline)
             raise
     return handle, baseline
 

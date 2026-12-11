@@ -458,3 +458,73 @@ def test_a_failed_parent_registration_reclaims_its_descendant(
                 assert_owned_cleanup(loop_messages)
 
         asyncio.run(run_case())
+
+
+@pytest.mark.timeout(0)  # the external guard bounds this case
+def test_cancelling_the_failed_start_reclaim_settles_the_handle(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A cancellation during failed-start reclaim settles before it surfaces."""
+    pid_file = tmp_path / "cancelled-failed-parent.pid"
+    real_open = os.pidfd_open
+    request_started = threading.Event()
+    request_release = threading.Event()
+    handles: list[RunningCommand] = []
+    real_request = descendant_support._request_reclaim
+
+    def refusing_after_spawn(pid: int, *flags: int) -> int:
+        """Refuse the parent's handle only once the descendant exists."""
+        if flags:
+            return int(real_open(pid, *flags))
+        wait_for_pid_file(pid_file, seconds=10, context="cancelled failed parent")
+        raise OSError(errno.EMFILE, "too many open files")
+
+    def blocking_request(target: Path) -> None:
+        """Hold the reclaim request until the test releases it."""
+        request_started.set()
+        request_release.wait(timeout=10)
+        real_request(target)
+
+    monkeypatch.setattr(os, "pidfd_open", refusing_after_spawn)
+    monkeypatch.setattr(descendant_support, "_request_reclaim", blocking_request)
+    with ExternalWatchdog(60.0, context="cancelled failed parent") as guard:
+        watch = _make_watch(pid_file, guard, handles, "cancelled failed parent")
+
+        async def run_case() -> None:
+            """Cancel the start task while the failed-start reclaim is held."""
+            with loop_task_exception_recorder() as loop_messages:
+                task = asyncio.create_task(_start_launch(_launch_for(watch)))
+                try:
+                    assert await asyncio.to_thread(request_started.wait, 10.0), (
+                        "the failed-start reclaim must reach its request barrier"
+                    )
+                    assert handles, "the direct child must have been recorded"
+                    parent = handles[0].pid
+                    assert parent is not None, "the child must report a PID"
+                    task.cancel()
+                    await asyncio.sleep(0.1)
+                    _assert_parent_survives(parent)
+                finally:
+                    request_release.set()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+                descendant = wait_for_pid_file(
+                    pid_file,
+                    seconds=5,
+                    context="cancelled failed parent",
+                )
+                assert _reclaim_marker(pid_file).exists(), (
+                    "the parent must confirm the reclaim before the handle settles"
+                )
+                assert handles[0].result is not None, (
+                    "the started handle must be settled before cancellation surfaces"
+                )
+                wait_for_process_death(parent)
+                wait_for_process_death(
+                    descendant,
+                    context="cancelled failed parent",
+                )
+                assert_owned_cleanup(loop_messages)
+
+        asyncio.run(run_case())
