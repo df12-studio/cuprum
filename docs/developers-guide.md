@@ -4729,13 +4729,22 @@ importing the private modules directly.
 
 Benchmarks (`benchmarks/`):
 
-Artefact extraction accepts only STORED and DEFLATE members, rejects ZIP64
-layouts and oversized central directories before constructing `ZipFile`, and
-streams DEFLATE through bounded zlib output chunks. Declared sizes and CRCs are
-validated; understated, truncated, encrypted, and corrupt members are rejected;
-and nothing is published until every member has been staged in a directory
-inside the output root, which is removed on failure. Extraction ownership moved
-from `benchmarks/fetch_main_benchmark_baseline.py` to
+Artefact extraction accepts only STORED and DEFLATE members, rejects
+archive-level ZIP64 layouts and oversized central directories before
+constructing `ZipFile`, and streams DEFLATE through bounded zlib output chunks.
+`benchmarks/_archive_preflight.py` returns one `ArchiveLayout` that both gates
+parser construction and bounds every member region. Each local header must
+agree with its central record on the name, compression method, and descriptor
+flag. For a member whose descriptor flag is clear, the local CRC and sizes must
+also agree with the central record; a member that sets the flag must carry a
+data descriptor whose CRC and sizes repeat the central record. ZIP64 local size
+fields are resolved through the local ZIP64 extra field. For streamed file
+members, declared sizes and CRCs are validated; directory entries are validated
+from their headers, and their payloads are not streamed. Understated,
+truncated, encrypted, inconsistent, and corrupt file members are rejected; and
+nothing is published until every member has been staged in a directory inside
+the output root, which is removed on failure. Extraction ownership moved from
+`benchmarks/fetch_main_benchmark_baseline.py` to
 `benchmarks/_artefact_archive.py`; the fetcher keeps the
 `extract_artefact_archive` import and remains the download-side caller. The
 module bullets below record that ownership; the
@@ -4757,9 +4766,10 @@ so an archive member cannot claim it, including through lexical normalization,
 resolved symlink aliases, and Windows case, trailing-character,
 alternate-stream, and short-name aliases.
 
-Transactional publication (backups, rollback, recovery manifests), concurrent
-path containment, and additional ZIP header invariants are tracked as follow-up
-work in issues #785, #787, and #788.
+Transactional publication (backups, rollback, recovery manifests) and
+concurrent path containment are tracked as follow-up work in
+[#785](https://github.com/leynos/cuprum/issues/785) and
+[#787](https://github.com/leynos/cuprum/issues/787).
 
 - `benchmarks/_artefact_archive.py` — the single extraction orchestration
   point: expanded-size policy, the staging lifecycle, locking, and publication.
@@ -4772,14 +4782,27 @@ work in issues #785, #787, and #788.
 - `benchmarks/_archive_stream.py` — bounded STORED/DEFLATE decompression into a
   sink, declared-size and CRC validation, and zlib-error translation. Each
   decompression call requests at most one 64 KiB output chunk.
-- `benchmarks/_archive_members.py` — per-member local-header validation and the
-  bounded compressed-data view. Extended header invariants are tracked in
-  [#788](https://github.com/leynos/cuprum/issues/788).
+- `benchmarks/_archive_members.py` — per-member local-header validation of the
+  name, method, flags, CRC, and sizes, including ZIP64 local sizes resolved
+  through the local extra field, and the bounded compressed-data view.
+  Descriptor validation lives in `benchmarks/_archive_descriptor.py`.
 - `benchmarks/_archive_publication.py` — moves validated staged members to
   their destinations. Transactional backups and rollback are tracked in
   [#785](https://github.com/leynos/cuprum/issues/785).
-- `benchmarks/_archive_preflight.py` — central-directory walking and member
-  counting before `ZipFile` allocates records; ZIP64 layouts are rejected.
+- `benchmarks/_archive_descriptor.py` — data-descriptor validation contract for
+  streamed members: presence, truncation, signature, and central-record
+  consistency. Its path responsibility is recorded in the
+  [repository layout](repository-layout.md).
+- `benchmarks/_archive_preflight.py` — end- and central-directory parsing,
+  member counting before `ZipFile` allocates records, and the `ArchiveLayout`
+  shared with member bounds. It rejects archive-level ZIP64, validates a ZIP64
+  end record and locator structurally, and neutralizes a verified
+  locator-shaped file comment before `ZipFile` sees it.
+- `benchmarks/_archive_zip64.py` — resolves a member's ZIP64 local sizes
+  through the local extra field and validates the extra-field payload.
+- `benchmarks/_archive_paths.py` — member-path containment, lock-path
+  reservation, and the `OutputTarget` value naming the resolved root and its
+  reservation.
 - `benchmarks/_github_http.py` — authenticated GitHub request construction,
   bounded response reads, retries, and cross-origin redirect policy for
   benchmark baseline discovery and downloads. `_load_bounded_response_bytes`
