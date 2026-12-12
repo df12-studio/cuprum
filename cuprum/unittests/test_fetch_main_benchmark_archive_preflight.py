@@ -14,7 +14,7 @@ import zipfile
 import pytest
 
 from benchmarks import _artefact_archive
-from benchmarks._archive_zip64_layout import ClassicDirectory, _zip64_record_matches
+from benchmarks._archive_zip64_layout import _zip64_record_matches
 from benchmarks._artefact_archive import extract_artefact_archive
 from cuprum.unittests._artefact_archive_support import (
     _PreflightRejection,
@@ -113,12 +113,6 @@ def test_extract_accepts_a_locator_like_comment(
             id="fake-record",
         ),
         pytest.param(
-            fake_complete_directory_comment_archive(),
-            "baseline.json",
-            b"{}",
-            id="fake-complete-directory",
-        ),
-        pytest.param(
             fake_decoy_start_comment_archive(),
             "baseline.json",
             b"{}",
@@ -164,45 +158,54 @@ def _assert_rejected_as_zip64(
     )
 
 
-def test_extract_rejects_an_ambiguous_prefixed_locator_comment(
+@pytest.mark.parametrize(
+    ("archive_bytes", "expected_names"),
+    [
+        pytest.param(
+            ambiguous_prefixed_locator_comment_archive()[0],
+            ("",),
+            id="ambiguous-comment",
+        ),
+        pytest.param(
+            overlapping_zip64_prefix_archive(),
+            ("baseline.json",),
+            id="overlapping-layout",
+        ),
+        pytest.param(
+            overlapping_zip64_prefix_archive(extensible=b"\x00" * 8),
+            None,
+            id="variable-length-record",
+        ),
+        pytest.param(
+            fake_complete_directory_comment_archive(),
+            ("decoy.json",),
+            id="complete-decoy-comment",
+        ),
+        pytest.param(
+            overlapping_zip64_prefix_archive(classic_offset_shift=1),
+            ("baseline.json",),
+            id="mismatched-coordinates",
+        ),
+    ],
+)
+def test_extract_rejects_ambiguous_zip64_layouts(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: pth.Path,
+    archive_bytes: bytes,
+    expected_names: tuple[str, ...] | None,
 ) -> None:
-    """A prefixed comment that is also a ZIP64 layout is rejected."""
-    archive_bytes, _payload = ambiguous_prefixed_locator_comment_archive()
-    with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
-        assert len(archive.infolist()) == 1, (
-            "the fixture must open as archive-level ZIP64"
-        )
-
-    _assert_rejected_as_zip64(monkeypatch, tmp_path, archive_bytes)
-
-
-def test_extract_rejects_an_overlapping_prefixed_zip64_layout(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: pth.Path,
-) -> None:
-    """A legacy reading that overlaps a genuine ZIP64 layout is rejected."""
-    archive_bytes = overlapping_zip64_prefix_archive()
-    with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
-        assert archive.namelist() == ["baseline.json"], (
-            "the fixture must be a genuine ZIP64 archive"
-        )
-
-    _assert_rejected_as_zip64(monkeypatch, tmp_path, archive_bytes)
-
-
-def test_extract_rejects_a_variable_length_zip64_end_record(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: pth.Path,
-) -> None:
-    """A ZIP64 end record with an extensible sector cannot hide in a comment."""
-    archive_bytes = overlapping_zip64_prefix_archive(extensible=b"\x00" * 8)
-    with (
-        pytest.raises(zipfile.BadZipFile),
-        zipfile.ZipFile(io.BytesIO(archive_bytes)),
-    ):
-        pass
+    """Ambiguous ZIP64 interpretations are rejected before ZipFile."""
+    if expected_names is None:
+        with (
+            pytest.raises(zipfile.BadZipFile),
+            zipfile.ZipFile(io.BytesIO(archive_bytes)),
+        ):
+            pass
+    else:
+        with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
+            assert tuple(archive.namelist()) == expected_names, (
+                "the fixture must open under a ZIP64 interpretation"
+            )
 
     _assert_rejected_as_zip64(monkeypatch, tmp_path, archive_bytes)
 
@@ -250,13 +253,12 @@ def test_zip64_record_matches_rejects_a_negative_shift() -> None:
         100,
     )
     buffer[56:120] = zip64
-    classic = ClassicDirectory(end=156, size=56)
 
     assert not _zip64_record_matches(
         bytes(buffer),
         56,
         locator_offset=120,
-        classic=classic,
+        record_offset=156,
     ), "a negative prefix shift must be rejected even with a valid directory"
 
 

@@ -349,7 +349,11 @@ def _write_overlapping_decoy(
     archive_bytes[comment_start:record_start] = bytes(record_start - comment_start)
 
 
-def overlapping_zip64_prefix_archive(*, extensible: bytes = b"") -> bytes:
+def overlapping_zip64_prefix_archive(
+    *,
+    extensible: bytes = b"",
+    classic_offset_shift: int = 0,
+) -> bytes:
     """Build a genuine ZIP64 layout whose legacy reading overlaps it.
 
     The classic end-record coordinates place the legacy walk 76 bytes into the
@@ -361,6 +365,9 @@ def overlapping_zip64_prefix_archive(*, extensible: bytes = b"") -> bytes:
     ----------
     extensible : bytes
         Extensible data sector appended to the ZIP64 end record.
+    classic_offset_shift : int
+        Amount added to the classic end record's directory offset, leaving the
+        ZIP64 record and locator coordinates unchanged.
 
     Returns
     -------
@@ -381,6 +388,12 @@ def overlapping_zip64_prefix_archive(*, extensible: bytes = b"") -> bytes:
         archive_bytes,
         record_length=_ZIP64_END_RECORD_BYTES + len(extensible),
     )
+    if classic_offset_shift:
+        eocd = _eocd(archive_bytes)
+        offset = int.from_bytes(archive_bytes[eocd + 16 : eocd + 20], "little")
+        archive_bytes[eocd + 16 : eocd + 20] = (offset + classic_offset_shift).to_bytes(
+            4, "little"
+        )
     return bytes(archive_bytes)
 
 

@@ -204,6 +204,11 @@ excluded from every size count.
   defect and asked for one delivery status plus a module split. EP-M3 is
   reopened pending final CI, and archive-level classification moved to
   `benchmarks/_archive_zip64_layout.py` (D23).
+- [x] (2026-12-12) The next assessment found that a classic/ZIP64 directory
+  offset mismatch skipped locator detection. The ZIP64 record is now validated
+  against the locator's own record offset (D24). The mismatched-coordinate
+  regression failed before the fix, and the complete-decoy comment is now
+  rejected as ambiguous.
 - [ ] Final gates, CI, renewed assessments, and the authorized squash merge.
 
 ## Surprises & discoveries
@@ -391,6 +396,15 @@ excluded from every size count.
   the 400-line cap; the split keeps local-size resolution and archive-level
   classification as separate cohesive units. Date/Author: 2026-12-12,
   implementation agent.
+- D24. Decision: validate a ZIP64 end record's directory coordinates against
+  the locator's record offset, not the classic end record's coordinates. A
+  record is genuine when its declared directory ends at the locator's record
+  offset and the shifted directory region is complete; the classic coordinates
+  are advisory and may disagree by design or tampering. Rationale: a mismatch
+  between the classic and ZIP64 offsets previously skipped locator detection
+  and allowed the legacy reading of a genuine ZIP64 archive. The complete-decoy
+  comment fixture is consequently ambiguous and is now rejected. Date/Author:
+  2026-12-12, implementation agent.
 
 ## Context and orientation
 
@@ -490,9 +504,11 @@ preflight = test_fetch_main_benchmark_archive_preflight
 #788/REQ-zip64-local -> EP-M1 -> headers::test_extract_accepts_valid_member_headers[zip64-local-sizes]
 #788/REQ-zip64-local (compressed-only) -> EP-M1 -> headers::test_extract_accepts_a_local_zip64_single_sentinel[compressed-sentinel]
 #788/REQ-locator-comment -> EP-M2 -> preflight::test_extract_accepts_fake_zip64_content_inside_a_comment
-#788/REQ-locator-comment (ambiguous) -> EP-M2 -> preflight::test_extract_rejects_an_ambiguous_prefixed_locator_comment
-#788/REQ-locator-comment (overlap) -> EP-M2 -> preflight::test_extract_rejects_an_overlapping_prefixed_zip64_layout
-#788/REQ-locator-comment (extensible) -> EP-M2 -> preflight::test_extract_rejects_a_variable_length_zip64_end_record
+#788/REQ-locator-comment (ambiguous) -> EP-M2 -> preflight::test_extract_rejects_ambiguous_zip64_layouts[ambiguous-comment]
+#788/REQ-locator-comment (overlap) -> EP-M2 -> preflight::test_extract_rejects_ambiguous_zip64_layouts[overlapping-layout]
+#788/REQ-locator-comment (extensible) -> EP-M2 -> preflight::test_extract_rejects_ambiguous_zip64_layouts[variable-length-record]
+#788/REQ-locator-comment (decoy) -> EP-M2 -> preflight::test_extract_rejects_ambiguous_zip64_layouts[complete-decoy-comment]
+#788/REQ-locator-comment (mismatch) -> EP-M2 -> preflight::test_extract_rejects_ambiguous_zip64_layouts[mismatched-coordinates]
 ```
 
 ## Verification plan
@@ -591,14 +607,15 @@ for agreement; they never override the central declaration.
   its legacy reading. Artefact:
   `test_fetch_main_benchmark_archive_preflight.py` and the support module.
   Evidence: a genuine layout, including one behind prepended data, the
-  overlapping shape, and a record with an eight-byte extensible data sector,
-  raises `ValueError("ZIP64 archives are not supported")` before `ZipFile`.
-  Non-prefixed comment shapes extract their members; an ambiguous prefixed
-  comment is rejected because the same bytes open as ZIP64. Non-vacuity: the
-  comment cases prove the check is not a bare signature or arithmetic match;
-  the genuine cases prove it still detects real ZIP64; removing the
-  negative-shift guard makes its named test fail; removing the ambiguity
-  rejection makes both ambiguity regressions fail; and removing the
+  overlapping shape, a record with an eight-byte extensible data sector, and a
+  layout whose classic and ZIP64 directory offsets disagree, raises
+  `ValueError("ZIP64 archives are not supported")` before `ZipFile`. A comment
+  holding a complete decoy directory is rejected because the same bytes open as
+  ZIP64; unambiguous locator-shaped comments still extract their members.
+  Non-vacuity: the comment cases prove the check is not a bare signature or
+  arithmetic match; the genuine cases prove it still detects real ZIP64;
+  removing the negative-shift guard makes its named test fail; removing the
+  ambiguity rejection makes the ambiguity regressions fail; and removing the
   length-aware record search makes the variable-length regression fail.
 
 ### Formal verification decision
@@ -746,10 +763,11 @@ unsupported features and limits.
 Archive-level ZIP64 remains unsupported. Unambiguous locator-shaped comments,
 including forged records that fail the negative-shift or directory checks, are
 accepted. An ambiguous layout whose locator also forms a valid ZIP64 reference
-is rejected before `ZipFile`, whether it overlaps a genuine directory or uses a
-variable-length end record with an extensible data sector. The preflight
-validates the declared ZIP64 directory against the classic directory
-coordinates, rejects negative shifts and decoy directories, and neutralizes a
+is rejected before `ZipFile`, whether it overlaps a genuine directory, uses a
+variable-length end record with an extensible data sector, holds a complete
+decoy directory, or disagrees between the classic and ZIP64 directory offsets.
+The preflight validates the declared ZIP64 directory against the locator's
+record offset, rejects negative shifts and decoy directories, and neutralizes a
 verified comment signature only when no valid ZIP64 reference exists.
 
 The main lessons are that a ZIP64 locator cannot be recognized from local
@@ -798,7 +816,10 @@ not foreseen.
 - 2026-12-12: the plan reassessment confirmed no remaining implementation
   defect. It asked for one EP-M3 delivery status and a module split, recorded
   by reopening EP-M3 pending final CI and adding
-  `benchmarks/_archive_zip64_layout.py` under D23.
+  `benchmarks/_archive_zip64_layout.py` under D23. The following assessment
+  found the classic/ZIP64 coordinate mismatch; D24 now validates the record
+  against the locator's own offset, and the complete-decoy comment is rejected
+  as ambiguous.
 - 2026-12-11: restacked onto main `dcb1af0c2` after the PR #766 squash merge,
   recorded in D16.
 - 2026-12-11: EP-M3 documentation and local verification completed; final

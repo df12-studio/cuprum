@@ -8,7 +8,6 @@ extensible data sector and prepended-data shifts.
 
 from __future__ import annotations
 
-import dataclasses as dc
 import zipfile
 
 CENTRAL_DIRECTORY_SIGNATURE = b"PK\x01\x02"
@@ -19,14 +18,6 @@ ZIP64_LOCATOR_SIGNATURE = b"PK\x06\x07"
 ZIP64_LOCATOR_BYTES = 20
 ZIP64_END_RECORD_BYTES = 56
 _MAX_ZIP64_RECORD_CANDIDATES = 1024
-
-
-@dc.dataclass(frozen=True, slots=True)
-class ClassicDirectory:
-    """Declared central-directory end and size from the classic EOCD."""
-
-    end: int
-    size: int
 
 
 def central_record_comment_range(
@@ -82,7 +73,7 @@ def _zip64_record_bounds(
     locator_offset: int,
 ) -> tuple[int, int] | None:
     """Return a ZIP64 record's directory size and offset when it fits."""
-    if offset < 0 or offset + ZIP64_END_RECORD_BYTES > locator_offset:
+    if offset + ZIP64_END_RECORD_BYTES > locator_offset:
         return None
     fixed = archive_bytes[offset : offset + ZIP64_END_RECORD_BYTES]
     if fixed[:4] != ZIP64_END_SIGNATURE:
@@ -100,7 +91,7 @@ def _zip64_record_matches(
     offset: int,
     *,
     locator_offset: int,
-    classic: ClassicDirectory,
+    record_offset: int,
 ) -> bool:
     """Return whether *offset* holds a genuine ZIP64 end record."""
     bounds = _zip64_record_bounds(
@@ -111,14 +102,15 @@ def _zip64_record_matches(
     if bounds is None:
         return False
     directory_size, directory_offset = bounds
-    if directory_offset + directory_size != classic.end:
-        return False
-    if directory_offset != classic.end - classic.size:
+    # The locator's record offset must equal the directory end declared by the
+    # record, mirroring the standard reader's ZIP64 consistency check. The
+    # classic end record's coordinates are advisory and may disagree.
+    if directory_offset + directory_size != record_offset:
         return False
     # Prepended data shifts the record and its directory by a non-negative
-    # prefix. A negative shift means the record sits inside the classic
+    # prefix. A negative shift means the record sits inside the declared
     # directory, which is only possible for comment content.
-    shift = offset - classic.end
+    shift = offset - record_offset
     if shift < 0:
         return False
     return _directory_region_is_valid(
@@ -133,7 +125,6 @@ def _find_zip64_record(
     *,
     locator_offset: int,
     record_offset: int,
-    classic: ClassicDirectory,
 ) -> bool:
     """Return whether the locator refers to a valid ZIP64 end record.
 
@@ -152,7 +143,7 @@ def _find_zip64_record(
         archive_bytes,
         record_offset,
         locator_offset=locator_offset,
-        classic=classic,
+        record_offset=record_offset,
     ):
         return True
     search_end = locator_offset
@@ -165,7 +156,7 @@ def _find_zip64_record(
             archive_bytes,
             start,
             locator_offset=locator_offset,
-            classic=classic,
+            record_offset=record_offset,
         ):
             return True
     return True
@@ -188,23 +179,6 @@ def has_locator(archive_bytes: bytes, eocd_offset: int) -> bool:
         archive_bytes[locator_offset + 8 : locator_offset + 16],
         "little",
     )
-    directory_size = int.from_bytes(
-        archive_bytes[eocd_offset + 12 : eocd_offset + 16],
-        "little",
-    )
-    directory_offset = int.from_bytes(
-        archive_bytes[eocd_offset + 16 : eocd_offset + 20],
-        "little",
-    )
-    classic = ClassicDirectory(
-        end=directory_offset + directory_size,
-        size=directory_size,
-    )
-    # A genuine record's declared directory ends where the classic directory
-    # ends. A forged record inside a file comment cannot satisfy this without
-    # moving out of the comment.
-    if record_offset != classic.end:
-        return False
     # Prepended data shifts the record's position while its internal directory
     # coordinates still use the declared offset. The record may be longer than
     # its fixed part, so search for a record whose declared length ends
@@ -213,7 +187,6 @@ def has_locator(archive_bytes: bytes, eocd_offset: int) -> bool:
         archive_bytes,
         locator_offset=locator_offset,
         record_offset=record_offset,
-        classic=classic,
     )
 
 
