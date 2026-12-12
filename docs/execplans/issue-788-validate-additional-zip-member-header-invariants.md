@@ -237,6 +237,11 @@ excluded from every size count.
   and a bounded-interpretation property derives acceptance from every complete
   interpretation within the generated bound, including the signature-CRC
   collision at a truncated signed bound.
+- [x] (2026-12-12) The following assessment cited the 400-line rule for test
+  files. Fixtures moved into `_artefact_archive_search_support.py` and
+  `_artefact_archive_comment_support.py`; tests split into locator-property,
+  search-budget, and header-rejection modules. Every changed module is now
+  under 400 lines.
 - [ ] Final gates, CI, a fresh formal review, and the authorized squash merge.
 
 ## Surprises & discoveries
@@ -888,7 +893,8 @@ not foreseen.
   complete fail-closed `L-locator` statement; both are addressed. The next
   review found the descriptor property's signed/unsigned collision, now fixed
   with a deterministic example. The descriptor oracle was then made width-aware
-  and a truncation property was added.
+  and a truncation property was added. The final review split the oversized
+  test and fixture modules so every changed file is under 400 lines.
 - 2026-12-11: restacked onto main `dcb1af0c2` after the PR #766 squash merge,
   recorded in D16.
 - 2026-12-11: EP-M3 documentation and local verification completed; final
