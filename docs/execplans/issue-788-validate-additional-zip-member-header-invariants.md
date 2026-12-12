@@ -218,9 +218,10 @@ excluded from every size count.
   aggregate work at the member-count ceiling and fails closed (D25). The
   long-prefix regression fails when the budget is removed.
 - [x] (2026-12-12) The following assessment asked for proof that the budget is
-  shared. The multi-candidate regression keeps every walk within the budget
-  while their combined visits exceed it, and a two-candidate control extracts
-  within budget. A per-candidate budget makes the exceeds case extract.
+  shared. Each candidate walk charges five visits (four records plus the
+  trailing probe), so the two-candidate control exactly consumes the ten-visit
+  budget and extracts, while three candidates exceed it and are rejected. A
+  per-candidate budget makes the exceeds case extract.
 - [ ] Final gates, CI, renewed assessments, and the authorized squash merge.
 
 ## Surprises & discoveries
@@ -423,12 +424,12 @@ excluded from every size count.
   ceiling, across every candidate directory walk. Exhausting the budget raises
   a private exception that `has_locator` maps to a ZIP64 classification, so
   extraction rejects the archive before `_open_zip` instead of sanitizing an
-  unclassified locator. The multi-candidate regression keeps each walk within
-  the budget while the combined visits exceed it, and a two-candidate control
-  extracts within the budget. Rationale: 1024 candidates each triggering an
-  unbounded directory walk allowed a crafted archive to force millions of
-  record visits below the download cap. Date/Author: 2026-12-12, implementation
-  agent.
+  unclassified locator. Each candidate walk charges five visits: four records
+  plus the invalid trailing-byte probe. The two-candidate control therefore
+  uses the full ten-visit budget and extracts; three candidates exceed it and
+  are rejected. Rationale: 1024 candidates each triggering an unbounded
+  directory walk allowed a crafted archive to force millions of record visits
+  below the download cap. Date/Author: 2026-12-12, implementation agent.
 
 ## Context and orientation
 
@@ -853,7 +854,9 @@ not foreseen.
   regression and the EP-M2 wording fix. The following assessment found the
   aggregate candidate-walk cost; D25 adds a shared record-visit budget and the
   long-prefix regression. The next plan review added the multi-candidate
-  shared-budget regression and the within-budget control.
+  shared-budget regression and the at-the-limit control. The plan review then
+  corrected the visit arithmetic: each walk charges five visits, so two
+  candidates exactly consume the ten-visit budget.
 - 2026-12-11: restacked onto main `dcb1af0c2` after the PR #766 squash merge,
   recorded in D16.
 - 2026-12-11: EP-M3 documentation and local verification completed; final

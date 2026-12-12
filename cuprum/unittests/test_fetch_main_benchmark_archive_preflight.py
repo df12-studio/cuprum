@@ -248,7 +248,7 @@ def test_extract_rejects_a_long_candidate_directory_prefix(
         pytest.param(
             shared_budget_archive(candidates=2),
             True,
-            id="walk-budget-within",
+            id="walk-budget-at-limit",
         ),
         pytest.param(
             shared_budget_archive(candidates=3),
@@ -274,7 +274,7 @@ def test_extract_applies_zip64_search_budgets(
         limits=_limits(),
     )
     assert [path.name for path in extracted] == ["baseline.json"], (
-        "classification within the budgets should extract the member"
+        "classification that stays within the budgets should extract the member"
     )
 
 
