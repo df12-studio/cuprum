@@ -159,11 +159,11 @@ excluded from every size count.
 - [x] (2026-12-11) PR #766 was squash-merged to `dcb1af0c2`, and the branch was
   restacked onto main. The exclusive diff applied cleanly; 80 focused archive
   tests and the applicable Python and Markdown gates pass on the new base.
-- [x] (2026-12-11) `EP-M3` complete. Documentation is updated; the applicable
-  local gates pass; CI run 48676418312 on head `aa0ce716a` passes `lint-test`,
-  `coverage`, `benchmark-ratchet`, the extension-gated tests, every wheel build,
-  `verify-wheel-install`, and the Python 3.13-3.15 suites. Loom is
-  schedule-only and skipped by design.
+- [ ] (2026-12-11) `EP-M3` documentation and local verification are complete;
+  CI run 48676418312 on head `aa0ce716a` passed `lint-test`, `coverage`,
+  `benchmark-ratchet`, the extension-gated tests, every wheel build,
+  `verify-wheel-install`, and the Python 3.13-3.15 suites. Final hosted CI on
+  the merged head and the merge itself remain pending.
 - [x] (2026-12-11) PR #786 merged and advanced main to `7c3d607f8`; the
   exclusive diff was restacked onto that commit and resolved with the new
   output-directory lock.
@@ -200,6 +200,10 @@ excluded from every size count.
   check now searches for a record whose declared length ends exactly at the
   locator, with a bounded candidate count that fails closed. The new
   eight-byte-extensible regression fails when the search is removed.
+- [x] (2026-12-12) The plan reassessment confirmed no remaining implementation
+  defect and asked for one delivery status plus a module split. EP-M3 is
+  reopened pending final CI, and archive-level classification moved to
+  `benchmarks/_archive_zip64_layout.py` (D23).
 - [ ] Final gates, CI, renewed assessments, and the authorized squash merge.
 
 ## Surprises & discoveries
@@ -358,11 +362,12 @@ excluded from every size count.
   shift a decoy record's bounds into member data and misclassify a legacy
   archive, violating `L-locator`. Date/Author: 2026-12-11, implementation agent.
 - D20. Decision: own central-record constants and the comment-range helper in
-  `benchmarks/_archive_zip64.py`, import them in the preflight and descriptor
-  modules, and describe extraction contracts rather than path responsibilities
-  in the developers' guide. Rationale: remove duplicated framing arithmetic and
-  constants, and keep `docs/repository-layout.md` canonical for path ownership.
-  Date/Author: 2026-12-11, implementation agent.
+  `benchmarks/_archive_zip64.py` (later moved to `_archive_zip64_layout.py`,
+  D23), import them in the preflight and descriptor modules, and describe
+  extraction contracts rather than path responsibilities in the developers'
+  guide. Rationale: remove duplicated framing arithmetic and constants, and keep
+  `docs/repository-layout.md` canonical for path ownership. Date/Author:
+  2026-12-11, implementation agent.
 - D21. Decision: reject an archive before `ZipFile` whenever the locator also
   forms a valid archive-level ZIP64 reference, even if the legacy walk succeeds
   and the locator lies inside the final record's comment. Rationale: the two
@@ -380,6 +385,12 @@ excluded from every size count.
   closed. Rationale: APPNOTE 4.3.14 permits an extensible data sector, so a
   record can be longer than its fixed part and still sit immediately before the
   locator. Date/Author: 2026-12-12, implementation agent.
+- D23. Decision: move archive-level end-record, locator, and comment-content
+  classification out of `benchmarks/_archive_zip64.py` into
+  `benchmarks/_archive_zip64_layout.py`. Rationale: the combined module reached
+  the 400-line cap; the split keeps local-size resolution and archive-level
+  classification as separate cohesive units. Date/Author: 2026-12-12,
+  implementation agent.
 
 ## Context and orientation
 
@@ -403,9 +414,10 @@ The extraction path introduced by PR #766 is:
   returns a `memoryview` of the compressed bytes.
 - `benchmarks/_archive_descriptor.py` owns data-descriptor validation for
   members whose local header sets general-purpose bit 3.
-- `benchmarks/_archive_zip64.py` owns ZIP64 local-size resolution,
-  extra-field validation, and the structural end-record, locator, and
-  comment-classification checks.
+- `benchmarks/_archive_zip64.py` owns ZIP64 local-size resolution and
+  extra-field validation.
+- `benchmarks/_archive_zip64_layout.py` owns structural end-record, locator,
+  and comment-content classification, including extensible records.
 - `benchmarks/_archive_paths.py` owns member-path containment. PR #766
   introduced this module; this work leaves it unchanged.
 - `benchmarks/_archive_stream.py` owns bounded STORED and DEFLATE
@@ -783,8 +795,13 @@ not foreseen.
   reject the ambiguous layout. Added the genuine overlapping-ZIP64 and
   ambiguous-comment rejection regressions, then handled extensible ZIP64 end
   records with D22 and an eight-byte-sector regression.
+- 2026-12-12: the plan reassessment confirmed no remaining implementation
+  defect. It asked for one EP-M3 delivery status and a module split, recorded
+  by reopening EP-M3 pending final CI and adding
+  `benchmarks/_archive_zip64_layout.py` under D23.
 - 2026-12-11: restacked onto main `dcb1af0c2` after the PR #766 squash merge,
   recorded in D16.
-- 2026-12-11: EP-M3 closed with the required CI evidence; outcomes recorded.
+- 2026-12-11: EP-M3 documentation and local verification completed; final
+  hosted CI evidence and the merge remained pending at that point.
 - 2026-12-11: restacked onto main `7c3d607f8` after PR #786, addressed the
   CodeRabbit formal review findings, and added the property suite (D17, D18).

@@ -17,10 +17,10 @@ import dataclasses as dc
 import typing as typ
 import zipfile
 
-from benchmarks._archive_zip64 import (
+from benchmarks._archive_zip64 import ZIP64_SENTINEL_32
+from benchmarks._archive_zip64_layout import (
     CENTRAL_DIRECTORY_RECORD_BYTES,
     CENTRAL_DIRECTORY_SIGNATURE,
-    ZIP64_SENTINEL_32,
     central_record_comment_range,
     has_locator,
     locator_comment_offset,

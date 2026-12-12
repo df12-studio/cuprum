@@ -14,7 +14,7 @@ import zipfile
 import pytest
 
 from benchmarks import _artefact_archive
-from benchmarks._archive_zip64 import ClassicDirectory, _zip64_record_matches
+from benchmarks._archive_zip64_layout import ClassicDirectory, _zip64_record_matches
 from benchmarks._artefact_archive import extract_artefact_archive
 from cuprum.unittests._artefact_archive_support import (
     _PreflightRejection,
