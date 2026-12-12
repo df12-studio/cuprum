@@ -28,12 +28,13 @@ from cuprum.unittests._artefact_archive_support import (
     zip_bytes as _zip_bytes,
 )
 from cuprum.unittests._artefact_archive_zip64_support import (
+    ambiguous_prefixed_locator_comment_archive,
     fake_complete_directory_comment_archive,
     fake_decoy_start_comment_archive,
     fake_zip64_record_comment_archive,
     locator_like_comment_archive,
     locator_outside_comment_archive,
-    prefixed_forged_comment_archive,
+    overlapping_zip64_prefix_archive,
     prepended_zip64_layout_archive,
     zip64_layout_archive,
 )
@@ -146,27 +147,49 @@ def test_extract_accepts_fake_zip64_content_inside_a_comment(
     )
 
 
-def test_extract_accepts_a_prefixed_forged_locator_comment(
+def _assert_rejected_as_zip64(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+    archive_bytes: bytes,
+) -> None:
+    """Assert extraction rejects an archive-level ZIP64 layout before ZipFile."""
+    assert_rejected_before_zip(
+        monkeypatch,
+        tmp_path,
+        case=_PreflightRejection(
+            archive_bytes=archive_bytes,
+            limits=_limits(),
+            match="ZIP64 archives are not supported",
+        ),
+    )
+
+
+def test_extract_rejects_an_ambiguous_prefixed_locator_comment(
+    monkeypatch: pytest.MonkeyPatch,
     tmp_path: pth.Path,
 ) -> None:
-    """A forged locator in a prefixed archive's comment is not archive ZIP64."""
-    archive_bytes, payload = prefixed_forged_comment_archive()
+    """A prefixed comment that is also a ZIP64 layout is rejected."""
+    archive_bytes, _payload = ambiguous_prefixed_locator_comment_archive()
+    with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
+        assert len(archive.infolist()) == 1, (
+            "the fixture must open as archive-level ZIP64"
+        )
 
-    extracted = extract_artefact_archive(
-        archive_bytes=archive_bytes,
-        output_dir=tmp_path / "output",
-        limits=_limits(),
-    )
+    _assert_rejected_as_zip64(monkeypatch, tmp_path, archive_bytes)
 
-    assert [path.name for path in extracted] == ["baseline.json"], (
-        "the member should be published despite the forged comment"
-    )
-    assert extracted[0].read_bytes() == payload, (
-        "the member should hold the archived payload"
-    )
-    assert published_names(tmp_path / "output") == ["baseline.json"], (
-        "only the member should be published"
-    )
+
+def test_extract_rejects_an_overlapping_prefixed_zip64_layout(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """A legacy reading that overlaps a genuine ZIP64 layout is rejected."""
+    archive_bytes = overlapping_zip64_prefix_archive()
+    with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
+        assert archive.namelist() == ["baseline.json"], (
+            "the fixture must be a genuine ZIP64 archive"
+        )
+
+    _assert_rejected_as_zip64(monkeypatch, tmp_path, archive_bytes)
 
 
 def test_zip64_record_matches_rejects_a_negative_shift() -> None:

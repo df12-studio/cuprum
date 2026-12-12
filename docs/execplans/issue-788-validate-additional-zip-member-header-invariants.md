@@ -5,10 +5,11 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Outcomes & retrospective`, `Conformance basis`, and `Verification plan` must
 be kept up to date as work proceeds.
 
-Status: IN PROGRESS — the branch is restacked onto main `70e9535ad`. Both
-renewed assessments found one remaining prefixed-comment locator defect; the
-classifier, its extraction-boundary regression, and the local-review findings
-are repaired on the restacked head. Final CI and reassessment are pending.
+Status: IN PROGRESS — the branch is restacked onto main `70e9535ad`. The
+renewed assessments found that a locator can be valid both as archive-level
+ZIP64 and as legacy comment content. The classifier now rejects that ambiguous
+layout before `ZipFile`, with regressions for both constructed shapes. Final
+gates, CI, and reassessment are pending.
 
 Branch: `issue-788-validate-additional-zip-member-header-invariants`
 
@@ -174,15 +175,25 @@ excluded from every size count.
   remaining defect: a forged ZIP64 record in a prefixed legacy archive's final
   comment could be classified as archive-level ZIP64.
 - [x] (2026-12-11) Locator classification now walks the legacy directory first.
-  A locator inside the final record's comment is comment content; a failed walk
-  falls back to `has_locator` and preserves the ZIP64 `ValueError`. The new
-  `prefixed_forged_comment_archive` extraction test fails under the previous
-  early-rejection order, and the strengthened negative-shift test fails when
-  its guard is removed.
+  A failed walk falls back to `has_locator` and preserves the ZIP64
+  `ValueError`. The strengthened negative-shift test fails when its guard is
+  removed.
 - [x] (2026-12-11) Local-review follow-ups: removed the dead `_in_comment`
   helper, moved central-record framing into `benchmarks/_archive_zip64.py`, and
   replaced path-responsibility bullets in the developers' guide with extraction
   contracts and a link to the repository layout.
+- [x] (2026-12-11) The renewed assessments found that a valid ZIP64 reference
+  can coexist with a successful legacy walk and comment containment. Probing
+  the previously accepted prefixed fixture showed that the standard reader
+  already opens it as ZIP64, so the two interpretations are indistinguishable.
+  Preflight now rejects any archive whose locator forms a valid ZIP64
+  reference. The dedicated overlapping-ZIP64 and ambiguous-comment regressions
+  fail when that rejection is removed.
+- [x] (2026-12-11) CI run 48890230571 on `e5ff5f3e6` passes. The ambiguity
+  repair follows.
+- [x] (2026-12-12) Split the streamed and descriptor archive fixtures into
+  `_artefact_archive_stream_support.py` and shared the ambiguity rejection
+  assertion, clearing the CodeScene low-cohesion and duplication findings.
 - [ ] Final gates, CI, renewed assessments, and the authorized squash merge.
 
 ## Surprises & discoveries
@@ -190,9 +201,11 @@ excluded from every size count.
 - Observation: in a prefixed legacy archive, the prepended-data fallback can
   shift a forged ZIP64 end record's declared directory so that it starts in
   member data and ends at the classic directory end. Impact: signature,
-  coordinate, non-negative-shift, and directory-structure checks alone do not
-  reject it, so comment containment of the locator must take precedence over
-  locator validation.
+  coordinate, non-negative-shift, directory-structure, and comment-containment
+  checks cannot separate the two interpretations. Probe evidence: the prefixed
+  forged-comment fixture opens as ZIP64 (one member) before sanitization and as
+  `baseline.json` after it, so rejecting the ambiguous layout is the only
+  fail-closed policy.
 - Observation: `zipfile` on an unseekable stream writes local sizes
   `0xFFFFFFFF` and a ZIP64 extra field containing zero placeholders when
   `force_zip64=True` is used, while the central record stores the real sizes
@@ -326,14 +339,24 @@ excluded from every size count.
   fixes, and ZIP64 structures share one cohesive module; the properties cover
   the relations behind the named regression tables. Date/Author: 2026-12-11,
   implementation agent.
-- D19. Decision: walk the legacy central directory before classifying a locator,
-  and treat a locator signature inside the final record's comment as comment
-  content even when a forged end record makes the locator arithmetic valid.
-  Genuine archive-level ZIP64 layouts remain unsupported: a failed legacy walk
-  falls back to `has_locator` and raises the ZIP64 `ValueError`. Rationale: a
-  prepended-data fallback could otherwise shift a decoy record's bounds into
-  member data and misclassify a legacy archive, violating `L-locator`.
-  Date/Author: 2026-12-11, implementation agent.
+- D19. Decision (amended by D21): walk the legacy central directory before
+  classifying a locator, and treat a locator signature inside the final
+  record's comment as comment content even when a forged end record makes the
+  locator arithmetic valid. Genuine archive-level ZIP64 layouts remain
+  unsupported: a failed legacy walk falls back to `has_locator` and raises the
+  ZIP64 `ValueError`. Rationale: a prepended-data fallback could otherwise
+  shift a decoy record's bounds into member data and misclassify a legacy
+  archive, violating `L-locator`. Date/Author: 2026-12-11, implementation agent.
+- D21. Decision: reject an archive before `ZipFile` whenever the locator also
+  forms a valid archive-level ZIP64 reference, even if the legacy walk succeeds
+  and the locator lies inside the final record's comment. Rationale: the two
+  interpretations are structurally indistinguishable. A probe showed that the
+  previously accepted prefixed forged-comment fixture already opens as ZIP64 in
+  the standard reader; accepting its legacy reading could publish content
+  different from the ZIP64 interpretation. Fail closed so the two directions
+  are both safe. Non-prefixed forged comments, whose references fail the
+  negative-shift or directory checks, remain accepted. Date/Author: 2026-12-11,
+  implementation agent.
 - D20. Decision: own central-record constants and the comment-range helper in
   `benchmarks/_archive_zip64.py`, import them in the preflight and descriptor
   modules, and describe extraction contracts rather than path responsibilities
@@ -528,18 +551,22 @@ for agreement; they never override the central declaration.
   archives prove the constructor is callable; the fake locator comment reaches
   the parser, while the genuine ZIP64 record does not.
 - Obligation: `L-locator`.
-  Method: named tests with a genuine ZIP64 end record and locator, and with
-  central file comments that end in a locator signature, contain a forged
-  record and complete decoy directory, or hold a forged record whose shifted
-  bounds start in member data behind a prepended prefix. Rationale: forged
-  content inside the final comment must not be classified as an archive-level
-  layout. Artefact: `test_fetch_main_benchmark_archive_preflight.py` and the
-  support module. Evidence: a genuine layout, including one behind prepended
-  data, raises `ValueError("ZIP64 archives are not supported")` before
-  `ZipFile`; the comment shapes, including the prefixed forgery, extract their
-  members successfully. Non-vacuity: the comment cases prove the check is not a
-  bare signature or arithmetic match; the genuine cases prove it still detects
-  real ZIP64; removing the negative-shift guard makes its named test fail.
+  Method: named tests with a genuine ZIP64 end record and locator, with central
+  file comments that end in a locator signature or contain a forged record and
+  complete decoy directory, with a prefixed forged comment, and with a genuine
+  ZIP64 layout whose legacy reading overlaps it. Rationale: forged content
+  inside the final comment must not be classified as an archive-level layout,
+  but an archive that is also a valid ZIP64 layout must not be extracted under
+  its legacy reading. Artefact:
+  `test_fetch_main_benchmark_archive_preflight.py` and the support module.
+  Evidence: a genuine layout, including one behind prepended data and the
+  overlapping shape, raises `ValueError("ZIP64 archives are not supported")`
+  before `ZipFile`. Non-prefixed comment shapes extract their members; an
+  ambiguous prefixed comment is rejected because the same bytes open as ZIP64.
+  Non-vacuity: the comment cases prove the check is not a bare signature or
+  arithmetic match; the genuine cases prove it still detects real ZIP64;
+  removing the negative-shift guard makes its named test fail, and removing the
+  ambiguity rejection makes both ambiguity regressions fail.
 
 ### Formal verification decision
 
@@ -727,6 +754,10 @@ not foreseen.
   assessments' prefixed-comment forgery with D19, plus the local-review
   deduplication and documentation follow-ups in D20. Added the prefixed
   extraction regression and strengthened the negative-shift test.
+- 2026-12-12: the renewed assessments showed that the prefixed fixture is also
+  a valid ZIP64 interpretation. Amended D19 with D21 and changed preflight to
+  reject the ambiguous layout. Added the genuine overlapping-ZIP64 and
+  ambiguous-comment rejection regressions.
 - 2026-12-11: restacked onto main `dcb1af0c2` after the PR #766 squash merge,
   recorded in D16.
 - 2026-12-11: EP-M3 closed with the required CI evidence; outcomes recorded.

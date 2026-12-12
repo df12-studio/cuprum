@@ -31,6 +31,14 @@ from cuprum.unittests._artefact_archive_header_support import (
     _truncate_first_header_to_next_member,
     _truncated_local_header_archive,
 )
+from cuprum.unittests._artefact_archive_stream_support import (
+    signature_crc_descriptor_archive,
+    streamed_directory_archive,
+    streamed_stored_archive,
+    unsigned_descriptor_archive,
+    zip64_descriptor_archive,
+    zip64_local_header_archive,
+)
 from cuprum.unittests._artefact_archive_support import (
     archive_limits as _limits,
 )
@@ -40,14 +48,6 @@ from cuprum.unittests._artefact_archive_support import (
     streamed_member_archive,
 )
 from cuprum.unittests._artefact_archive_support import zip_bytes as _zip_bytes
-from cuprum.unittests._artefact_archive_zip64_support import (
-    signature_crc_descriptor_archive,
-    streamed_directory_archive,
-    streamed_stored_archive,
-    unsigned_descriptor_archive,
-    zip64_descriptor_archive,
-    zip64_local_header_archive,
-)
 
 if typ.TYPE_CHECKING:
     import pathlib as pth

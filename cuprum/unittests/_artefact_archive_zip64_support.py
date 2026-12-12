@@ -1,299 +1,26 @@
-"""Archive builders for ZIP64 and descriptor extraction tests.
+"""Archive builders for ZIP64 layout and locator classification tests.
 
-These fixtures construct complete archives: streamed members with signed or
-unsigned descriptors, member-level ZIP64 local sizes, a genuine archive-level
-ZIP64 layout, and a central comment that mimics a locator.
+These fixtures construct genuine ZIP64 layouts, prefixed layouts whose legacy
+reading overlaps them, and central file comments that mimic a locator or a
+ZIP64 end record.
 """
 
 from __future__ import annotations
 
-import dataclasses as dc
 import io
 import struct
 import zipfile
-import zlib
 
 from cuprum.unittests._artefact_archive_header_support import (
     _central_record,
-    _descriptor_start,
     _eocd,
-    _local_extra,
-)
-from cuprum.unittests._artefact_archive_support import (
-    _local_header_offset,
-    _UnseekableSink,
 )
 from cuprum.unittests._artefact_archive_support import zip_bytes as _zip_bytes
 
-_DESCRIPTOR_SIGNATURE = b"PK\x07\x08"
-_DESCRIPTOR_FLAG = 0x8
 _ZIP64_END_SIGNATURE = 0x06064B50
 _ZIP64_END_RECORD_BYTES = 56
 _ZIP64_LOCATOR_SIGNATURE = 0x07064B50
 _ZIP64_LOCATOR_BYTES = 20
-_ZIP64_SENTINEL = 0xFFFFFFFF
-_EXTRA_FIELD_HEADER_BYTES = 4
-_ZIP64_VALUE_BYTES = 8
-
-
-def _assert_local_sizes(
-    archive_bytes: bytes, *, compressed: int, uncompressed: int
-) -> None:
-    """Assert the local size fields carry the supplied values."""
-    central = _central_record(archive_bytes)
-    local = _local_header_offset(archive_bytes, central)
-    assert (
-        int.from_bytes(archive_bytes[local + 18 : local + 22], "little") == compressed
-    ), "fixture local compressed size should match the expected sentinel"
-    assert (
-        int.from_bytes(archive_bytes[local + 22 : local + 26], "little") == uncompressed
-    ), "fixture local uncompressed size should match the expected sentinel"
-
-
-def _assert_signed_descriptor(archive_bytes: bytes, *, width: int) -> None:
-    """Assert the member carries one signed descriptor of *width* bytes."""
-    start = _descriptor_start(archive_bytes)
-    assert archive_bytes[start : start + 4] == _DESCRIPTOR_SIGNATURE, (
-        "fixture descriptor should carry the optional signature"
-    )
-    assert _central_record(archive_bytes) - start == 4 + 4 + 2 * width, (
-        "fixture descriptor should fill the gap before the central directory"
-    )
-
-
-def zip64_descriptor_archive(
-    *,
-    name: str = "streamed-zip64.json",
-    data: bytes = b'{"zip64": true}',
-) -> bytes:
-    """Build a streamed archive whose member uses ZIP64 descriptor sizes.
-
-    Parameters
-    ----------
-    name : str
-        Member name recorded in the archive.
-    data : bytes
-        Uncompressed member contents.
-
-    Returns
-    -------
-    bytes
-        A complete ZIP archive whose local sizes are ``0xFFFFFFFF`` and whose
-        data descriptor uses eight-byte sizes.
-    """
-    sink = _UnseekableSink()
-    with (
-        zipfile.ZipFile(sink, "w", compression=zipfile.ZIP_DEFLATED) as archive,
-        archive.open(name, "w", force_zip64=True) as member,
-    ):
-        member.write(data)
-    archive_bytes = sink.getvalue()
-    _assert_local_sizes(
-        archive_bytes,
-        compressed=_ZIP64_SENTINEL,
-        uncompressed=_ZIP64_SENTINEL,
-    )
-    _assert_signed_descriptor(archive_bytes, width=_ZIP64_VALUE_BYTES)
-    return archive_bytes
-
-
-def zip64_local_header_archive(
-    *,
-    name: str = "local-zip64.json",
-    data: bytes = b'{"local": true}',
-) -> bytes:
-    """Build a seekable archive whose local sizes use the ZIP64 extra field.
-
-    Parameters
-    ----------
-    name : str
-        Member name recorded in the archive.
-    data : bytes
-        Uncompressed member contents.
-
-    Returns
-    -------
-    bytes
-        A complete ZIP archive with ``0xFFFFFFFF`` local size fields and a
-        local ZIP64 extra field holding the real sizes.
-    """
-    buffer = io.BytesIO()
-    with (
-        zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive,
-        archive.open(name, "w", force_zip64=True) as member,
-    ):
-        member.write(data)
-    archive_bytes = buffer.getvalue()
-    _assert_local_sizes(
-        archive_bytes,
-        compressed=_ZIP64_SENTINEL,
-        uncompressed=_ZIP64_SENTINEL,
-    )
-    central = _central_record(archive_bytes)
-    flags = int.from_bytes(archive_bytes[central + 8 : central + 10], "little")
-    assert not flags & _DESCRIPTOR_FLAG, (
-        "the seekable fixture should carry no data descriptor"
-    )
-    _, extra = _local_extra(archive_bytes)
-    assert extra[:_EXTRA_FIELD_HEADER_BYTES] == b"\x01\x00\x10\x00", (
-        "fixture should carry a 16-byte ZIP64 extra field"
-    )
-    return archive_bytes
-
-
-def _streamed_local_header(name: bytes, flags: int) -> bytes:
-    """Build a local header and name for a streamed member."""
-    return (
-        struct.pack(
-            "<IHHHHHIIIHH",
-            0x04034B50,
-            20,
-            flags,
-            zipfile.ZIP_DEFLATED,
-            0,
-            0,
-            0,
-            0,
-            0,
-            len(name),
-            0,
-        )
-        + name
-    )
-
-
-@dc.dataclass(frozen=True, slots=True)
-class _StreamedCentral:
-    """Fields of a hand-built central record for a streamed member."""
-
-    name: bytes
-    flags: int
-    checksum: int
-    compressed_size: int
-    content_size: int
-
-
-def _streamed_central_record(record: _StreamedCentral) -> bytes:
-    """Build a central record for a streamed member."""
-    return (
-        struct.pack(
-            "<IHHHHHHIIIHHHHHII",
-            0x02014B50,
-            20,
-            20,
-            record.flags,
-            zipfile.ZIP_DEFLATED,
-            0,
-            0,
-            record.checksum,
-            record.compressed_size,
-            record.content_size,
-            len(record.name),
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-        )
-        + record.name
-    )
-
-
-def _single_member_eocd(central_size: int, central_offset: int) -> bytes:
-    """Build an end record for a single-member archive."""
-    return struct.pack(
-        "<IHHHHIIH",
-        0x06054B50,
-        0,
-        0,
-        1,
-        1,
-        central_size,
-        central_offset,
-        0,
-    )
-
-
-def unsigned_descriptor_archive(
-    *,
-    name: bytes = b"unsigned.json",
-    content: bytes = b'{"unsigned": true}',
-) -> bytes:
-    """Build a streamed member whose data descriptor omits the signature.
-
-    Parameters
-    ----------
-    name : bytes
-        Encoded member name.
-    content : bytes
-        Uncompressed member contents.
-
-    Returns
-    -------
-    bytes
-        A complete ZIP archive with a four-byte, unsigned descriptor.
-    """
-    compressor = zlib.compressobj(9, zlib.DEFLATED, -zlib.MAX_WBITS)
-    compressed = compressor.compress(content) + compressor.flush()
-    checksum = zlib.crc32(content)
-    flags = _DESCRIPTOR_FLAG
-    local = _streamed_local_header(name, flags)
-    descriptor = struct.pack("<III", checksum, len(compressed), len(content))
-    central = _streamed_central_record(
-        _StreamedCentral(
-            name=name,
-            flags=flags,
-            checksum=checksum,
-            compressed_size=len(compressed),
-            content_size=len(content),
-        )
-    )
-    eocd = _single_member_eocd(
-        len(central),
-        len(local) + len(compressed) + len(descriptor),
-    )
-    return local + compressed + descriptor + central + eocd
-
-
-def streamed_stored_archive(
-    *,
-    name: str = "stored.json",
-    data: bytes = b'{"stored": true}',
-) -> bytes:
-    """Build a STORED member written with a data descriptor.
-
-    Parameters
-    ----------
-    name : str
-        Member name recorded in the archive.
-    data : bytes
-        Uncompressed member contents.
-
-    Returns
-    -------
-    bytes
-        A complete ZIP archive whose STORED member carries a four-byte
-        descriptor.
-    """
-    sink = _UnseekableSink()
-    with zipfile.ZipFile(sink, "w", compression=zipfile.ZIP_STORED) as archive:
-        archive.writestr(name, data)
-    return sink.getvalue()
-
-
-def streamed_directory_archive() -> bytes:
-    """Build a streamed directory entry with a data descriptor.
-
-    Returns
-    -------
-    bytes
-        A complete ZIP archive containing one directory entry.
-    """
-    sink = _UnseekableSink()
-    with zipfile.ZipFile(sink, "w", compression=zipfile.ZIP_STORED) as archive:
-        archive.writestr("dir/", b"")
-    return sink.getvalue()
 
 
 def _zip64_end_record(directory_size: int, directory_offset: int) -> bytes:
@@ -468,27 +195,6 @@ def prepended_zip64_layout_archive() -> bytes:
     return b"prefix-data-" + bytes(archive_bytes)
 
 
-_SIGNATURE_CRC_CONTENT = b"\xac\x0a\x7a\xd5"
-
-
-def signature_crc_descriptor_archive() -> bytes:
-    """Build an unsigned descriptor whose CRC equals the signature value.
-
-    Returns
-    -------
-    bytes
-        A complete ZIP archive whose unsigned descriptor's first four bytes
-        are both the CRC-32 and the optional signature value ``0x08074B50``.
-    """
-    assert zlib.crc32(_SIGNATURE_CRC_CONTENT) == 0x08074B50, (
-        "fixture content must carry the descriptor signature as its CRC"
-    )
-    return unsigned_descriptor_archive(
-        name=b"collision.bin",
-        content=_SIGNATURE_CRC_CONTENT,
-    )
-
-
 def locator_outside_comment_archive() -> bytes:
     """Build an archive with a locator signature outside any file comment.
 
@@ -544,7 +250,7 @@ def _prefixed_archive_bytes(
     return buffer.getvalue()
 
 
-def prefixed_forged_comment_archive() -> tuple[bytes, bytes]:
+def ambiguous_prefixed_locator_comment_archive() -> tuple[bytes, bytes]:
     """Build a prefixed legacy archive with a forged locator in its comment.
 
     The decoy central record starts in member data and ends where the real
@@ -576,6 +282,77 @@ def prefixed_forged_comment_archive() -> tuple[bytes, bytes]:
     archive_bytes[record:locator] = _zip64_end_record(size, offset)
     archive_bytes[locator:eocd] = _zip64_locator(eocd)
     return b"P" * 128 + bytes(archive_bytes), payload
+
+
+def _zip64_prefixed_bytes(base: bytes, *, prefix: bytes) -> bytearray:
+    """Return a prefixed archive with a ZIP64 end record and locator."""
+    eocd = _eocd(base)
+    size = int.from_bytes(base[eocd + 12 : eocd + 16], "little")
+    offset = int.from_bytes(base[eocd + 16 : eocd + 20], "little")
+    extended = (
+        base[:eocd]
+        + _zip64_end_record(size, offset)
+        + _zip64_locator(eocd)
+        + base[eocd:]
+    )
+    return bytearray(prefix + extended)
+
+
+def _write_overlapping_decoy(archive_bytes: bytearray) -> None:
+    """Write a decoy directory over the legacy reading of the archive."""
+    eocd = _eocd(archive_bytes)
+    size = int.from_bytes(archive_bytes[eocd + 12 : eocd + 16], "little")
+    walk_start = eocd - size
+    decoy_name = b"decoy.json"
+    comment_length = eocd - (walk_start + 46 + len(decoy_name))
+    archive_bytes[walk_start : walk_start + 46] = struct.pack(
+        "<IHHHHHHIIIHHHHHII",
+        0x02014B50,
+        20,
+        20,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        len(decoy_name),
+        0,
+        comment_length,
+        0,
+        0,
+        0,
+        0,
+    )
+    name_start = walk_start + 46
+    archive_bytes[name_start : name_start + len(decoy_name)] = decoy_name
+    comment_start = name_start + len(decoy_name)
+    record_start = eocd - 76
+    archive_bytes[comment_start:record_start] = bytes(record_start - comment_start)
+
+
+def overlapping_zip64_prefix_archive() -> bytes:
+    """Build a genuine ZIP64 layout whose legacy reading overlaps it.
+
+    The classic end-record coordinates place the legacy walk 76 bytes into the
+    genuine directory. A decoy record there parses to the end record, and its
+    final comment covers the genuine locator, so only the genuine ZIP64
+    interpretation distinguishes the archive from a legacy comment.
+
+    Returns
+    -------
+    bytes
+        A prefixed archive that the standard reader opens as ZIP64.
+    """
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        info = zipfile.ZipInfo("baseline.json")
+        info.comment = bytes(200)
+        archive.writestr(info, b"{}")
+    archive_bytes = _zip64_prefixed_bytes(buffer.getvalue(), prefix=b"P" * 128)
+    _write_overlapping_decoy(archive_bytes)
+    return bytes(archive_bytes)
 
 
 def locator_like_comment_archive() -> bytes:
