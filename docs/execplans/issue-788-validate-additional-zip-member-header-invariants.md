@@ -231,6 +231,10 @@ excluded from every size count.
   expect rejection when a signed descriptor also reads as a valid unsigned
   descriptor. The property now accepts when either interpretation matches and
   pins the `0x08074B50` collision.
+- [x] (2026-12-12) The next assessment found the oracle used four-byte widths
+  for ZIP64 descriptors and lacked truncation coverage. It now parses both
+  interpretations with the applicable widths, adds a ZIP64 collision example,
+  and a truncation property covers both widths and signature forms.
 - [ ] Final gates, CI, a fresh formal review, and the authorized squash merge.
 
 ## Surprises & discoveries
@@ -881,7 +885,8 @@ not foreseen.
 - 2026-12-12: the formal review asked for full-width ZIP64 property sizes and a
   complete fail-closed `L-locator` statement; both are addressed. The next
   review found the descriptor property's signed/unsigned collision, now fixed
-  with a deterministic example.
+  with a deterministic example. The descriptor oracle was then made width-aware
+  and a truncation property was added.
 - 2026-12-11: restacked onto main `dcb1af0c2` after the PR #766 squash merge,
   recorded in D16.
 - 2026-12-11: EP-M3 documentation and local verification completed; final
