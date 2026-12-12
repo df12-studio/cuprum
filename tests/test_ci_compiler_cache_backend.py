@@ -66,6 +66,11 @@ FORK_ARM_BACKEND: typ.Final = f"${{{{ {HOSTED_CONDITION} && 'local' || 'gha' }}}
 #: fails closed because there is no proxy to export.
 OWNED_ARM_ONLY: typ.Final = f"${{{{ !{HOSTED_CONDITION} }}}}"
 
+#: A lane no fork reaches still lands hosted when the toggle is `off`, so its
+#: backend and credentials step follow the toggle alone.
+TOGGLE_BACKEND: typ.Final = f"${{{{ {TOGGLE_TERM} && 'local' || 'gha' }}}}"
+TOGGLE_ON_ONLY: typ.Final = "${{ vars.UBICLOUD_RUNNERS != 'off' }}"
+
 
 def _normalized(value: object) -> str:
     """Collapse runs of whitespace so formatting cannot decide a comparison."""
@@ -148,7 +153,9 @@ def test_the_actions_backend_lanes_ask_for_it_explicitly(
     directory, and every rule below would be asserted against the wrong arm.
     """
     expected = (
-        FORK_ARM_BACKEND if _is_fork_reachable(workflow_name, job_name) else "gha"
+        FORK_ARM_BACKEND
+        if _is_fork_reachable(workflow_name, job_name)
+        else TOGGLE_BACKEND
     )
     declared = _normalized(_declared_backend(workflow_name, job_name))
     assert declared == expected, (
@@ -239,9 +246,9 @@ def test_the_credentials_step_runs_exactly_where_there_is_a_proxy(
             f"with {OWNED_ARM_ONLY!r}, not {guard!r}"
         )
     else:
-        assert guard is None, (
+        assert _normalized(guard) == TOGGLE_ON_ONLY, (
             f"{workflow_name}:{job_name}: {CREDENTIALS_STEP!r} runs where no "
-            f"fork can reach, so it must not be guarded, got {guard!r}"
+            f"fork can reach, so only the toggle may guard it, got {guard!r}"
         )
 
 
