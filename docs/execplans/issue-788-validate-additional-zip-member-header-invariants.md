@@ -227,6 +227,10 @@ excluded from every size count.
   ZIP64 strategies now generate 64-bit sizes with explicit
   `0xFFFFFFFF`/`0x100000000` cases, and the lemma records candidate-limit,
   budget-exhaustion, and outside-comment rejections.
+- [x] (2026-12-12) The following assessment found the descriptor property could
+  expect rejection when a signed descriptor also reads as a valid unsigned
+  descriptor. The property now accepts when either interpretation matches and
+  pins the `0x08074B50` collision.
 - [ ] Final gates, CI, a fresh formal review, and the authorized squash merge.
 
 ## Surprises & discoveries
@@ -875,7 +879,9 @@ not foreseen.
   corrected the visit arithmetic: each walk charges five visits, so two
   candidates exactly consume the ten-visit budget.
 - 2026-12-12: the formal review asked for full-width ZIP64 property sizes and a
-  complete fail-closed `L-locator` statement; both are addressed.
+  complete fail-closed `L-locator` statement; both are addressed. The next
+  review found the descriptor property's signed/unsigned collision, now fixed
+  with a deterministic example.
 - 2026-12-11: restacked onto main `dcb1af0c2` after the PR #766 squash merge,
   recorded in D16.
 - 2026-12-11: EP-M3 documentation and local verification completed; final

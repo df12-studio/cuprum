@@ -14,7 +14,7 @@ import struct
 import zipfile
 
 import pytest
-from hypothesis import assume, example, given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from benchmarks._archive_descriptor import (
@@ -90,12 +90,21 @@ def _descriptor_body(
         field="none",
     )
 )
+@example(
+    case=_DescriptorCase(
+        crc=_DESCRIPTOR_SIGNATURE,
+        compressed=_DESCRIPTOR_SIGNATURE,
+        uncompressed=_DESCRIPTOR_SIGNATURE,
+        zip64=False,
+        signed=True,
+        field="uncompressed",
+    )
+)
 @settings(max_examples=40, deadline=None)
 def test_descriptor_values_must_match_the_central_record(
     case: _DescriptorCase,
 ) -> None:
-    """A descriptor is accepted exactly when its values match the record."""
-    assume(case.signed or case.crc != _DESCRIPTOR_SIGNATURE)
+    """A descriptor is accepted exactly when one interpretation matches."""
     expected = [case.crc, case.compressed, case.uncompressed]
     if not case.zip64:
         expected = [value & _MAX_32 for value in expected]
@@ -114,7 +123,10 @@ def test_descriptor_values_must_match_the_central_record(
         uncompressed=values[2],
         zip64=case.zip64,
     )
-    assume(values[0] != _DESCRIPTOR_SIGNATURE or case.signed)
+    unsigned_words = (
+        [_DESCRIPTOR_SIGNATURE, values[0], values[1]] if case.signed else values
+    )
+    accepted = unsigned_words == expected or (case.signed and values == expected)
     member = zipfile.ZipInfo("member.bin")
     member.CRC = expected[0]
     member.compress_size = expected[1]
@@ -125,7 +137,7 @@ def test_descriptor_values_must_match_the_central_record(
         zip64=case.zip64,
     )
 
-    if case.field == "none":
+    if accepted:
         require_matching_descriptor(descriptor, member, region)
         return
     with pytest.raises(zipfile.BadZipFile):
