@@ -622,6 +622,8 @@ for agreement; they never override the central declaration.
   Method: parameterized pytest cases over one-member archives with one mutated
   local field each. Rationale: the field set is finite and each case names its
   own rejection. Artefact:
+  `cuprum/unittests/test_fetch_main_benchmark_archive_header_rejections.py`,
+  with the accepted cases in
   `cuprum/unittests/test_fetch_main_benchmark_archive_headers.py`. Evidence:
   each case fails with `BadZipFile` before publication; the unmutated archive
   succeeds. Non-vacuity: the unmutated and accepted cases prove the fixture
@@ -631,11 +633,14 @@ for agreement; they never override the central declaration.
   Method: parameterized pytest cases over streamed archives with a missing,
   truncated, or mismatched descriptor, plus accepted four-byte and eight-byte
   descriptor cases. Rationale: the descriptor has a small fixed field set and
-  two widths. Artefact: the same header test module, using fixtures built with
-  `zipfile.open(force_zip64=...)` on seekable and unseekable streams. Evidence:
-  accepted archives publish their bytes; rejected archives publish nothing.
-  Non-vacuity: the accepted cases have nonzero CRC and sizes, so a correct
-  descriptor can be distinguished from a zero-filled one.
+  two widths. Artefact:
+  `test_fetch_main_benchmark_archive_header_rejections.py` for the rejection
+  cases and `test_fetch_main_benchmark_archive_headers.py` for the accepted
+  ones, using fixtures built with `zipfile.open(force_zip64=...)` on seekable
+  and unseekable streams. Evidence: accepted archives publish their bytes;
+  rejected archives publish nothing. Non-vacuity: the accepted cases have
+  nonzero CRC and sizes, so a correct descriptor can be distinguished from a
+  zero-filled one.
 - Obligation: `INV-bounds` for truncated local headers.
   Method: named pytest cases that place a valid signature closer to the member
   region end than the fixed header, and that extend the name length past the
@@ -662,8 +667,10 @@ for agreement; they never override the central declaration.
   inside the final comment must not be classified as an archive-level layout,
   but an archive that is also a valid ZIP64 layout must not be extracted under
   its legacy reading. Artefact:
-  `test_fetch_main_benchmark_archive_preflight.py` and the support module.
-  Evidence: a genuine layout, including one behind prepended data, the
+  `test_fetch_main_benchmark_archive_preflight.py` for genuine layouts and
+  accepted comments, `test_fetch_main_benchmark_archive_search_budget.py` for
+  ambiguous layouts and search limits, and the comment and search support
+  modules. Evidence: a genuine layout, including one behind prepended data, the
   overlapping shape, a record with an eight-byte extensible data sector, and a
   layout whose classic and ZIP64 directory offsets disagree, raises
   `ValueError("ZIP64 archives are not supported")` before `ZipFile`. A comment
