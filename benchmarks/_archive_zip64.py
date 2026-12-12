@@ -165,6 +165,7 @@ ZIP64_END_SIGNATURE = b"PK\x06\x06"
 ZIP64_LOCATOR_SIGNATURE = b"PK\x06\x07"
 ZIP64_LOCATOR_BYTES = 20
 ZIP64_END_RECORD_BYTES = 56
+_MAX_ZIP64_RECORD_CANDIDATES = 1024
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -274,8 +275,57 @@ def _zip64_record_matches(
     )
 
 
+def _find_zip64_record(
+    archive_bytes: bytes,
+    *,
+    locator_offset: int,
+    record_offset: int,
+    classic: ClassicDirectory,
+) -> bool:
+    """Return whether the locator refers to a valid ZIP64 end record.
+
+    A prefixed record may carry an extensible data sector, so it does not
+    start at a fixed distance before the locator. Candidate signatures are
+    checked against the locator's accumulated record length; an archive with
+    too many candidates to classify is treated as ZIP64 so the caller fails
+    closed.
+
+    Returns
+    -------
+    bool
+        Whether a structurally valid ZIP64 end record was found.
+    """
+    if _zip64_record_matches(
+        archive_bytes,
+        record_offset,
+        locator_offset=locator_offset,
+        classic=classic,
+    ):
+        return True
+    search_end = locator_offset
+    for _ in range(_MAX_ZIP64_RECORD_CANDIDATES):
+        start = archive_bytes.rfind(ZIP64_END_SIGNATURE, 0, search_end)
+        if start < 0:
+            return False
+        search_end = start
+        if _zip64_record_matches(
+            archive_bytes,
+            start,
+            locator_offset=locator_offset,
+            classic=classic,
+        ):
+            return True
+    return True
+
+
 def has_locator(archive_bytes: bytes, eocd_offset: int) -> bool:
-    """Return whether a genuine ZIP64 locator precedes the end record."""
+    """Return whether a genuine ZIP64 locator precedes the end record.
+
+    Returns
+    -------
+    bool
+        Whether the locator refers to a structurally valid ZIP64 end record.
+    """
     locator_offset = eocd_offset - ZIP64_LOCATOR_BYTES
     if locator_offset < 0:
         return False
@@ -302,19 +352,14 @@ def has_locator(archive_bytes: bytes, eocd_offset: int) -> bool:
     # moving out of the comment.
     if record_offset != classic.end:
         return False
-    if _zip64_record_matches(
+    # Prepended data shifts the record's position while its internal directory
+    # coordinates still use the declared offset. The record may be longer than
+    # its fixed part, so search for a record whose declared length ends
+    # exactly at the locator.
+    return _find_zip64_record(
         archive_bytes,
-        record_offset,
         locator_offset=locator_offset,
-        classic=classic,
-    ):
-        return True
-    # Prepended data shifts the record's position while its internal
-    # directory coordinates still use the declared offset.
-    return _zip64_record_matches(
-        archive_bytes,
-        locator_offset - ZIP64_END_RECORD_BYTES,
-        locator_offset=locator_offset,
+        record_offset=record_offset,
         classic=classic,
     )
 

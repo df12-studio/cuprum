@@ -192,6 +192,21 @@ def test_extract_rejects_an_overlapping_prefixed_zip64_layout(
     _assert_rejected_as_zip64(monkeypatch, tmp_path, archive_bytes)
 
 
+def test_extract_rejects_a_variable_length_zip64_end_record(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """A ZIP64 end record with an extensible sector cannot hide in a comment."""
+    archive_bytes = overlapping_zip64_prefix_archive(extensible=b"\x00" * 8)
+    with (
+        pytest.raises(zipfile.BadZipFile),
+        zipfile.ZipFile(io.BytesIO(archive_bytes)),
+    ):
+        pass
+
+    _assert_rejected_as_zip64(monkeypatch, tmp_path, archive_bytes)
+
+
 def test_zip64_record_matches_rejects_a_negative_shift() -> None:
     """A record before the classic directory end is not a genuine locator."""
     buffer = bytearray(256)

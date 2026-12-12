@@ -23,20 +23,28 @@ _ZIP64_LOCATOR_SIGNATURE = 0x07064B50
 _ZIP64_LOCATOR_BYTES = 20
 
 
-def _zip64_end_record(directory_size: int, directory_offset: int) -> bytes:
+def _zip64_end_record(
+    directory_size: int,
+    directory_offset: int,
+    *,
+    extensible: bytes = b"",
+) -> bytes:
     """Build a ZIP64 end-of-central-directory record."""
-    return struct.pack(
-        "<IQHHIIQQQQ",
-        _ZIP64_END_SIGNATURE,
-        44,
-        45,
-        45,
-        0,
-        0,
-        1,
-        1,
-        directory_size,
-        directory_offset,
+    return (
+        struct.pack(
+            "<IQHHIIQQQQ",
+            _ZIP64_END_SIGNATURE,
+            44 + len(extensible),
+            45,
+            45,
+            0,
+            0,
+            1,
+            1,
+            directory_size,
+            directory_offset,
+        )
+        + extensible
     )
 
 
@@ -284,21 +292,30 @@ def ambiguous_prefixed_locator_comment_archive() -> tuple[bytes, bytes]:
     return b"P" * 128 + bytes(archive_bytes), payload
 
 
-def _zip64_prefixed_bytes(base: bytes, *, prefix: bytes) -> bytearray:
+def _zip64_prefixed_bytes(
+    base: bytes,
+    *,
+    prefix: bytes,
+    extensible: bytes = b"",
+) -> bytearray:
     """Return a prefixed archive with a ZIP64 end record and locator."""
     eocd = _eocd(base)
     size = int.from_bytes(base[eocd + 12 : eocd + 16], "little")
     offset = int.from_bytes(base[eocd + 16 : eocd + 20], "little")
     extended = (
         base[:eocd]
-        + _zip64_end_record(size, offset)
+        + _zip64_end_record(size, offset, extensible=extensible)
         + _zip64_locator(eocd)
         + base[eocd:]
     )
     return bytearray(prefix + extended)
 
 
-def _write_overlapping_decoy(archive_bytes: bytearray) -> None:
+def _write_overlapping_decoy(
+    archive_bytes: bytearray,
+    *,
+    record_length: int,
+) -> None:
     """Write a decoy directory over the legacy reading of the archive."""
     eocd = _eocd(archive_bytes)
     size = int.from_bytes(archive_bytes[eocd + 12 : eocd + 16], "little")
@@ -328,17 +345,22 @@ def _write_overlapping_decoy(archive_bytes: bytearray) -> None:
     name_start = walk_start + 46
     archive_bytes[name_start : name_start + len(decoy_name)] = decoy_name
     comment_start = name_start + len(decoy_name)
-    record_start = eocd - 76
+    record_start = eocd - _ZIP64_LOCATOR_BYTES - record_length
     archive_bytes[comment_start:record_start] = bytes(record_start - comment_start)
 
 
-def overlapping_zip64_prefix_archive() -> bytes:
+def overlapping_zip64_prefix_archive(*, extensible: bytes = b"") -> bytes:
     """Build a genuine ZIP64 layout whose legacy reading overlaps it.
 
     The classic end-record coordinates place the legacy walk 76 bytes into the
     genuine directory. A decoy record there parses to the end record, and its
     final comment covers the genuine locator, so only the genuine ZIP64
     interpretation distinguishes the archive from a legacy comment.
+
+    Parameters
+    ----------
+    extensible : bytes
+        Extensible data sector appended to the ZIP64 end record.
 
     Returns
     -------
@@ -350,8 +372,15 @@ def overlapping_zip64_prefix_archive() -> bytes:
         info = zipfile.ZipInfo("baseline.json")
         info.comment = bytes(200)
         archive.writestr(info, b"{}")
-    archive_bytes = _zip64_prefixed_bytes(buffer.getvalue(), prefix=b"P" * 128)
-    _write_overlapping_decoy(archive_bytes)
+    archive_bytes = _zip64_prefixed_bytes(
+        buffer.getvalue(),
+        prefix=b"P" * 128,
+        extensible=extensible,
+    )
+    _write_overlapping_decoy(
+        archive_bytes,
+        record_length=_ZIP64_END_RECORD_BYTES + len(extensible),
+    )
     return bytes(archive_bytes)
 
 

@@ -7,9 +7,10 @@ be kept up to date as work proceeds.
 
 Status: IN PROGRESS — the branch is restacked onto main `70e9535ad`. The
 renewed assessments found that a locator can be valid both as archive-level
-ZIP64 and as legacy comment content. The classifier now rejects that ambiguous
-layout before `ZipFile`, with regressions for both constructed shapes. Final
-gates, CI, and reassessment are pending.
+ZIP64 and as legacy comment content, and that a ZIP64 end record may be longer
+than its fixed part. The classifier now rejects both ambiguous and
+variable-length layouts before `ZipFile`, with regressions for each shape.
+Final gates, CI, and reassessment are pending.
 
 Branch: `issue-788-validate-additional-zip-member-header-invariants`
 
@@ -194,6 +195,11 @@ excluded from every size count.
 - [x] (2026-12-12) Split the streamed and descriptor archive fixtures into
   `_artefact_archive_stream_support.py` and shared the ambiguity rejection
   assertion, clearing the CodeScene low-cohesion and duplication findings.
+- [x] (2026-12-12) The next assessment found that a ZIP64 end record may carry
+  an extensible data sector, so its start is not at `locator - 56`. The locator
+  check now searches for a record whose declared length ends exactly at the
+  locator, with a bounded candidate count that fails closed. The new
+  eight-byte-extensible regression fails when the search is removed.
 - [ ] Final gates, CI, renewed assessments, and the authorized squash merge.
 
 ## Surprises & discoveries
@@ -206,6 +212,10 @@ excluded from every size count.
   forged-comment fixture opens as ZIP64 (one member) before sanitization and as
   `baseline.json` after it, so rejecting the ambiguous layout is the only
   fail-closed policy.
+- Observation: APPNOTE 4.3.14 permits an extensible data sector in the ZIP64
+  end record, so a prefixed record can start arbitrarily far before the
+  locator. Impact: checking only `locator - 56` misses such a record and lets
+  the legacy reading pass. The search must use the record's declared length.
 - Observation: `zipfile` on an unseekable stream writes local sizes
   `0xFFFFFFFF` and a ZIP64 extra field containing zero placeholders when
   `force_zip64=True` is used, while the central record stores the real sizes
@@ -347,6 +357,12 @@ excluded from every size count.
   ZIP64 `ValueError`. Rationale: a prepended-data fallback could otherwise
   shift a decoy record's bounds into member data and misclassify a legacy
   archive, violating `L-locator`. Date/Author: 2026-12-11, implementation agent.
+- D20. Decision: own central-record constants and the comment-range helper in
+  `benchmarks/_archive_zip64.py`, import them in the preflight and descriptor
+  modules, and describe extraction contracts rather than path responsibilities
+  in the developers' guide. Rationale: remove duplicated framing arithmetic and
+  constants, and keep `docs/repository-layout.md` canonical for path ownership.
+  Date/Author: 2026-12-11, implementation agent.
 - D21. Decision: reject an archive before `ZipFile` whenever the locator also
   forms a valid archive-level ZIP64 reference, even if the legacy walk succeeds
   and the locator lies inside the final record's comment. Rationale: the two
@@ -357,12 +373,13 @@ excluded from every size count.
   are both safe. Non-prefixed forged comments, whose references fail the
   negative-shift or directory checks, remain accepted. Date/Author: 2026-12-11,
   implementation agent.
-- D20. Decision: own central-record constants and the comment-range helper in
-  `benchmarks/_archive_zip64.py`, import them in the preflight and descriptor
-  modules, and describe extraction contracts rather than path responsibilities
-  in the developers' guide. Rationale: remove duplicated framing arithmetic and
-  constants, and keep `docs/repository-layout.md` canonical for path ownership.
-  Date/Author: 2026-12-11, implementation agent.
+- D22. Decision: locate a prefixed ZIP64 end record by searching for a record
+  signature whose declared length ends exactly at the locator, rather than
+  assuming the fixed 56-byte shape. Candidate signatures are capped; an archive
+  with too many candidates to classify is treated as ZIP64 so the caller fails
+  closed. Rationale: APPNOTE 4.3.14 permits an extensible data sector, so a
+  record can be longer than its fixed part and still sit immediately before the
+  locator. Date/Author: 2026-12-12, implementation agent.
 
 ## Context and orientation
 
@@ -461,7 +478,9 @@ preflight = test_fetch_main_benchmark_archive_preflight
 #788/REQ-zip64-local -> EP-M1 -> headers::test_extract_accepts_valid_member_headers[zip64-local-sizes]
 #788/REQ-zip64-local (compressed-only) -> EP-M1 -> headers::test_extract_accepts_a_local_zip64_single_sentinel[compressed-sentinel]
 #788/REQ-locator-comment -> EP-M2 -> preflight::test_extract_accepts_fake_zip64_content_inside_a_comment
-#788/REQ-locator-comment (prefixed) -> EP-M2 -> preflight::test_extract_accepts_a_prefixed_forged_locator_comment
+#788/REQ-locator-comment (ambiguous) -> EP-M2 -> preflight::test_extract_rejects_an_ambiguous_prefixed_locator_comment
+#788/REQ-locator-comment (overlap) -> EP-M2 -> preflight::test_extract_rejects_an_overlapping_prefixed_zip64_layout
+#788/REQ-locator-comment (extensible) -> EP-M2 -> preflight::test_extract_rejects_a_variable_length_zip64_end_record
 ```
 
 ## Verification plan
@@ -559,14 +578,16 @@ for agreement; they never override the central declaration.
   but an archive that is also a valid ZIP64 layout must not be extracted under
   its legacy reading. Artefact:
   `test_fetch_main_benchmark_archive_preflight.py` and the support module.
-  Evidence: a genuine layout, including one behind prepended data and the
-  overlapping shape, raises `ValueError("ZIP64 archives are not supported")`
-  before `ZipFile`. Non-prefixed comment shapes extract their members; an
-  ambiguous prefixed comment is rejected because the same bytes open as ZIP64.
-  Non-vacuity: the comment cases prove the check is not a bare signature or
-  arithmetic match; the genuine cases prove it still detects real ZIP64;
-  removing the negative-shift guard makes its named test fail, and removing the
-  ambiguity rejection makes both ambiguity regressions fail.
+  Evidence: a genuine layout, including one behind prepended data, the
+  overlapping shape, and a record with an eight-byte extensible data sector,
+  raises `ValueError("ZIP64 archives are not supported")` before `ZipFile`.
+  Non-prefixed comment shapes extract their members; an ambiguous prefixed
+  comment is rejected because the same bytes open as ZIP64. Non-vacuity: the
+  comment cases prove the check is not a bare signature or arithmetic match;
+  the genuine cases prove it still detects real ZIP64; removing the
+  negative-shift guard makes its named test fail; removing the ambiguity
+  rejection makes both ambiguity regressions fail; and removing the
+  length-aware record search makes the variable-length regression fail.
 
 ### Formal verification decision
 
@@ -710,11 +731,14 @@ four- and eight-byte descriptor sizes, member-level ZIP64 local sizes
 Rejections use `BadZipFile` for malformed metadata and `ValueError` for
 unsupported features and limits.
 
-Archive-level ZIP64 remains unsupported, while locator-shaped and forged
-content inside a central file comment is accepted. The preflight validates the
-declared ZIP64 directory against the classic directory coordinates, rejects
-negative shifts and decoy directories, and neutralizes a verified comment
-signature before `ZipFile` sees it.
+Archive-level ZIP64 remains unsupported. Unambiguous locator-shaped comments,
+including forged records that fail the negative-shift or directory checks, are
+accepted. An ambiguous layout whose locator also forms a valid ZIP64 reference
+is rejected before `ZipFile`, whether it overlaps a genuine directory or uses a
+variable-length end record with an extensible data sector. The preflight
+validates the declared ZIP64 directory against the classic directory
+coordinates, rejects negative shifts and decoy directories, and neutralizes a
+verified comment signature only when no valid ZIP64 reference exists.
 
 The main lessons are that a ZIP64 locator cannot be recognized from local
 signatures or offset arithmetic alone, that APPNOTE 4.5.3 requires both local
@@ -757,7 +781,8 @@ not foreseen.
 - 2026-12-12: the renewed assessments showed that the prefixed fixture is also
   a valid ZIP64 interpretation. Amended D19 with D21 and changed preflight to
   reject the ambiguous layout. Added the genuine overlapping-ZIP64 and
-  ambiguous-comment rejection regressions.
+  ambiguous-comment rejection regressions, then handled extensible ZIP64 end
+  records with D22 and an eight-byte-sector regression.
 - 2026-12-11: restacked onto main `dcb1af0c2` after the PR #766 squash merge,
   recorded in D16.
 - 2026-12-11: EP-M3 closed with the required CI evidence; outcomes recorded.
