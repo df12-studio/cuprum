@@ -736,7 +736,10 @@ the parent's two public helpers with that single result.
 Replace the bare locator-signature check with a structural check: the locator
 must reference a ZIP64 end record whose size, position, and internal directory
 bounds are consistent, including the prepended-data fallback that CPython
-supports. Otherwise the bytes are treated as central-directory content.
+supports. Otherwise, the bytes are treated as central-directory content only
+when classification proves no valid ZIP64 interpretation exists.
+Candidate-limit or record-budget exhaustion rejects as unsupported ZIP64, and
+an unclassified locator outside the final comment is rejected as malformed.
 
 In `benchmarks/_artefact_archive.py`, call `preflight_archive` once in
 `extract_artefact_archive`, before `output_dir.mkdir` and before
