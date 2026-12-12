@@ -242,6 +242,9 @@ excluded from every size count.
   `_artefact_archive_comment_support.py`; tests split into locator-property,
   search-budget, and header-rejection modules. Every changed module is now
   under 400 lines.
+- [x] (2026-12-12) The split's assessment found the plan's focused commands and
+  trace links stale. EP-M1 and EP-M2 now select the rejection and search-budget
+  modules, and every moved case is traced to its current module.
 - [ ] Final gates, CI, a fresh formal review, and the authorized squash merge.
 
 ## Surprises & discoveries
@@ -540,20 +543,24 @@ Trace links:
 
 ```plaintext
 headers = test_fetch_main_benchmark_archive_headers
+rejections = test_fetch_main_benchmark_archive_header_rejections
 preflight = test_fetch_main_benchmark_archive_preflight
+budget = test_fetch_main_benchmark_archive_search_budget
 
 #788/REQ-descriptor-presence -> EP-M1 -> headers::test_extract_accepts_valid_member_headers
-#788/REQ-flag-agreement -> EP-M1 -> headers::test_extract_rejects_inconsistent_members
-#788/REQ-local-metadata -> EP-M1 -> headers::test_extract_rejects_inconsistent_members
+#788/REQ-flag-agreement -> EP-M1 -> rejections::test_extract_rejects_inconsistent_members
+#788/REQ-local-metadata -> EP-M1 -> rejections::test_extract_rejects_inconsistent_members
 #788/REQ-truncated-header -> EP-M1 -> headers::test_extract_rejects_a_truncated_local_header
 #788/REQ-zip64-local -> EP-M1 -> headers::test_extract_accepts_valid_member_headers[zip64-local-sizes]
 #788/REQ-zip64-local (compressed-only) -> EP-M1 -> headers::test_extract_accepts_a_local_zip64_single_sentinel[compressed-sentinel]
 #788/REQ-locator-comment -> EP-M2 -> preflight::test_extract_accepts_fake_zip64_content_inside_a_comment
-#788/REQ-locator-comment (ambiguous) -> EP-M2 -> preflight::test_extract_rejects_ambiguous_zip64_layouts[ambiguous-comment]
-#788/REQ-locator-comment (overlap) -> EP-M2 -> preflight::test_extract_rejects_ambiguous_zip64_layouts[overlapping-layout]
-#788/REQ-locator-comment (extensible) -> EP-M2 -> preflight::test_extract_rejects_ambiguous_zip64_layouts[variable-length-record]
-#788/REQ-locator-comment (decoy) -> EP-M2 -> preflight::test_extract_rejects_ambiguous_zip64_layouts[complete-decoy-comment]
-#788/REQ-locator-comment (mismatch) -> EP-M2 -> preflight::test_extract_rejects_ambiguous_zip64_layouts[mismatched-coordinates]
+#788/REQ-locator-comment (ambiguous) -> EP-M2 -> budget::test_extract_rejects_ambiguous_zip64_layouts[ambiguous-comment]
+#788/REQ-locator-comment (overlap) -> EP-M2 -> budget::test_extract_rejects_ambiguous_zip64_layouts[overlapping-layout]
+#788/REQ-locator-comment (extensible) -> EP-M2 -> budget::test_extract_rejects_ambiguous_zip64_layouts[variable-length-record]
+#788/REQ-locator-comment (decoy) -> EP-M2 -> budget::test_extract_rejects_ambiguous_zip64_layouts[complete-decoy-comment]
+#788/REQ-locator-comment (mismatch) -> EP-M2 -> budget::test_extract_rejects_ambiguous_zip64_layouts[mismatched-coordinates]
+#788/REQ-locator-comment (candidate-limit) -> EP-M2 -> budget::test_extract_applies_zip64_search_budgets[candidates-at-limit]
+#788/REQ-locator-comment (walk-budget) -> EP-M2 -> budget::test_extract_applies_zip64_search_budgets[walk-budget-shared-exceeded]
 ```
 
 ## Verification plan
@@ -731,6 +738,7 @@ Focused acceptance:
 
 ```sh
 uv run pytest -q cuprum/unittests/test_fetch_main_benchmark_archive_headers.py \
+  cuprum/unittests/test_fetch_main_benchmark_archive_header_rejections.py \
   cuprum/unittests/test_fetch_main_benchmark_archive_stream.py \
   cuprum/unittests/test_fetch_main_benchmark_archive_malformed.py
 ```
@@ -770,6 +778,7 @@ Focused acceptance:
 
 ```sh
 uv run pytest -q cuprum/unittests/test_fetch_main_benchmark_archive_preflight.py \
+  cuprum/unittests/test_fetch_main_benchmark_archive_search_budget.py \
   cuprum/unittests/test_fetch_main_benchmark_archive_limits.py \
   cuprum/unittests/test_fetch_main_benchmark_archive_headers.py
 ```
@@ -894,7 +903,8 @@ not foreseen.
   review found the descriptor property's signed/unsigned collision, now fixed
   with a deterministic example. The descriptor oracle was then made width-aware
   and a truncation property was added. The final review split the oversized
-  test and fixture modules so every changed file is under 400 lines.
+  test and fixture modules so every changed file is under 400 lines, and the
+  focused commands and trace links were updated to the new modules.
 - 2026-12-11: restacked onto main `dcb1af0c2` after the PR #766 squash merge,
   recorded in D16.
 - 2026-12-11: EP-M3 documentation and local verification completed; final
