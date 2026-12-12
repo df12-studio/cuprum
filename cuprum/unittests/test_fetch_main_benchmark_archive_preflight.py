@@ -42,6 +42,7 @@ from cuprum.unittests._artefact_archive_zip64_support import (
     many_zip64_signatures_archive,
     overlapping_zip64_prefix_archive,
     prepended_zip64_layout_archive,
+    shared_budget_archive,
     zip64_layout_archive,
 )
 
@@ -232,21 +233,38 @@ def test_extract_rejects_a_long_candidate_directory_prefix(
 
 
 @pytest.mark.parametrize(
-    ("signature_count", "should_reject"),
+    ("archive_bytes", "should_extract"),
     [
-        pytest.param(1023, False, id="below-limit"),
-        pytest.param(1024, True, id="at-limit"),
+        pytest.param(
+            many_zip64_signatures_archive(1023),
+            True,
+            id="candidates-below-limit",
+        ),
+        pytest.param(
+            many_zip64_signatures_archive(1024),
+            False,
+            id="candidates-at-limit",
+        ),
+        pytest.param(
+            shared_budget_archive(candidates=2),
+            True,
+            id="walk-budget-within",
+        ),
+        pytest.param(
+            shared_budget_archive(candidates=3),
+            False,
+            id="walk-budget-shared-exceeded",
+        ),
     ],
 )
-def test_extract_applies_the_zip64_candidate_limit(
+def test_extract_applies_zip64_search_budgets(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: pth.Path,
-    signature_count: int,
-    should_reject: bool,
+    archive_bytes: bytes,
+    should_extract: bool,
 ) -> None:
-    """The locator search fails closed once the candidate limit is reached."""
-    archive_bytes = many_zip64_signatures_archive(signature_count)
-    if should_reject:
+    """The candidate and record-walk budgets fail closed at their limits."""
+    if not should_extract:
         _assert_rejected_as_zip64(monkeypatch, tmp_path, archive_bytes)
         return
 
@@ -256,7 +274,7 @@ def test_extract_applies_the_zip64_candidate_limit(
         limits=_limits(),
     )
     assert [path.name for path in extracted] == ["baseline.json"], (
-        "an unambiguous locator-shaped comment should still extract"
+        "classification within the budgets should extract the member"
     )
 
 

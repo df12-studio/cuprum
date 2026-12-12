@@ -217,6 +217,10 @@ excluded from every size count.
   an unbounded directory walk. A shared record-visit budget now caps the
   aggregate work at the member-count ceiling and fails closed (D25). The
   long-prefix regression fails when the budget is removed.
+- [x] (2026-12-12) The following assessment asked for proof that the budget is
+  shared. The multi-candidate regression keeps every walk within the budget
+  while their combined visits exceed it, and a two-candidate control extracts
+  within budget. A per-candidate budget makes the exceeds case extract.
 - [ ] Final gates, CI, renewed assessments, and the authorized squash merge.
 
 ## Surprises & discoveries
@@ -419,9 +423,12 @@ excluded from every size count.
   ceiling, across every candidate directory walk. Exhausting the budget raises
   a private exception that `has_locator` maps to a ZIP64 classification, so
   extraction rejects the archive before `_open_zip` instead of sanitizing an
-  unclassified locator. Rationale: 1024 candidates each triggering an unbounded
-  directory walk allowed a crafted archive to force millions of record visits
-  below the download cap. Date/Author: 2026-12-12, implementation agent.
+  unclassified locator. The multi-candidate regression keeps each walk within
+  the budget while the combined visits exceed it, and a two-candidate control
+  extracts within the budget. Rationale: 1024 candidates each triggering an
+  unbounded directory walk allowed a crafted archive to force millions of
+  record visits below the download cap. Date/Author: 2026-12-12, implementation
+  agent.
 
 ## Context and orientation
 
@@ -633,10 +640,12 @@ for agreement; they never override the central declaration.
   arithmetic match; the genuine cases prove it still detects real ZIP64;
   removing the negative-shift guard makes its named test fail; removing the
   ambiguity rejection makes the ambiguity regressions fail; removing the
-  length-aware record search makes the variable-length regression fail; and
+  length-aware record search makes the variable-length regression fail;
   removing the shared record-visit budget makes the long-prefix regression
-  fail. The candidate-limit boundary test accepts an unambiguous comment at
-  1023 signatures and rejects it at 1024.
+  fail; and using a per-candidate budget makes the multi-candidate
+  exceeds-budget case extract instead of rejecting. The candidate-limit
+  boundary test accepts an unambiguous comment at 1023 signatures and rejects
+  it at 1024.
 
 ### Formal verification decision
 
@@ -843,7 +852,8 @@ not foreseen.
   as ambiguous. The final plan review added the candidate-limit boundary
   regression and the EP-M2 wording fix. The following assessment found the
   aggregate candidate-walk cost; D25 adds a shared record-visit budget and the
-  long-prefix regression.
+  long-prefix regression. The next plan review added the multi-candidate
+  shared-budget regression and the within-budget control.
 - 2026-12-11: restacked onto main `dcb1af0c2` after the PR #766 squash merge,
   recorded in D16.
 - 2026-12-11: EP-M3 documentation and local verification completed; final
