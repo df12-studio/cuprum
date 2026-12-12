@@ -29,8 +29,18 @@ from benchmarks._archive_zip64 import (
 )
 
 _DESCRIPTOR_SIGNATURE = 0x08074B50
-_MAX_DESCRIPTOR_VALUE = 0xFFFF
+_MAX_32 = 0xFFFFFFFF
+_MAX_64 = 0xFFFFFFFFFFFFFFFF
 _ZIP64_LOCATOR_SIGNATURE = 0x07064B50
+_FULL_WIDTH_SIZES = st.one_of(
+    st.sampled_from((
+        _MAX_32,
+        0x100000000,
+        0x00000001_FFFFFFFF,
+        0xFFFFFFFF_00000000,
+    )),
+    st.integers(min_value=0, max_value=_MAX_64),
+)
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -47,9 +57,9 @@ class _DescriptorCase:
 
 _DESCRIPTOR_CASES = st.builds(
     _DescriptorCase,
-    crc=st.integers(min_value=0, max_value=0xFFFFFFFF),
-    compressed=st.integers(min_value=0, max_value=_MAX_DESCRIPTOR_VALUE),
-    uncompressed=st.integers(min_value=0, max_value=_MAX_DESCRIPTOR_VALUE),
+    crc=st.integers(min_value=0, max_value=_MAX_32),
+    compressed=_FULL_WIDTH_SIZES,
+    uncompressed=_FULL_WIDTH_SIZES,
     zip64=st.booleans(),
     signed=st.booleans(),
     field=st.sampled_from(("none", "crc", "compressed", "uncompressed")),
@@ -70,13 +80,26 @@ def _descriptor_body(
 
 
 @given(case=_DESCRIPTOR_CASES)
+@example(
+    case=_DescriptorCase(
+        crc=0,
+        compressed=0x100000000,
+        uncompressed=0xFFFFFFFF00000001,
+        zip64=True,
+        signed=True,
+        field="none",
+    )
+)
 @settings(max_examples=40, deadline=None)
 def test_descriptor_values_must_match_the_central_record(
     case: _DescriptorCase,
 ) -> None:
     """A descriptor is accepted exactly when its values match the record."""
     assume(case.signed or case.crc != _DESCRIPTOR_SIGNATURE)
-    values = [case.crc, case.compressed, case.uncompressed]
+    expected = [case.crc, case.compressed, case.uncompressed]
+    if not case.zip64:
+        expected = [value & _MAX_32 for value in expected]
+    values = list(expected)
     if case.field == "crc":
         values[0] ^= 1
     elif case.field == "compressed":
@@ -93,9 +116,9 @@ def test_descriptor_values_must_match_the_central_record(
     )
     assume(values[0] != _DESCRIPTOR_SIGNATURE or case.signed)
     member = zipfile.ZipInfo("member.bin")
-    member.CRC = case.crc
-    member.compress_size = case.compressed
-    member.file_size = case.uncompressed
+    member.CRC = expected[0]
+    member.compress_size = expected[1]
+    member.file_size = expected[2]
     region = DescriptorRegion(
         start=0,
         data_end=len(descriptor),
@@ -129,10 +152,10 @@ class _LocalSizeCase:
 
 _LOCAL_SIZE_CASES = st.builds(
     _LocalSizeCase,
-    local_compressed=st.integers(min_value=0, max_value=_MAX_DESCRIPTOR_VALUE),
-    local_uncompressed=st.integers(min_value=0, max_value=_MAX_DESCRIPTOR_VALUE),
-    extra_compressed=st.integers(min_value=0, max_value=_MAX_DESCRIPTOR_VALUE),
-    extra_uncompressed=st.integers(min_value=0, max_value=_MAX_DESCRIPTOR_VALUE),
+    local_compressed=st.integers(min_value=0, max_value=_MAX_32),
+    local_uncompressed=st.integers(min_value=0, max_value=_MAX_32),
+    extra_compressed=_FULL_WIDTH_SIZES,
+    extra_uncompressed=_FULL_WIDTH_SIZES,
     compressed_sentinel=st.booleans(),
     uncompressed_sentinel=st.booleans(),
     extra_state=st.sampled_from(("valid", "truncated", "missing")),
@@ -140,6 +163,17 @@ _LOCAL_SIZE_CASES = st.builds(
 
 
 @given(case=_LOCAL_SIZE_CASES)
+@example(
+    case=_LocalSizeCase(
+        local_compressed=0xFFFFFFFF,
+        local_uncompressed=0xFFFFFFFF,
+        extra_compressed=0x100000000,
+        extra_uncompressed=0xFFFFFFFF00000001,
+        compressed_sentinel=True,
+        uncompressed_sentinel=True,
+        extra_state="valid",
+    )
+)
 @settings(max_examples=40, deadline=None)
 def test_local_zip64_sizes_resolve_only_sentinel_fields(
     case: _LocalSizeCase,

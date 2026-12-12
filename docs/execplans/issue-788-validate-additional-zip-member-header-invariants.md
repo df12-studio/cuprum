@@ -222,7 +222,12 @@ excluded from every size count.
   trailing probe), so the two-candidate control exactly consumes the ten-visit
   budget and extracts, while three candidates exceed it and are rejected. A
   per-candidate budget makes the exceeds case extract.
-- [ ] Final gates, CI, renewed assessments, and the authorized squash merge.
+- [x] (2026-12-12) The formal review asked for full-width ZIP64 property values
+  and a complete `L-locator` fail-closed statement. The descriptor and local
+  ZIP64 strategies now generate 64-bit sizes with explicit
+  `0xFFFFFFFF`/`0x100000000` cases, and the lemma records candidate-limit,
+  budget-exhaustion, and outside-comment rejections.
+- [ ] Final gates, CI, a fresh formal review, and the authorized squash merge.
 
 ## Surprises & discoveries
 
@@ -636,7 +641,13 @@ for agreement; they never override the central declaration.
   layout whose classic and ZIP64 directory offsets disagree, raises
   `ValueError("ZIP64 archives are not supported")` before `ZipFile`. A comment
   holding a complete decoy directory is rejected because the same bytes open as
-  ZIP64; unambiguous locator-shaped comments still extract their members.
+  ZIP64. The classifier fails closed when the candidate-search limit or the
+  shared record-visit budget is exhausted without proving a candidate invalid:
+  an unambiguous comment shape with 1024 candidate signatures is rejected,
+  while the same shape at 1023 signatures extracts. A locator signature outside
+  the final record's comment that does not form a valid ZIP64 reference is
+  rejected as malformed. Comment treatment is reserved for locators that
+  classification proves are not part of a valid ZIP64 interpretation.
   Non-vacuity: the comment cases prove the check is not a bare signature or
   arithmetic match; the genuine cases prove it still detects real ZIP64;
   removing the negative-shift guard makes its named test fail; removing the
@@ -644,9 +655,7 @@ for agreement; they never override the central declaration.
   length-aware record search makes the variable-length regression fail;
   removing the shared record-visit budget makes the long-prefix regression
   fail; and using a per-candidate budget makes the multi-candidate
-  exceeds-budget case extract instead of rejecting. The candidate-limit
-  boundary test accepts an unambiguous comment at 1023 signatures and rejects
-  it at 1024.
+  exceeds-budget case extract instead of rejecting.
 
 ### Formal verification decision
 
@@ -857,6 +866,8 @@ not foreseen.
   shared-budget regression and the at-the-limit control. The plan review then
   corrected the visit arithmetic: each walk charges five visits, so two
   candidates exactly consume the ten-visit budget.
+- 2026-12-12: the formal review asked for full-width ZIP64 property sizes and a
+  complete fail-closed `L-locator` statement; both are addressed.
 - 2026-12-11: restacked onto main `dcb1af0c2` after the PR #766 squash merge,
   recorded in D16.
 - 2026-12-11: EP-M3 documentation and local verification completed; final
