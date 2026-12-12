@@ -170,35 +170,84 @@ def test_descriptor_values_must_match_the_central_record(
         require_matching_descriptor(descriptor, member, region)
 
 
+_DESCRIPTOR_VALUE_SETS = st.one_of(
+    st.tuples(
+        st.integers(min_value=0, max_value=_MAX_64),
+        st.integers(min_value=0, max_value=_MAX_64),
+        st.integers(min_value=0, max_value=_MAX_64),
+    ),
+    st.just((
+        _DESCRIPTOR_SIGNATURE,
+        _DESCRIPTOR_SIGNATURE,
+        _DESCRIPTOR_SIGNATURE,
+    )),
+)
+
+
+def _bounded_descriptor(
+    width: int,
+    signed: bool,
+    values: tuple[int, int, int],
+) -> tuple[list[int], bytes]:
+    """Return the expected values and descriptor bytes for a width."""
+    size_limit = _MAX_32 if width == 4 else _MAX_64
+    expected = [
+        values[0] & _MAX_32,
+        values[1] & size_limit,
+        values[2] & size_limit,
+    ]
+    body = (
+        struct.pack("<IQQ", *expected) if width == 8 else struct.pack("<III", *expected)
+    )
+    descriptor = (struct.pack("<I", _DESCRIPTOR_SIGNATURE) if signed else b"") + body
+    return expected, descriptor
+
+
+def _descriptor_member(values: list[int]) -> zipfile.ZipInfo:
+    """Return a central record carrying the expected descriptor values."""
+    member = zipfile.ZipInfo("member.bin")
+    member.CRC, member.compress_size, member.file_size = values
+    return member
+
+
 @given(
     width=st.sampled_from((4, 8)),
     signed=st.booleans(),
-    cut=st.sampled_from(("unsigned", "signed")),
+    values=_DESCRIPTOR_VALUE_SETS,
+    data_end_offset=st.integers(min_value=0, max_value=24),
 )
-@settings(max_examples=8, deadline=None)
-def test_truncated_descriptors_are_rejected(
+@example(
+    width=4,
+    signed=True,
+    values=(
+        _DESCRIPTOR_SIGNATURE,
+        _DESCRIPTOR_SIGNATURE,
+        _DESCRIPTOR_SIGNATURE,
+    ),
+    data_end_offset=12,
+)
+@settings(max_examples=60, deadline=None)
+def test_bounded_descriptor_interpretations(
     width: int,
     signed: bool,
-    cut: str,
+    values: tuple[int, int, int],
+    data_end_offset: int,
 ) -> None:
-    """A descriptor truncated before any interpretation completes is rejected."""
-    crc = 0x01020304
-    compressed = 0x05060708 if width == 4 else 0x0000000105060708
-    uncompressed = 0x090A0B0C if width == 4 else 0x00000002090A0B0C
-    body = (
-        struct.pack("<IQQ", crc, compressed, uncompressed)
-        if width == 8
-        else struct.pack("<III", crc, compressed, uncompressed)
-    )
-    descriptor = (struct.pack("<I", _DESCRIPTOR_SIGNATURE) if signed else b"") + body
-    member = zipfile.ZipInfo("member.bin")
-    member.CRC = crc
-    member.compress_size = compressed
-    member.file_size = uncompressed
-    unsigned_span = 4 + 2 * width
-    data_end = unsigned_span - 1 if cut == "unsigned" else len(descriptor) - 1
+    """Accept exactly when a complete interpretation fits within the bound."""
+    expected, descriptor = _bounded_descriptor(width, signed, values)
+    member = _descriptor_member(expected)
+    data_end = min(data_end_offset, len(descriptor))
+    accepted = tuple(expected) in {
+        _descriptor_words(descriptor[:data_end], offset=0, width=width),
+        _descriptor_words(descriptor[:data_end], offset=4, width=width)
+        if signed
+        else None,
+    }
     region = DescriptorRegion(start=0, data_end=data_end, zip64=width == 8)
 
+    if accepted:
+        require_matching_descriptor(descriptor, member, region)
+        return
     with pytest.raises(zipfile.BadZipFile):
         require_matching_descriptor(descriptor, member, region)
 

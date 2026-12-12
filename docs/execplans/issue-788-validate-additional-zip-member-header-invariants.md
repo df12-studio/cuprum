@@ -234,7 +234,9 @@ excluded from every size count.
 - [x] (2026-12-12) The next assessment found the oracle used four-byte widths
   for ZIP64 descriptors and lacked truncation coverage. It now parses both
   interpretations with the applicable widths, adds a ZIP64 collision example,
-  and a truncation property covers both widths and signature forms.
+  and a bounded-interpretation property derives acceptance from every complete
+  interpretation within the generated bound, including the signature-CRC
+  collision at a truncated signed bound.
 - [ ] Final gates, CI, a fresh formal review, and the authorized squash merge.
 
 ## Surprises & discoveries
