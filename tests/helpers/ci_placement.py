@@ -36,6 +36,7 @@ import re
 import typing as typ
 
 from tests.helpers.ci_documents import require
+from tests.helpers.ci_toggle import without_toggle
 from tests.helpers.ci_workflows import job, jobs, workflow_sources
 
 if typ.TYPE_CHECKING:
@@ -72,8 +73,7 @@ FROZEN_HOSTED_LABELS: typ.Final = (
 # into the surrounding string and keeps what is around the expression, so
 # `runs-on: " ${{ ... }}"` resolves to a label with a leading space that no
 # runner matches. Tolerating the padding would report such a lane as a correct
-# fork placement, a false positive in the dangerous direction; anything padded
-# falls to the interpolation refusal instead.
+# fork placement, so anything padded falls to the interpolation refusal.
 EXPRESSION = re.compile(r"^\$\{\{(?P<body>.*)\}\}$", re.DOTALL)
 #: An expression *fragment*, used to refuse a value that interpolates without
 #: being wholly an expression, whether padded or concatenated.
@@ -113,24 +113,6 @@ _PINNED_EXPRESSION = re.compile(
     r"\s*\|\|\s*'(?P<owned_arm>[^']+)'\s*\Z"
 )
 _MATRIX_EXPRESSION = re.compile(r"\A\s*matrix\.(?P<key>[\w-]+)\s*\Z")
-#: The estate toggle, a repository Actions variable that sends a lane to its
-#: hosted arm when set to `off`. Placement is read as if it were absent: the
-#: lane's own guard still decides who is hosted, and `off` is an operator
-#: switch the reader does not model. A lane no fork reaches carries the toggle
-#: alone, and reads as the literal owned label.
-_TOGGLE_ALONE = re.compile(
-    r"\A\$\{\{\s*vars\.UBICLOUD_RUNNERS\s*==\s*'off'\s*&&\s*'[^']+'"
-    r"\s*\|\|\s*'(?P<owned>[^']+)'\s*\}\}\Z"
-)
-_TOGGLE_TERM = re.compile(r"vars\.UBICLOUD_RUNNERS\s*==\s*'off'\s*\|\|\s*")
-
-
-def _without_toggle(text: str) -> str:
-    """Return the runner declaration with the estate toggle read through."""
-    alone = _TOGGLE_ALONE.match(text)
-    if alone is not None:
-        return alone.group("owned")
-    return _TOGGLE_TERM.sub("", text)
 
 
 class Placement(typ.NamedTuple):
@@ -367,7 +349,7 @@ def placement(workflow_name: str, job_name: str) -> Placement:
         condition=isinstance(declared, str) and bool(declared),
         message=f"{where} must declare a non-empty string runs-on, got {declared!r}",
     )
-    text = _without_toggle(str(declared))
+    text = without_toggle(str(declared))
     # The folded-scalar hazard. A continuation indented one level deeper keeps
     # its line break, and GitHub evaluates the broken value regardless, so a
     # green run is not evidence that the expression is one line.
