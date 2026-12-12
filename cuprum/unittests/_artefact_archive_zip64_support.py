@@ -397,6 +397,31 @@ def overlapping_zip64_prefix_archive(
     return bytes(archive_bytes)
 
 
+def many_zip64_signatures_archive(signature_count: int) -> bytes:
+    """Build a legacy archive whose comment holds many ZIP64 signatures.
+
+    Parameters
+    ----------
+    signature_count : int
+        Number of ZIP64 end-record signatures in the final file comment.
+
+    Returns
+    -------
+    bytes
+        A valid legacy archive whose final comment ends with a locator.
+    """
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        info = zipfile.ZipInfo("baseline.json")
+        info.comment = b"PK\x06\x06" * signature_count + _zip64_locator(0)
+        archive.writestr(info, b"{}")
+    archive_bytes = buffer.getvalue()
+    assert archive_bytes.count(b"PK\x06\x06") == signature_count, (
+        "fixture should hold exactly the requested candidate count"
+    )
+    return archive_bytes
+
+
 def locator_like_comment_archive() -> bytes:
     """Build an archive whose central file comment ends with a locator.
 

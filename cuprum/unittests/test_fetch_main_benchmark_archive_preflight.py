@@ -34,6 +34,7 @@ from cuprum.unittests._artefact_archive_zip64_support import (
     fake_zip64_record_comment_archive,
     locator_like_comment_archive,
     locator_outside_comment_archive,
+    many_zip64_signatures_archive,
     overlapping_zip64_prefix_archive,
     prepended_zip64_layout_archive,
     zip64_layout_archive,
@@ -208,6 +209,35 @@ def test_extract_rejects_ambiguous_zip64_layouts(
             )
 
     _assert_rejected_as_zip64(monkeypatch, tmp_path, archive_bytes)
+
+
+@pytest.mark.parametrize(
+    ("signature_count", "should_reject"),
+    [
+        pytest.param(1023, False, id="below-limit"),
+        pytest.param(1024, True, id="at-limit"),
+    ],
+)
+def test_extract_applies_the_zip64_candidate_limit(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+    signature_count: int,
+    should_reject: bool,
+) -> None:
+    """The locator search fails closed once the candidate limit is reached."""
+    archive_bytes = many_zip64_signatures_archive(signature_count)
+    if should_reject:
+        _assert_rejected_as_zip64(monkeypatch, tmp_path, archive_bytes)
+        return
+
+    extracted = extract_artefact_archive(
+        archive_bytes=archive_bytes,
+        output_dir=tmp_path / "output",
+        limits=_limits(),
+    )
+    assert [path.name for path in extracted] == ["baseline.json"], (
+        "an unambiguous locator-shaped comment should still extract"
+    )
 
 
 def test_zip64_record_matches_rejects_a_negative_shift() -> None:

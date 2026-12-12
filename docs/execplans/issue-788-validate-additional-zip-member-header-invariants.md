@@ -209,6 +209,10 @@ excluded from every size count.
   against the locator's own record offset (D24). The mismatched-coordinate
   regression failed before the fix, and the complete-decoy comment is now
   rejected as ambiguous.
+- [x] (2026-12-12) The plan reassessment confirmed the implementation and asked
+  for the candidate-limit boundary coverage plus an EP-M2 wording fix. The new
+  regression accepts an unambiguous comment at 1023 signatures and rejects the
+  same shape at 1024, pinning the fail-closed boundary.
 - [ ] Final gates, CI, renewed assessments, and the authorized squash merge.
 
 ## Surprises & discoveries
@@ -389,7 +393,9 @@ excluded from every size count.
   with too many candidates to classify is treated as ZIP64 so the caller fails
   closed. Rationale: APPNOTE 4.3.14 permits an extensible data sector, so a
   record can be longer than its fixed part and still sit immediately before the
-  locator. Date/Author: 2026-12-12, implementation agent.
+  locator. A boundary regression accepts an unambiguous comment at 1023
+  signatures and rejects it at 1024. Date/Author: 2026-12-12, implementation
+  agent.
 - D23. Decision: move archive-level end-record, locator, and comment-content
   classification out of `benchmarks/_archive_zip64.py` into
   `benchmarks/_archive_zip64_layout.py`. Rationale: the combined module reached
@@ -713,8 +719,9 @@ uv run pytest -q cuprum/unittests/test_fetch_main_benchmark_archive_preflight.py
 ```
 
 Expected: a genuine ZIP64 layout, including one behind prepended data, is
-rejected before `ZipFile`; locator-shaped and forged comment content extracts
-successfully; every limit and header test passes.
+rejected before `ZipFile`; unambiguous locator-shaped comments extract
+successfully, while comments that also form a valid ZIP64 interpretation are
+rejected under D21; every limit and header test passes.
 
 ### `EP-M3` Documentation and delivery closure
 
@@ -819,7 +826,8 @@ not foreseen.
   `benchmarks/_archive_zip64_layout.py` under D23. The following assessment
   found the classic/ZIP64 coordinate mismatch; D24 now validates the record
   against the locator's own offset, and the complete-decoy comment is rejected
-  as ambiguous.
+  as ambiguous. The final plan review added the candidate-limit boundary
+  regression and the EP-M2 wording fix.
 - 2026-12-11: restacked onto main `dcb1af0c2` after the PR #766 squash merge,
   recorded in D16.
 - 2026-12-11: EP-M3 documentation and local verification completed; final
