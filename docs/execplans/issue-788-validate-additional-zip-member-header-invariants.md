@@ -574,9 +574,14 @@ for agreement; they never override the central declaration.
   directory are rejected before `_open_zip` is called.
 - `L-layout`: the `ArchiveLayout` returned by the preflight is the same central
   directory start used to bound every member region.
-- `L-locator`: a ZIP64 locator is recognized only when the 20 bytes before the
-  end record form a locator whose referenced ZIP64 end record is structurally
-  valid; otherwise those bytes are treated as central-directory content.
+- `L-locator`: a ZIP64 locator is recognized when the 20 bytes before the end
+  record form a locator whose referenced ZIP64 end record is structurally
+  valid. If the candidate search reaches its limit or the shared record-visit
+  budget is exhausted without proving a candidate invalid, the archive is
+  rejected as unsupported ZIP64. A locator outside the final record's comment
+  that does not form a valid ZIP64 reference is rejected as malformed.
+  Otherwise, those bytes are treated as central-directory content only when
+  classification proves no valid ZIP64 interpretation exists.
 
 ### Axioms (trusted, not verified here)
 

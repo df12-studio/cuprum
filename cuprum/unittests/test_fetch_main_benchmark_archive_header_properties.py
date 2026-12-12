@@ -174,6 +174,17 @@ _LOCAL_SIZE_CASES = st.builds(
         extra_state="valid",
     )
 )
+@example(
+    case=_LocalSizeCase(
+        local_compressed=0xFFFFFFFF,
+        local_uncompressed=0x100000001,
+        extra_compressed=0x200000002,
+        extra_uncompressed=0,
+        compressed_sentinel=False,
+        uncompressed_sentinel=False,
+        extra_state="valid",
+    )
+)
 @settings(max_examples=40, deadline=None)
 def test_local_zip64_sizes_resolve_only_sentinel_fields(
     case: _LocalSizeCase,
@@ -199,8 +210,9 @@ def test_local_zip64_sizes_resolve_only_sentinel_fields(
         extra_end=len(extra),
     )
     member = zipfile.ZipInfo("member.bin")
+    has_sentinel = ZIP64_SENTINEL_32 in {fields.compressed, fields.uncompressed}
 
-    if not (case.compressed_sentinel or case.uncompressed_sentinel):
+    if not has_sentinel:
         assert resolve_local_sizes(extra, member, fields) == (
             case.local_compressed,
             case.local_uncompressed,
@@ -211,9 +223,11 @@ def test_local_zip64_sizes_resolve_only_sentinel_fields(
             resolve_local_sizes(extra, member, fields)
         return
     expected = (
-        case.extra_compressed if case.compressed_sentinel else case.local_compressed,
+        case.extra_compressed
+        if fields.compressed == ZIP64_SENTINEL_32
+        else case.local_compressed,
         case.extra_uncompressed
-        if case.uncompressed_sentinel
+        if fields.uncompressed == ZIP64_SENTINEL_32
         else case.local_uncompressed,
     )
     assert resolve_local_sizes(extra, member, fields) == expected, (
