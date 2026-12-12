@@ -397,6 +397,92 @@ def overlapping_zip64_prefix_archive(
     return bytes(archive_bytes)
 
 
+def _empty_central_record() -> bytes:
+    """Return a zero-length central-directory record."""
+    return struct.pack(
+        "<IHHHHHHIIIHHHHHII",
+        0x02014B50,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+    )
+
+
+def _archive_with_comment(name: bytes, comment_length: int) -> bytearray:
+    """Return a one-member archive with a zero-filled final comment."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        info = zipfile.ZipInfo(name.decode())
+        info.comment = bytes(comment_length)
+        archive.writestr(info, b"{}")
+    return bytearray(buffer.getvalue())
+
+
+def _write_long_candidate(
+    archive_bytes: bytearray,
+    *,
+    name: bytes,
+    chain_records: int,
+) -> None:
+    """Write the record chain, forged candidate, and locator into a comment."""
+    eocd = _eocd(archive_bytes)
+    central = _central_record(archive_bytes)
+    comment_start = central + 46 + len(name)
+    chain_length = 46 * chain_records
+    candidate_start = comment_start + chain_length + 1
+    assert candidate_start + _ZIP64_END_RECORD_BYTES == eocd - _ZIP64_LOCATOR_BYTES, (
+        "fixture candidate should end at the locator"
+    )
+    archive_bytes[comment_start : comment_start + chain_length] = (
+        _empty_central_record() * chain_records
+    )
+    archive_bytes[candidate_start:eocd] = _zip64_end_record(
+        chain_length + 1,
+        comment_start,
+    ) + _zip64_locator(candidate_start)
+
+
+def long_candidate_prefix_archive(*, chain_records: int = 100) -> bytes:
+    """Build an archive whose candidate walk sees a long shared directory.
+
+    Parameters
+    ----------
+    chain_records : int
+        Number of record-shaped entries before the forged candidate.
+
+    Returns
+    -------
+    bytes
+        A legacy archive whose final comment holds a long central-record
+        chain, a forged ZIP64 candidate, and a locator. The candidate's
+        declared region covers the chain plus one trailing byte, so a full
+        walk would visit every chain record before failing.
+    """
+    name = b"baseline.json"
+    chain_length = 46 * chain_records
+    comment_length = chain_length + 1 + _ZIP64_END_RECORD_BYTES + _ZIP64_LOCATOR_BYTES
+    archive_bytes = _archive_with_comment(name, comment_length)
+    _write_long_candidate(
+        archive_bytes,
+        name=name,
+        chain_records=chain_records,
+    )
+    return bytes(archive_bytes)
+
+
 def many_zip64_signatures_archive(signature_count: int) -> bytes:
     """Build a legacy archive whose comment holds many ZIP64 signatures.
 

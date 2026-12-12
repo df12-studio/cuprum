@@ -204,14 +204,22 @@ def preflight_archive(archive_bytes: bytes, *, max_members: int) -> ArchiveLayou
         # Genuine archive-level ZIP64 bytes do not form the legacy directory
         # this preflight walks. Classify that layout before reporting the
         # directory as malformed; comment content never reaches this branch.
-        if has_locator(archive_bytes, eocd_offset):
+        if has_locator(
+            archive_bytes,
+            eocd_offset,
+            max_record_visits=max_members,
+        ):
             _reject_archive_level_zip64()
         raise
     # A locator that is also a valid ZIP64 end-record reference makes the
     # archive ambiguous: the same bytes read as archive-level ZIP64 and as a
     # legacy comment. Prefer rejection so extraction cannot publish the
     # legacy interpretation of a file the standard reader opens as ZIP64.
-    if has_locator(archive_bytes, eocd_offset):
+    if has_locator(
+        archive_bytes,
+        eocd_offset,
+        max_record_visits=max_members,
+    ):
         _reject_archive_level_zip64()
     parser_comment_offset = locator_comment_offset(
         archive_bytes,

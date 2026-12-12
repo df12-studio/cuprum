@@ -213,6 +213,10 @@ excluded from every size count.
   for the candidate-limit boundary coverage plus an EP-M2 wording fix. The new
   regression accepts an unambiguous comment at 1023 signatures and rejects the
   same shape at 1024, pinning the fail-closed boundary.
+- [x] (2026-12-12) The next assessment showed that each candidate could trigger
+  an unbounded directory walk. A shared record-visit budget now caps the
+  aggregate work at the member-count ceiling and fails closed (D25). The
+  long-prefix regression fails when the budget is removed.
 - [ ] Final gates, CI, renewed assessments, and the authorized squash merge.
 
 ## Surprises & discoveries
@@ -411,6 +415,13 @@ excluded from every size count.
   and allowed the legacy reading of a genuine ZIP64 archive. The complete-decoy
   comment fixture is consequently ambiguous and is now rejected. Date/Author:
   2026-12-12, implementation agent.
+- D25. Decision: share one record-visit budget, set to the member-count
+  ceiling, across every candidate directory walk. Exhausting the budget raises
+  a private exception that `has_locator` maps to a ZIP64 classification, so
+  extraction rejects the archive before `_open_zip` instead of sanitizing an
+  unclassified locator. Rationale: 1024 candidates each triggering an unbounded
+  directory walk allowed a crafted archive to force millions of record visits
+  below the download cap. Date/Author: 2026-12-12, implementation agent.
 
 ## Context and orientation
 
@@ -621,8 +632,11 @@ for agreement; they never override the central declaration.
   Non-vacuity: the comment cases prove the check is not a bare signature or
   arithmetic match; the genuine cases prove it still detects real ZIP64;
   removing the negative-shift guard makes its named test fail; removing the
-  ambiguity rejection makes the ambiguity regressions fail; and removing the
-  length-aware record search makes the variable-length regression fail.
+  ambiguity rejection makes the ambiguity regressions fail; removing the
+  length-aware record search makes the variable-length regression fail; and
+  removing the shared record-visit budget makes the long-prefix regression
+  fail. The candidate-limit boundary test accepts an unambiguous comment at
+  1023 signatures and rejects it at 1024.
 
 ### Formal verification decision
 
@@ -827,7 +841,9 @@ not foreseen.
   found the classic/ZIP64 coordinate mismatch; D24 now validates the record
   against the locator's own offset, and the complete-decoy comment is rejected
   as ambiguous. The final plan review added the candidate-limit boundary
-  regression and the EP-M2 wording fix.
+  regression and the EP-M2 wording fix. The following assessment found the
+  aggregate candidate-walk cost; D25 adds a shared record-visit budget and the
+  long-prefix regression.
 - 2026-12-11: restacked onto main `dcb1af0c2` after the PR #766 squash merge,
   recorded in D16.
 - 2026-12-11: EP-M3 documentation and local verification completed; final

@@ -14,7 +14,11 @@ import zipfile
 import pytest
 
 from benchmarks import _artefact_archive
-from benchmarks._archive_zip64_layout import _zip64_record_matches
+from benchmarks._archive_zip64_layout import (
+    _RecordContext,
+    _RecordWalkBudget,
+    _zip64_record_matches,
+)
 from benchmarks._artefact_archive import extract_artefact_archive
 from cuprum.unittests._artefact_archive_support import (
     _PreflightRejection,
@@ -34,6 +38,7 @@ from cuprum.unittests._artefact_archive_zip64_support import (
     fake_zip64_record_comment_archive,
     locator_like_comment_archive,
     locator_outside_comment_archive,
+    long_candidate_prefix_archive,
     many_zip64_signatures_archive,
     overlapping_zip64_prefix_archive,
     prepended_zip64_layout_archive,
@@ -211,6 +216,21 @@ def test_extract_rejects_ambiguous_zip64_layouts(
     _assert_rejected_as_zip64(monkeypatch, tmp_path, archive_bytes)
 
 
+def test_extract_rejects_a_long_candidate_directory_prefix(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pth.Path,
+) -> None:
+    """A long shared candidate prefix cannot exhaust the record-walk budget."""
+    archive_bytes = long_candidate_prefix_archive()
+    with (
+        pytest.raises(zipfile.BadZipFile),
+        zipfile.ZipFile(io.BytesIO(archive_bytes)),
+    ):
+        pass
+
+    _assert_rejected_as_zip64(monkeypatch, tmp_path, archive_bytes)
+
+
 @pytest.mark.parametrize(
     ("signature_count", "should_reject"),
     [
@@ -287,8 +307,11 @@ def test_zip64_record_matches_rejects_a_negative_shift() -> None:
     assert not _zip64_record_matches(
         bytes(buffer),
         56,
-        locator_offset=120,
-        record_offset=156,
+        context=_RecordContext(
+            locator_offset=120,
+            record_offset=156,
+            budget=_RecordWalkBudget(10),
+        ),
     ), "a negative prefix shift must be rejected even with a valid directory"
 
 

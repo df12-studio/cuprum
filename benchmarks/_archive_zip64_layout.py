@@ -8,6 +8,7 @@ extensible data sector and prepended-data shifts.
 
 from __future__ import annotations
 
+import dataclasses as dc
 import zipfile
 
 CENTRAL_DIRECTORY_SIGNATURE = b"PK\x01\x02"
@@ -18,6 +19,34 @@ ZIP64_LOCATOR_SIGNATURE = b"PK\x06\x07"
 ZIP64_LOCATOR_BYTES = 20
 ZIP64_END_RECORD_BYTES = 56
 _MAX_ZIP64_RECORD_CANDIDATES = 1024
+
+
+class _RecordWalkBudgetError(Exception):
+    """Raised when the shared record-walk budget is exhausted."""
+
+
+class _RecordWalkBudget:
+    """Count record visits shared across candidate directory walks."""
+
+    __slots__ = ("_remaining",)
+
+    def __init__(self, remaining: int) -> None:
+        self._remaining = remaining
+
+    def charge(self) -> None:
+        """Consume one record visit or raise when the budget is exhausted."""
+        if self._remaining <= 0:
+            raise _RecordWalkBudgetError
+        self._remaining -= 1
+
+
+@dc.dataclass(frozen=True, slots=True)
+class _RecordContext:
+    """Locator, record offset, and shared walk budget for classification."""
+
+    locator_offset: int
+    record_offset: int
+    budget: _RecordWalkBudget
 
 
 def central_record_comment_range(
@@ -50,6 +79,8 @@ def _directory_region_is_valid(
     archive_bytes: bytes,
     start: int,
     size: int,
+    *,
+    budget: _RecordWalkBudget,
 ) -> bool:
     """Return whether the declared directory holds complete records."""
     if start < 0 or size < 0:
@@ -59,6 +90,7 @@ def _directory_region_is_valid(
         return False
     cursor = start
     while cursor < end:
+        budget.charge()
         next_end = _next_record_end(archive_bytes, cursor, end)
         if next_end is None:
             return False
@@ -90,14 +122,13 @@ def _zip64_record_matches(
     archive_bytes: bytes,
     offset: int,
     *,
-    locator_offset: int,
-    record_offset: int,
+    context: _RecordContext,
 ) -> bool:
     """Return whether *offset* holds a genuine ZIP64 end record."""
     bounds = _zip64_record_bounds(
         archive_bytes,
         offset,
-        locator_offset=locator_offset,
+        locator_offset=context.locator_offset,
     )
     if bounds is None:
         return False
@@ -105,18 +136,19 @@ def _zip64_record_matches(
     # The locator's record offset must equal the directory end declared by the
     # record, mirroring the standard reader's ZIP64 consistency check. The
     # classic end record's coordinates are advisory and may disagree.
-    if directory_offset + directory_size != record_offset:
+    if directory_offset + directory_size != context.record_offset:
         return False
     # Prepended data shifts the record and its directory by a non-negative
     # prefix. A negative shift means the record sits inside the declared
     # directory, which is only possible for comment content.
-    shift = offset - record_offset
+    shift = offset - context.record_offset
     if shift < 0:
         return False
     return _directory_region_is_valid(
         archive_bytes,
         directory_offset + shift,
         directory_size,
+        budget=context.budget,
     )
 
 
@@ -125,26 +157,27 @@ def _find_zip64_record(
     *,
     locator_offset: int,
     record_offset: int,
+    max_record_visits: int,
 ) -> bool:
     """Return whether the locator refers to a valid ZIP64 end record.
 
     A prefixed record may carry an extensible data sector, so it does not
     start at a fixed distance before the locator. Candidate signatures are
-    checked against the locator's accumulated record length; an archive with
-    too many candidates to classify is treated as ZIP64 so the caller fails
-    closed.
+    checked against the locator's accumulated record length, sharing one
+    record-visit budget; an archive with too many candidates to classify is
+    treated as ZIP64 so the caller fails closed.
 
     Returns
     -------
     bool
         Whether a structurally valid ZIP64 end record was found.
     """
-    if _zip64_record_matches(
-        archive_bytes,
-        record_offset,
+    context = _RecordContext(
         locator_offset=locator_offset,
         record_offset=record_offset,
-    ):
+        budget=_RecordWalkBudget(max_record_visits),
+    )
+    if _zip64_record_matches(archive_bytes, record_offset, context=context):
         return True
     search_end = locator_offset
     for _ in range(_MAX_ZIP64_RECORD_CANDIDATES):
@@ -152,18 +185,21 @@ def _find_zip64_record(
         if start < 0:
             return False
         search_end = start
-        if _zip64_record_matches(
-            archive_bytes,
-            start,
-            locator_offset=locator_offset,
-            record_offset=record_offset,
-        ):
+        if _zip64_record_matches(archive_bytes, start, context=context):
             return True
     return True
 
 
-def has_locator(archive_bytes: bytes, eocd_offset: int) -> bool:
+def has_locator(
+    archive_bytes: bytes,
+    eocd_offset: int,
+    *,
+    max_record_visits: int,
+) -> bool:
     """Return whether a genuine ZIP64 locator precedes the end record.
+
+    An exhausted record-visit budget is treated as ZIP64 so the caller fails
+    closed rather than sanitizing an unclassified locator.
 
     Returns
     -------
@@ -183,11 +219,15 @@ def has_locator(archive_bytes: bytes, eocd_offset: int) -> bool:
     # coordinates still use the declared offset. The record may be longer than
     # its fixed part, so search for a record whose declared length ends
     # exactly at the locator.
-    return _find_zip64_record(
-        archive_bytes,
-        locator_offset=locator_offset,
-        record_offset=record_offset,
-    )
+    try:
+        return _find_zip64_record(
+            archive_bytes,
+            locator_offset=locator_offset,
+            record_offset=record_offset,
+            max_record_visits=max_record_visits,
+        )
+    except _RecordWalkBudgetError:
+        return True
 
 
 def locator_comment_offset(
