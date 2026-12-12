@@ -56,7 +56,10 @@ LOCAL_BACKEND_JOBS: typ.Final = tuple(
 #: fork's pull request runs on the GitHub-hosted fork arm, which has no proxy,
 #: so that arm takes the directory backend; the arms are read by position, as
 #: the runner's are, so swapping them fails.
-HOSTED_CONDITION: typ.Final = f"({FORK_FIELD} || {AUTHOR_FIELD} == 'dependabot[bot]')"
+TOGGLE_TERM: typ.Final = "vars.UBICLOUD_RUNNERS == 'off'"
+HOSTED_CONDITION: typ.Final = (
+    f"({TOGGLE_TERM} || {FORK_FIELD} || {AUTHOR_FIELD} == 'dependabot[bot]')"
+)
 FORK_ARM_BACKEND: typ.Final = f"${{{{ {HOSTED_CONDITION} && 'local' || 'gha' }}}}"
 
 #: The guard that keeps the credentials step off the fork arm, where the action

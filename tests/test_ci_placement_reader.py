@@ -374,3 +374,33 @@ def test_the_refusal_of_an_opaque_expression_is_still_needed(
     _declare(monkeypatch, {"runs-on": "${{ inputs.chosen-os }}", "steps": []})
     with pytest.raises(AssertionError):
         reader.placement("w.yml", "j")
+
+
+def test_the_toggle_is_read_through_in_both_positions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Read `vars.UBICLOUD_RUNNERS == 'off'` as absent, alone or inside a guard.
+
+    The toggle is an operator switch; the lane's own guard still decides who is
+    hosted, so the reading must match the same lane without it.
+    """
+    toggle = "vars.UBICLOUD_RUNNERS == 'off'"
+    guarded = (
+        f"${{{{ ({toggle} || {reader.FORK_FIELD} || {reader.AUTHOR_FIELD} == "
+        f"'dependabot[bot]') && '{HOSTED}' || '{OWNED}' }}}}"
+    )
+    _declare(monkeypatch, {"runs-on": guarded, "steps": []})
+    inside = reader.placement("w.yml", "j")
+    expected = _read(monkeypatch, HOSTED_EXPRESSION)
+    assert inside == expected, f"toggle inside a guard read as {inside!r}"
+    alone = f"${{{{ {toggle} && '{HOSTED}' || '{OWNED}' }}}}"
+    _declare(monkeypatch, {"runs-on": alone, "steps": []})
+    placed = reader.placement("w.yml", "j")
+    assert placed.kind == "literal", f"a lone toggle read as {placed.kind}"
+    assert placed.owned == OWNED, f"owned arm was {placed.owned!r}"
+
+
+def _read(monkeypatch: pytest.MonkeyPatch, declared: str) -> reader.Placement:
+    """Return the reading of one synthetic declaration."""
+    _declare(monkeypatch, {"runs-on": declared, "steps": []})
+    return reader.placement("w.yml", "j")

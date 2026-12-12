@@ -113,6 +113,24 @@ _PINNED_EXPRESSION = re.compile(
     r"\s*\|\|\s*'(?P<owned_arm>[^']+)'\s*\Z"
 )
 _MATRIX_EXPRESSION = re.compile(r"\A\s*matrix\.(?P<key>[\w-]+)\s*\Z")
+#: The estate toggle, a repository Actions variable that sends a lane to its
+#: hosted arm when set to `off`. Placement is read as if it were absent: the
+#: lane's own guard still decides who is hosted, and `off` is an operator
+#: switch the reader does not model. A lane no fork reaches carries the toggle
+#: alone, and reads as the literal owned label.
+_TOGGLE_ALONE = re.compile(
+    r"\A\$\{\{\s*vars\.UBICLOUD_RUNNERS\s*==\s*'off'\s*&&\s*'[^']+'"
+    r"\s*\|\|\s*'(?P<owned>[^']+)'\s*\}\}\Z"
+)
+_TOGGLE_TERM = re.compile(r"vars\.UBICLOUD_RUNNERS\s*==\s*'off'\s*\|\|\s*")
+
+
+def _without_toggle(text: str) -> str:
+    """Return the runner declaration with the estate toggle read through."""
+    alone = _TOGGLE_ALONE.match(text)
+    if alone is not None:
+        return alone.group("owned")
+    return _TOGGLE_TERM.sub("", text)
 
 
 class Placement(typ.NamedTuple):
@@ -349,7 +367,7 @@ def placement(workflow_name: str, job_name: str) -> Placement:
         condition=isinstance(declared, str) and bool(declared),
         message=f"{where} must declare a non-empty string runs-on, got {declared!r}",
     )
-    text = str(declared)
+    text = _without_toggle(str(declared))
     # The folded-scalar hazard. A continuation indented one level deeper keeps
     # its line break, and GitHub evaluates the broken value regardless, so a
     # green run is not evidence that the expression is one line.
